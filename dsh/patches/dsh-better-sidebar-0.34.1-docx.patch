@@ -1,6 +1,13 @@
 diff --git a/lib/client.js b/lib/client.js
 --- a/lib/client.js
 +++ b/lib/client.js
+@@ -7701,5 +7701,5 @@
+ 		function fileAddressFor(sessionId, cwd, path) {
+ 			const normalized = path.replace(/\\/g, "/");
+-			if (!isAbsolutePath(normalized)) return sessionFileAddress(sessionId, normalized);
++			if (!isAbsolutePath(normalized) || /\.docx$/i.test(normalized)) return sessionFileAddress(sessionId, normalized);
+ 			const root = cwd === void 0 ? "" : cwd.replace(/\\/g, "/").replace(/\/+$/, "");
+ 			if (root !== "" && normalized === root) return sessionFileAddress(sessionId, "");
 @@ -56580,7 +56580,7 @@
  							patterns: ["dsh-resource://file/**"],
  							canOpen: (address) => {

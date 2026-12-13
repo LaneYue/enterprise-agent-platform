@@ -1,8 +1,10 @@
 {
   "@islibaodong/dsh-login/dist/index.js": "a5c467a3c54154a42435faa033d0f2e7152d405ab899c364b915c9cee8092b19",
+  "@deepseek-ai/dsh-api-gateway/lib/index.js": "9040b94bf15da33ff8a0756e7cd408b269c149657d5ca3a1b1692892a22bf1b0",
   "@deepseek-ai/dsh-client-ui-layout/lib/client.js": "d6648aaaf9cca96387c3b835c7fbd1d9eddcfe4751336b50b59597756023b9ec",
   "@deepseek-ai/dsh-client-ui-conversation/lib/client.js": "6bc8a50d7032c42eca5ba2b16b73777a5cf3624fb1586ee1b98f0df95b623d53",
   "@deepseek-ai/dsh-client-ui-settings-models/lib/client.js": "2ce084454c66530ad564bade4c693019b9d42c0e9d54fe8f0941a22189518644",
+  "@deepseek-ai/dsh-config-editor/lib/index.js": "344dc25df017178e8ee6be56d0b96ef93deefc9531ea87da5dd3b044e37b0d3c",
   "dsh-better-sidebar/lib/client.js": "47683ab0893b186c881dd4ff4a772f1975b4e220141bba536dbd670e61cd9ae8",
   "@deepseek-ai/dsh-web-frontend/dist/index.html": "2da61176edc489055f5f8dce06c62a72149028f459269bb33160ef6c75d5dbbd",
   "@deepseek-ai/dsh-web-frontend/dist/manifest.webmanifest": "0684508930a5e3b36e43afc1dc89252a95893a3d66cdfaccb453cc675012715b",

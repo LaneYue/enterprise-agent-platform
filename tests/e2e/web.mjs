@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, realpathSync } from 'node:fs'
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, realpathSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { createServer as servePage } from 'node:http'
 import { dirname, join, basename } from 'node:path'
@@ -31,7 +31,7 @@ const docText = 'Office round trip'
 let service, browser, page, log = ''
 const errors = []
 const pages = servePage((req, res) => {
-  const name = req.url === '/report' ? '月度报告' : '指标说明'
+  const name = req.url === '/report' ? '月度报告' : req.url === '/reference' ? '对话里的指标说明' : '指标说明'
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
   res.end('<!doctype html><title>' + name + '</title><h1>' + name + '</h1>')
 })
@@ -46,12 +46,26 @@ function fixture() {
 
 async function launch(instance = options) {
   initProfile(instance)
+  if (!instance.existing) {
+    const dir = join(home, 'profiles/web')
+    const fixture = join(dir, 'node_modules/workthink-local-reply')
+    mkdirSync(fixture, { recursive: true })
+    writeFileSync(join(fixture, 'package.json'), JSON.stringify({
+      name: 'workthink-local-reply', type: 'module', exports: './index.js',
+    }))
+    cpSync(join(project, 'tests/e2e/local-reply.mjs'), join(fixture, 'index.js'))
+    appendFileSync(join(dir, 'workthink-local.yml'), [
+      '- id: agent-default-model', '  config:', '    provider: test-local', '    model: local',
+      '- insert:', '    - id: local-test-reply', '      name: workthink-local-reply', '',
+    ].join('\n'))
+  }
   await verify(instance)
   const env = childEnv(instance, Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|USERPROFILE|HOMEDRIVE|HOMEPATH|HOME|TEMP|TMP|TMPDIR|LOCALAPPDATA|APPDATA|LANG|LC_ALL|PROGRAMFILES|PROGRAMDATA)$/i.test(key))))
   Object.assign(env, {
     WORKTHINK_HOME: home, WORKTHINK_PORT: String(port), WORKTHINK_MODE: instance.mode,
     WORKTHINK_EXISTING_WEB: instance.existing ? '1' : '0',
+    WORKTHINK_TEST_PAGE_PORT: String(pages.address().port),
   })
   service = spawn(process.execPath, [join(project, 'dsh/scripts/start.mjs')], {
     env, cwd: home, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
@@ -98,10 +112,10 @@ function openPage(context) {
   })
 }
 
-async function dismissIntro() {
-  await page.locator('[data-workthink-name]').first().waitFor({ state: 'visible', timeout: 18000 })
+async function dismissIntro(target = page) {
+  await target.locator('[data-workthink-name]').first().waitFor({ state: 'visible', timeout: 18000 })
   for (const title of ['预览版说明', '开始使用']) {
-    const box = page.getByRole('dialog', { name: title })
+    const box = target.getByRole('dialog', { name: title })
     const button = box.getByRole('button', { name: title === '开始使用' ? '关闭' : '继续', exact: true })
     if (await button.isVisible() || await button.waitFor({ timeout: 1200 }).then(() => true).catch(() => false)) {
       await button.click()
@@ -109,9 +123,24 @@ async function dismissIntro() {
   }
 }
 
+async function signIn(target, account) {
+  await target.goto('/')
+  await target.fill('#username', account.username)
+  await target.fill('#password', account.password)
+  await target.click('#submit')
+  await target.waitForURL(baseURL + '/')
+  await dismissIntro(target)
+}
+
+async function send(text, target = page) {
+  const button = target.getByRole('button', { name:'发送消息', exact:true })
+  await button.waitFor()
+  await target.locator('[data-composer-input]:visible').click()
+  await target.keyboard.insertText(text)
+  await button.click()
+}
+
 async function checkSideBrowser() {
-  pages.listen(0, '127.0.0.1')
-  await once(pages, 'listening')
   const origin = 'http://127.0.0.1:' + pages.address().port
   const button = name => page.getByRole('button', { name, exact: true })
   await page.getByRole('button', { name: /^浏览器/ }).first().click()
@@ -141,11 +170,32 @@ async function checkSideBrowser() {
   await button('收起右侧边栏').click()
   await button('打开右侧边栏').click()
   await check('/report', '月度报告')
-  console.log('Sidebar browser: URLs, previous/next, refresh and reopening passed')
+  const desktop = page.viewportSize()
+  await page.setViewportSize({ width: 375, height: 667 })
+  await page.locator('[data-sidebar-right-open][data-sidebar-right-panel="fullscreen"]').waitFor()
+  await button('后退').click()
+  await check('/terms', '指标说明')
+  await button('前进').click()
+  await check('/report', '月度报告')
+  await snap('browser-mobile')
+  await button('收起右侧边栏').click()
+  await button('分析数据').click()
+  const draft = page.locator('[data-composer-input]:visible')
+  await draft.filter({hasText:'请分析这份表格'}).waitFor()
+  await draft.press('Control+z')
+  await page.getByRole('group', {name:'办公示例'}).waitFor()
+  await button('打开右侧边栏').click()
+  await check('/report', '月度报告')
+  await page.setViewportSize(desktop)
+  await page.locator('[data-sidebar-right-open][data-sidebar-right-panel="push"]').waitFor()
+  console.log('Desktop and narrow sidebar: navigation, refresh, reopening and draft passed')
   await button('新标签页').click()
+  return check
 }
 
 async function exercise() {
+  pages.listen(0, '127.0.0.1')
+  await once(pages, 'listening')
   await launch()
   console.log('Isolated workthink started')
   browser = await chromium.launch({ channel: process.env.WORKTHINK_BROWSER || 'chrome', headless: true })
@@ -157,16 +207,21 @@ async function exercise() {
   assert.equal(await page.title(), '初始化 · workthink')
   await snap('setup')
   const password = pw()
-  await page.fill('#username', 'tester')
+  await page.fill('#username', 'admin-' + randomBytes(5).toString('hex'))
   await page.fill('#password', password)
   await page.fill('#confirm', password)
   await page.click('#submit')
   await page.waitForURL(baseURL + '/')
   await dismissIntro()
   await snap('admin')
-  const employee = { username: 'office', password: pw(), isAdmin: false }
-  const create = await admin.request.post('/api/auth/admin/users', { data: employee, headers: { origin: baseURL } })
-  assert.equal(create.status(), 201)
+  const newEmployee = () => ({ username: 'office-' + randomBytes(5).toString('hex'), password: pw(), isAdmin: false })
+  const employee = newEmployee()
+  const colleague = newEmployee()
+  for (const account of [employee, colleague]) {
+    const create = await admin.request.post('/api/auth/admin/users', { data: account, headers: { origin: baseURL } })
+    assert.equal(create.status(), 201)
+  }
+  await admin.close()
   console.log('Setup and administrator sign-in passed')
   const user = await browser.newContext(settings)
   page = await openPage(user)
@@ -196,14 +251,23 @@ async function exercise() {
   const manifest = await user.request.get('/manifest.webmanifest')
   assert.equal((await manifest.json()).name, 'workthink')
   console.log('Ordinary account and workthink branding passed')
+  const draft = page.locator('[data-composer-input]:visible')
+  const starters = page.getByRole('group', { name: '办公示例' })
   for (const [label, excerpt] of [['分析数据', '请分析这份表格'], ['整理表格', '请检查重复行'], ['撰写文档', '请根据我提供的材料']]) {
     await page.getByRole('button', { name: label, exact: true }).click()
-    await page.getByText(excerpt, { exact: false }).first().waitFor({ timeout: 3000 })
-    await page.locator('[contenteditable="true"]:focus').first().waitFor({ timeout: 3000 })
+    await draft.filter({ hasText: excerpt }).waitFor()
+    assert(await draft.evaluate(el => el === document.activeElement))
+    await starters.waitFor({ state: 'hidden' })
     if (label === '整理表格') await snap('starter')
-    await page.keyboard.press('Control+z')
-    await page.getByRole('button', { name: label, exact: true }).waitFor()
+    await draft.press('Control+z')
+    await starters.waitFor()
+    assert.equal((await draft.innerText()).trim(), '')
   }
+  await draft.pressSequentially('already typing')
+  await starters.waitFor({ state: 'hidden' })
+  await draft.press('Control+a')
+  await draft.press('Backspace')
+  await starters.waitFor()
   console.log('All three suggestions insert editable drafts and support undo')
   await page.setViewportSize({width: 390, height: 844})
   await delay(500)
@@ -218,7 +282,7 @@ async function exercise() {
   await page.getByRole('button',{ name:'打开右侧边栏' }).click()
   await page.getByRole('button', { name: /^浏览器/ }).first().waitFor()
   await snap('guide')
-  await checkSideBrowser()
+  const checkBrowser = await checkSideBrowser()
   const files = page.getByRole('button', { name: /^文件 浏览工作区文件树/ })
   const item = page.getByRole('button', { name: docName }).first()
   await files.or(item).first().waitFor()
@@ -235,16 +299,119 @@ async function exercise() {
   await page.getByText(docText,{exact:true}).first().click()
   await page.keyboard.press('End')
   await page.keyboard.type(' WT-CHECK', { delay: 50 })
-  await page.getByRole('button',{name:'保存',exact:true}).click()
+  const save = page.getByRole('button', { name:'保存', exact:true })
+  const webTab = page.getByRole('tab').filter({ hasText: /127\.0\.0\.1/ }).first()
+  const wordTab = page.getByRole('tab').filter({ hasText: docName }).first()
+  await save.click({ trial: true })
+  await webTab.click()
+  await checkBrowser('/report', '月度报告')
+  await page.getByRole('button', { name: '后退', exact: true }).click()
+  await checkBrowser('/terms', '指标说明')
+  await wordTab.click()
+  await editor.waitFor()
+  await save.click({ trial: true })
+  await webTab.click()
+  await checkBrowser('/terms', '指标说明')
+  await page.getByRole('button', { name: '前进', exact: true }).click()
+  await checkBrowser('/report', '月度报告')
+  await wordTab.click()
+  await editor.waitFor()
+  await save.click()
   for(let i=0;i<40;i++) {
     await delay(250)
     const xml=strFromU8(unzipSync(readFileSync(path))['word/document.xml'])
     if(xml.includes('WT-CHECK')) {console.log('DOCX round trip passed');break}
     if(i===39) throw new Error('The edit did not reach the test document')
   }
+  await webTab.click()
+  await page.frameLocator('iframe[src$="/report"]').getByRole('heading', { name:'月度报告' }).waitFor()
+  await wordTab.click()
+  await editor.waitFor()
+  console.log('Word edits and sidebar browser history survive tab switches')
+  await page.getByRole('button', { name:'收起右侧边栏',exact:true }).click()
+  const sheet = '示例指标.csv'
+  await draft.drop({ files: {
+    name: sheet, mimeType: 'text/csv', buffer: Buffer.from('月份,数量\n一月,23\n二月,41\n'),
+  } })
+  const attachment = page.locator('div[title="' + sheet + '"]')
+  await attachment.getByText(/^CSV /).waitFor()
+  await page.getByRole('button', {name:'整理表格',exact:true}).press('Enter')
+  await draft.filter({ hasText:'请检查重复行' }).waitFor()
+  await attachment.getByText(/^CSV /).waitFor()
+  await snap('attachment')
+  await draft.press('Control+z')
+  await starters.waitFor()
+  await attachment.getByText(/^CSV /).waitFor()
+  console.log('The native CSV attachment survives keyboard insertion and undo')
+  await page.getByRole('button', {name:'分析数据',exact:true}).click()
+  await page.getByRole('button', {name:'发送消息',exact:true}).click()
+  const link = page.getByText('查看指标说明', { exact: true }).first()
+  await link.waitFor({ timeout: 18000 })
+  await link.click()
+  await page.frameLocator('iframe[src$="/reference"]').getByRole('heading', { name:'对话里的指标说明' }).waitFor()
+  assert.equal(user.pages().length, 1)
+  assert.equal(await page.getByLabel('输入 HTTP(S) 地址', {exact:true}).inputValue(),
+    'http://127.0.0.1:' + pages.address().port + '/reference')
+  await snap('chat-link')
+  console.log('Local model response link opens in the sidebar')
+  const delivery = () => page.locator('[data-presented-file]').filter({ hasText: docName }).first()
+  const preview = () => delivery().getByRole('button', { name: /^在侧边栏预览 / }).first()
+  await preview().click()
+  await editor.waitFor()
+  assert.equal(await page.getByRole('tab').filter({ hasText: docName }).count(), 1)
+  await page.getByText(/Office round trip.*WT-CHECK/).filter({ visible:true }).first().waitFor()
+  await snap('delivery')
+  console.log('Native delivery card reopens the edited DOCX')
+  await page.getByRole('button', { name:'收起右侧边栏',exact:true }).click()
+  const second = await browser.newContext(settings)
+  const other = await openPage(second)
+  await signIn(other, colleague)
+  await page.bringToFront()
+  await send('选择统计周期')
+  const question = page.locator('[data-question-key]:visible').filter({ hasText:'请选择统计周期' })
+  const month = question.getByRole('radio', { name:'按月', exact:true })
+  await month.click()
+  assert.equal(await month.getAttribute('aria-checked'), 'true')
+  await snap('question')
+  await other.bringToFront()
+  await send('选择报告语言', other)
+  const language = other.locator('[data-question-key]:visible').filter({ hasText:'请选择报告语言' })
+  await language.getByRole('radio', { name:'中文', exact:true }).click()
+  assert.equal(await other.getByText('请选择统计周期', {exact:true}).count(), 0)
+  assert.equal(await page.getByText('请选择报告语言', {exact:true}).count(), 0)
+  await language.getByRole('button', { name:'提交', exact:true }).click()
+  await other.getByText('已收到中文报告的选择。', { exact:true }).first().waitFor()
+  await page.bringToFront()
+  assert.equal(await month.getAttribute('aria-checked'), 'true')
+  const submitting = page.waitForResponse(response =>
+    decodeURIComponent(new URL(response.url()).pathname) === '/api/$events/result')
+  await question.getByRole('button', { name:'提交', exact:true }).click()
+  const submitted = await submitting
+  assert.equal(submitted.status(), 200)
+  const outcome = await submitted.json()
+  assert.equal(outcome?.result?.ok, true)
+  await question.waitFor({state:'hidden'})
+  await page.getByText('已收到按月统计的选择。', { exact:true }).first().waitFor()
+  console.log('Two ordinary accounts answered different pending questions independently')
+  await send('显示模拟审批卡片')
+  const decision = page.locator('[data-approval-key]:visible')
+  await decision.getByText('仅测试审批卡片，不执行操作。', { exact:true }).waitFor()
+  await snap('approval')
+  assert.equal(await other.locator('[data-approval-key]').count(), 0)
+  await decision.getByRole('button', { name:'拒绝', exact:true }).click()
+  await page.getByText('已收到拒绝，未执行任何操作。', { exact:true }).first().waitFor()
+  console.log('Native approval rejection reached the local fixture')
+  await second.close()
+  await send('等待我停止')
+  await page.getByText('正在等待手动停止', { exact:true }).first().waitFor()
+  const stopButton = page.getByRole('button', { name:'停止生成', exact:true })
+  await stopButton.click()
+  await stopButton.waitFor({ state:'hidden' })
+  await send('继续对话')
+  await page.getByText('已恢复正常对话。', { exact:true }).first().waitFor()
+  console.log('Stop a pending turn and continue the same conversation passed')
   // Reuse the same account and document in an existing Web profile. Mimic
   // its original five bundles, so workthink is supplied only by --patch.
-  await admin.close()
   await user.close()
   await stop()
   const profilePath = join(home, 'profiles/web/package.json')
@@ -261,27 +428,56 @@ async function exercise() {
   writeFileSync(profilePath, JSON.stringify(original))
   const previous = readFileSync(profilePath)
   const settingsFile = join(home, 'profiles/web/cordis.patch.yml')
+  const profileRoot = join(home, 'profiles/web/cordis.yml')
+  const originalRoot = '# original Web runtime root\n[]\n'
+  writeFileSync(profileRoot, originalRoot)
+  writeFileSync(settingsFile, '- id: better-sidebar\n  config:\n    guideRows: 4\n    editorExplorer: true\n')
   const prefs = readFileSync(settingsFile)
   await launch({ ...options, existing: true })
   const reconnected = await browser.newContext(settings)
   page = await openPage(reconnected)
-  await page.goto('/')
-  await page.fill('#username', employee.username)
-  await page.fill('#password', employee.password)
-  await page.click('#submit')
-  await page.waitForURL(baseURL + '/')
-  await dismissIntro()
+  await signIn(page, employee)
   assert.equal(await page.locator('[data-workthink-name]').first().innerText(), 'workthink')
+  await page.getByText('模拟月度指标', { exact:true }).first().click()
+  await page.getByText('已恢复正常对话。', { exact:true }).first().waitFor()
+  await preview().click()
+  await page.getByRole('textbox', { name:/SuperDoc body/ }).waitFor({ timeout: 20000 })
+  await page.getByText(/Office round trip.*WT-CHECK/).filter({ visible:true }).first().waitFor()
+  console.log('Sign-in after restart restores the conversation, delivery and saved edit')
   assert.deepEqual(readFileSync(profilePath), previous)
   assert.deepEqual(readFileSync(join(localLogin, 'dist/index.js')), readFileSync(pristine))
   assert.deepEqual(readFileSync(settingsFile), prefs)
+  assert.equal(readFileSync(profileRoot, 'utf8'), originalRoot)
   assert(strFromU8(unzipSync(readFileSync(path))['word/document.xml']).includes('WT-CHECK'))
   await reconnected.close()
   await stop()
   await launch({ ...options, existing: true })
   assert.deepEqual(readFileSync(profilePath), previous)
   assert.deepEqual(readFileSync(settingsFile), prefs)
+  assert.equal(readFileSync(profileRoot, 'utf8'), originalRoot)
   console.log('Legacy Web profile: two clean restarts with the account, DOCX and original plugin intact')
+  await stop()
+  // Disable only the Better Sidebar viewer. A new document should now use
+  // the host's own Office preview rather than mounting an editable surface.
+  const fallbackName = 'fallback.docx'
+  writeFileSync(join(userDir, fallbackName), fixture())
+  appendFileSync(settingsFile, '    viewersEnabled:\n      "superdoc:docx": false\n')
+  const disabledViewer = readFileSync(settingsFile)
+  await launch({ ...options, existing:true })
+  const fallback = await browser.newContext(settings)
+  page = await openPage(fallback)
+  await signIn(page, employee)
+  await page.getByRole('button', { name:'打开右侧边栏' }).click()
+  await page.getByRole('button', { name:/^文件 浏览工作区文件树/ }).click()
+  await page.getByRole('button', {name:fallbackName}).first().click()
+  const office = page.locator('[data-document-preview="@deepseek-ai/dsh-client-ui-sidebar-documentpreview/office"]:visible')
+  await office.locator('[data-pdf-page="1"] canvas[role="img"]').waitFor({timeout:75000})
+  assert.equal(await page.getByRole('textbox', {name:/SuperDoc body/}).count(), 0)
+  assert.equal(await office.locator('[data-textpreview-failed], [role="alert"]').count(), 0)
+  assert.deepEqual(readFileSync(settingsFile), disabledViewer)
+  await snap('word-preview')
+  await fallback.close()
+  console.log('Native read-only Office preview renders with the SuperDoc viewer off')
   assert.deepEqual(errors, [])
 }
 

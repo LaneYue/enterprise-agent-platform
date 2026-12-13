@@ -1,0 +1,87 @@
+// A deterministic scenario for the disposable test profile. No model
+// requests, command execution or model-generated paths are involved.
+import { setTimeout as delay } from 'node:timers/promises'
+import { LlmAdapter } from '@deepseek-ai/dsh-llm'
+
+function* reply(text) {
+  yield { type: 'block-start', index: 0, blockType: 'text' }
+  yield { type: 'text-delta', index: 0, text }
+  yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+  yield { type: 'finish', reason: { kind: 'stop' } }
+}
+
+function* call(tools, name, id, input) {
+  if (!tools?.some(tool => tool.name === name)) throw new Error('Missing test tool ' + name)
+  const args = JSON.stringify(input)
+  yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+  yield { type: 'tool-call-delta', index: 0, id, name, argumentsDelta: args }
+  yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name, arguments: args } }
+  yield { type: 'finish', reason: { kind: 'tool-calls' } }
+}
+
+export const inject = ['llm', 'agents', 'approval']
+export function apply(ctx) {
+  const port = Number(process.env.WORKTHINK_TEST_PAGE_PORT)
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Missing local test page')
+  ctx.llm.registerAdapter(['test-local'], new class extends LlmAdapter {
+    step = 0
+    async listModels(provider) {
+      return [{ provider, id: 'local', name: '本地回归测试' }]
+    }
+    async *stream({ sessionId, signal, tools, purpose, messages }) {
+      if (purpose) return yield* reply('模拟月度指标')
+      const result = id => messages.findLast(m => m.role === 'tool' && m.toolCallId === id)
+      this.firstSession ??= sessionId
+      if (sessionId !== this.firstSession) {
+        const other = result('wt_language')
+        if (!other) return yield* call(tools, 'ask_user_question', 'wt_language', {
+          questions: [{ id: 'language', question: '请选择报告语言', options: [{ label: '中文' }, { label: '英文' }] }],
+        })
+        const answer = JSON.parse(other.content.find(block => block.type === 'text').text)
+        if (answer.answers[0].selected[0] !== '中文') throw new Error('Unexpected report language')
+        return yield* reply('已收到中文报告的选择。')
+      }
+      switch (++this.step) {
+        case 1:
+          return yield* call(tools, 'present', 'wt_docx', {
+            files: [{ path: 'workthink-check.docx', description: '本地示例文档' }],
+          })
+        case 2:
+          if (result('wt_docx')?.isError) throw new Error('Test document was not presented')
+          return yield* reply('本地测试 · [查看指标说明](http://127.0.0.1:' + port + '/reference)')
+        case 3:
+          return yield* call(tools, 'ask_user_question', 'wt_period', {
+            questions: [{ id: 'period', question: '请选择统计周期', options: [{ label: '按月' }, { label: '按季' }] }],
+          })
+        case 4: {
+          const answer = result('wt_period')
+          const data = answer?.content.find(block => block.type === 'text')?.text
+          if (answer?.isError || !data || JSON.parse(data).answers[0].selected[0] !== '按月') {
+            throw new Error('Unexpected answer to test question')
+          }
+          return yield* reply('已收到按月统计的选择。')
+        }
+        case 5: {
+          const decision = await ctx.approval.request({
+            agent: ctx.agents.get(sessionId), signal, toolName: 'workthink-test',
+            reason: '仅测试审批卡片，不执行操作。',
+          })
+          return yield* reply(decision === 'rejected' ? '已收到拒绝，未执行任何操作。' : '未收到预期决定。')
+        }
+        case 6:
+          yield { type: 'block-start', index: 0, blockType: 'text' }
+          yield { type: 'text-delta', index: 0, text: '正在等待手动停止' }
+          try {
+            await delay(30000, undefined, { signal })
+          } catch (error) {
+            this.cancelled = signal?.aborted === true
+            throw error
+          }
+          throw new Error('Stop was not received')
+        default:
+          if (!this.cancelled) throw new Error('The local adapter did not receive cancellation')
+          return yield* reply('已恢复正常对话。')
+      }
+    }
+  })
+}

@@ -1,21 +1,24 @@
-import { mkdirSync, existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
-import { isAbsolute, join, resolve } from 'node:path'
+import { mkdirSync, existsSync, lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync, renameSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { createServer } from 'node:net'
+import { basename, isAbsolute, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
-import { parseDocument } from 'yaml'
+import { isDeepStrictEqual } from 'node:util'
+import { stringifyEntryYaml } from '@deepseek-ai/cordis-plugin-include'
+import { CREDENTIALS_FILENAME, parseCredentialsDocument } from '@deepseek-ai/dsh-credentials-local'
 import { prepareBrand } from './branding.mjs'
 
 export const project = fileURLToPath(new URL('../../', import.meta.url))
 export const installAnchor = join(project, 'dsh/package.json')
 export const modules = join(project, 'node_modules')
-export const cli = join(modules, '@deepseek-ai/dsh/lib/bin.js')
 export const template = join(project, 'dsh/profiles/employee')
 const read = file => readFileSync(file, 'utf8')
 const json = file => JSON.parse(read(file))
 const required = json(join(template, 'package.json')).dsh.profile.bundles
 
 export function settings(env = process.env) {
+  if (!['', '0', '1'].includes(env.WORKTHINK_EXISTING_WEB ?? '')) throw new Error('WORKTHINK_EXISTING_WEB 只支持 0 或 1。')
   const existing = env.WORKTHINK_EXISTING_WEB === '1'
   if (existing && !env.WORKTHINK_HOME) throw new Error('沿用已有 Web 配置时必须明确指定 WORKTHINK_HOME。')
   const home = env.WORKTHINK_HOME || join(homedir(), '.workthink')
@@ -78,13 +81,23 @@ export function runtimeDirectory(options, create = false) {
   return dir
 }
 
-export async function resolvedWebProfile(options) {
+export async function resolvedWebProfile(options, create = false) {
   const { loadProfileDirectory } = await import('@deepseek-ai/dsh-app-boot')
-  const original = loadProfileDirectory('dsh', checkProfile(options), installAnchor)
-  if (!options.existing) return original
-  const dir = runtimeDirectory(options, true)
-  const runtime = loadProfileDirectory('dsh', dir, installAnchor, { userLayer: false })
-  return { ...runtime, patchPath: original.patchPath, patches: original.patches }
+  const original = checkProfile(options)
+  const dir = runtimeDirectory(options, create)
+  // The pinned bundle list was validated above. Avoid the DSH CLI profile
+  // initializer: even a config dump rewrites the user's cordis.yml.
+  let profile
+  try {
+    profile = loadProfileDirectory('dsh', original, installAnchor)
+    if (options.existing && existsSync(dir)) {
+      const runtime = loadProfileDirectory('dsh', dir, installAnchor, { userLayer: false })
+      return { ...runtime, patchPath: profile.patchPath, patches: profile.patches }
+    }
+  } catch {
+    throw new Error('无法加载 Web 配置，请检查插件清单和个人设置的格式。')
+  }
+  return { ...profile, dir, name: basename(dir) }
 }
 
 export function initProfile(options) {
@@ -98,8 +111,10 @@ export function initProfile(options) {
   const file = join(dir, 'package.json')
   // Refuse to adopt an existing DSH store or overwrite user preferences.
   if (existsSync(file)) checkProfile(options)
-  else if (existsSync(dir) || existsSync(join(home, '.credentials.yaml')) ||
-           existsSync(join(home, 'sessions')) || existsSync(join(home, '.dsh-login'))) {
+  else if (existsSync(dir) || [CREDENTIALS_FILENAME, 'sessions', '.dsh-login', 'cordis.patch.yml']
+    .some(name => existsSync(join(home, name))) ||
+    ['workspaces', 'documents', 'storages'].some(name =>
+      existsSync(join(home, name)) && readdirSync(join(home, name)).length > 0)) {
     throw new Error('已有运行数据且配置不完整，请使用全新的 WORKTHINK_HOME 或从备份恢复。')
   }
   mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -131,10 +146,6 @@ export function patchFiles(options) {
   return files
 }
 
-export function cliOptions(options) {
-  return ['--profile', 'web', ...patchFiles(options).flatMap(file => ['--patch', file])]
-}
-
 export function childEnv({ home }, env = process.env) {
   return { ...env, DSH_HOME: home }
 }
@@ -143,12 +154,108 @@ export function webArgs(options) {
   return ['--host', '127.0.0.1', '--port', String(options.port), '--no-open']
 }
 
-export async function verify(options) {
+// Reject an accidental second launch before DSH writes its runtime root.
+// DSH still performs the actual bind. Doctor can inspect a running instance.
+export async function checkAvailablePort({ port }) {
+  const probe = createServer(socket => socket.destroy())
+  await new Promise((resolve, reject) => {
+    probe.once('error', error => reject(error.code === 'EADDRINUSE'
+      ? new Error('本机端口 ' + port + ' 已被占用。请检查是否已经启动了 workthink 或 DSH Web。')
+      : error))
+    probe.listen({ host:'127.0.0.1', port, exclusive:true }, () => probe.close(resolve))
+  })
+}
+
+// Cordis replaces a row's entire config. Keep the fields the display
+// patches do not manage, including preferences for other sidebar tabs.
+function displayOverrides(entries, patches) {
+  return patches.map(patch => {
+    if (!patch.config) return patch
+    if (!['ui-settings', 'ui-chat', 'better-sidebar'].includes(patch.id)) {
+      throw new Error('只可合并界面显示配置。')
+    }
+    const prior = entries.find(row => row.id === patch.id)?.config
+    if (prior == null) return patch
+    if (typeof prior !== 'object' || Array.isArray(prior) || '__jsExpr' in prior) {
+      throw new Error('显示配置必须是对象。')
+    }
+    const config = { ...prior, ...patch.config }
+    if (patch.id === 'better-sidebar') {
+      config.tabsEnabled = { ...prior.tabsEnabled, ...patch.config.tabsEnabled }
+    }
+    return { ...patch, config }
+  })
+}
+
+export async function composition(options, profile) {
+  const { composeEntries, loadOverlayPatches, readProfilePatches } = await import('@deepseek-ai/dsh-app-boot')
+  const files = patchFiles(options)
+  const [local, ...display] = files
+  const context = {
+    dir: profile.dir, name: profile.name, patchPath: profile.patchPath,
+    home: options.home, installAnchor, overlayPaths: [local],
+    telemetryDisabledEnv: process.env.DSH_TELEMETRY_DISABLED,
+  }
+  try {
+    const base = readProfilePatches('dsh', context, profile)
+    const defaults = composeEntries([base])
+    if (!display.length) return { entries: defaults, files }
+    const patches = display.flatMap(file => loadOverlayPatches('dsh', file))
+    const merged = displayOverrides(defaults, patches)
+    const entries = composeEntries([base, merged])
+    if (isDeepStrictEqual(merged, patches)) return { entries, files }
+    // Only the three display rows can carry inherited fields. Keep model
+    // config, credentials and other profile layers out of the UI overlay.
+    return { entries, files: [local], display: stringifyEntryYaml(merged) }
+  } catch {
+    // A parser error can quote personal settings.
+    throw new Error('DSH 配置合并失败。请核对配置格式与显示偏好。')
+  }
+}
+
+// Only startup may write the combined display layer. The compatibility
+// profile lives beside the original Web directory and is owned by workthink.
+export function startupPatches(profile, plan) {
+  if (!plan.display) return plan.files
+  const file = join(profile.dir, 'workthink-display.generated.yml')
+  const marker = '# workthink display preferences (generated)\n'
+  if (existsSync(file)) {
+    if (!lstatSync(file).isFile() || !read(file).startsWith(marker)) {
+      throw new Error('显示配置文件名已被占用，原文件未修改。')
+    }
+    if (read(file) === marker + plan.display) return [...plan.files, file]
+  }
+  const tmp = file + '.' + randomUUID() + '.tmp'
+  writeFileSync(tmp, marker + plan.display, { mode: 0o600, flag: 'wx' })
+  renameSync(tmp, file)
+  return [...plan.files, file]
+}
+
+function hasLocalAdmin(entries, home) {
+  const store = entries.find(row => row.id === 'credentials')
+  const ref = entries.find(row => row.id === 'dsh-login')?.config?.password
+  // Only the supported local store can be checked without starting DSH.
+  if (store?.name !== '@deepseek-ai/dsh-credentials-local' || (store.disabled ?? false) !== false ||
+      store.config?.path != null || store.config?.dshHome != null || typeof ref !== 'string') return false
+  const file = join(home, CREDENTIALS_FILENAME)
+  try {
+    const stat = lstatSync(file)
+    if (!stat.isFile() || (process.platform !== 'win32' && (stat.mode & 0o077))) return false
+    const { refs } = parseCredentialsDocument(read(file), file)
+    const records = JSON.parse(refs.get(ref + '_USERS'))
+    return Array.isArray(records) && records.some(user => user?.isAdmin === true && !user.disabled &&
+      user.username && user.salt && user.hash)
+  } catch {
+    // Never echo account records, credential parser errors or raw input.
+    return false
+  }
+}
+
+export async function preflight(options) {
   const versions = checkVersions()
   await prepareBrand(modules, { check: true })
-  const { createRuntimeResolution, loadProfileDirectory } = await import('@deepseek-ai/dsh-app-boot')
-  const profile = loadProfileDirectory('dsh', checkProfile(options), installAnchor, { userLayer: false })
-  profile.dir = runtimeDirectory(options)
+  const { createRuntimeResolution } = await import('@deepseek-ai/dsh-app-boot')
+  const profile = await resolvedWebProfile(options)
   if (profile.skippedBundles.length) throw new Error('存在未加载的 Web 组件。')
   const resolution = await createRuntimeResolution({ installAnchor, profile, home: options.home })
   for (const name of required) {
@@ -157,23 +264,36 @@ export async function verify(options) {
       throw new Error('运行时组件来源与锁定的安装不一致。组件 ' + name)
     }
   }
-  const result = spawnSync(process.execPath, [cli, ...cliOptions(options), '--dump-config'], {
-    env: childEnv(options), cwd: project, windowsHide: true, encoding: 'utf8', timeout: 30000, maxBuffer: 8 << 20,
-  })
-  // Never log the user's composed profile: it can contain provider settings.
-  if (result.error) throw result.error
-  if (result.status !== 0) throw new Error('DSH 配置合并失败。请核对配置和插件版本。')
-  checkComposition(result.stdout, options.mode)
-  return versions
+  const plan = await composition(options, profile)
+  checkComposition(plan.entries, options)
+  if (options.existing && !hasLocalAdmin(plan.entries, options.home)) {
+    throw new Error('无法确认原 Web 管理员账号。已停止启动，请核对本地数据目录及备份。')
+  }
+  return { versions, profile, plan }
 }
 
-export function checkComposition(source, mode) {
-  // Read DSH's native !!js fields as strings. Do not run profile expressions.
-  const document = parseDocument(source, { logLevel: 'silent' })
-  if (document.errors.length) throw new Error('合并配置无法解析。')
-  const entries = document.toJS()
+export async function verify(options) {
+  return (await preflight(options)).versions
+}
+
+export function checkComposition(entries, { mode, port }) {
   if (!Array.isArray(entries)) throw new Error('缺少 Web 配置。')
-  const row = id => entries.find(item => item.id === id)
+  const row = id => {
+    const matches = entries.filter(item => item.id === id)
+    if (matches.length > 1) throw new Error('存在重复的 Web 组件 ' + id)
+    return matches[0]
+  }
+  const startup = row('web-startup')
+  const server = row('webserver')
+  const config = server?.config ?? {}
+  // Accept the pinned native expressions or the exact requested literals.
+  // No !!js expression from a profile is evaluated during inspection.
+  if (startup?.name !== '@deepseek-ai/dsh-web-app/startup' || (startup.disabled ?? false) !== false ||
+      server?.name !== '@deepseek-ai/dsh-host-webserver' || (server.disabled ?? false) !== false ||
+      (config.host !== '127.0.0.1' && !isDeepStrictEqual(config.host, { __jsExpr: "ctx.webStartup.host ?? '127.0.0.1'" })) ||
+      (config.port !== port && !isDeepStrictEqual(config.port, { __jsExpr: 'ctx.webStartup.port ?? 3080' }))) {
+    throw new Error('Web 配置与本机监听地址或指定端口不一致，已停止启动。')
+  }
   for (const id of ['dsh-login', 'workthink-office-ui', 'ui-chat', 'ui-approval', 'ui-attachment',
     'ui-deliverables', 'ui-user-questions', 'better-sidebar', 'dsh-sidebar-superdoc-docx']) {
     if (!row(id) || row(id).disabled === true) throw new Error('缺少必要组件 ' + id)
@@ -185,12 +305,15 @@ export function checkComposition(source, mode) {
   }
   if (login.name !== '@islibaodong/dsh-login' || (login.disabled ?? false) !== false ||
       login.config?.enabled !== true || login.config?.takeOverWebRuntime !== true ||
+      (Object.hasOwn(login.config, 'apiBridgeAuth') && login.config.apiBridgeAuth !== true) ||
       row('web-runtime')?.disabled !== true || row('ui-brand-official')?.disabled !== true) {
     throw new Error('登录插件或品牌配置未启用。已停止启动。')
   }
+  const tabs = row('better-sidebar').config?.tabsEnabled
   if (mode === 'employee' && (row('ui-chat').config?.transcriptView !== 'compact' ||
+      row('ui-chat').config?.linkOpening !== 'sidebar' || row('ui-settings')?.config?.enabled !== false ||
       row('ui-sidebar-terminal')?.disabled !== true || row('ui-plugin-manager')?.disabled !== true ||
-      row('better-sidebar').config?.tabsEnabled?.['terminal-bottom'] !== false)) {
+      tabs?.['terminal-bottom'] !== false || !tabs.browser || !tabs.files || !tabs.editor)) {
     throw new Error('员工显示配置未正确合并。')
   }
 }

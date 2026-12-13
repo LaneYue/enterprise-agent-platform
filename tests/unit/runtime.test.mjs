@@ -3,10 +3,12 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { spawnSync } from 'node:child_process'
+import { createServer } from 'node:net'
+import { once } from 'node:events'
+import { composeEntries, readProfilePatches } from '@deepseek-ai/dsh-app-boot'
 import {
-  checkComposition, checkProfile, checkVersions, childEnv, cli, cliOptions, initProfile,
-  modules, project, resolvedWebProfile, runtimeDirectory, settings, verify, webArgs,
+  checkAvailablePort, checkComposition, checkProfile, checkVersions, childEnv, composition, initProfile, installAnchor,
+  modules, project, resolvedWebProfile, runtimeDirectory, settings, startupPatches, verify, webArgs,
 } from '../../dsh/scripts/runtime.mjs'
 import { prepareBrand, replaceOnce } from '../../dsh/scripts/branding.mjs'
 
@@ -27,6 +29,7 @@ test('default installation is separate from the DSH personal profile', () => {
   assert.equal(settings({}).port, 3080)
   assert.throws(() => settings({ WORKTHINK_HOME: './relative' }))
   assert.throws(() => settings({ WORKTHINK_EXISTING_WEB: '1' }))
+  assert.throws(() => settings({ WORKTHINK_EXISTING_WEB: 'true' }))
   assert.throws(() => settings({ WORKTHINK_MODE: 'other' }))
 })
 
@@ -54,11 +57,32 @@ test('reruns preserve settings, and refuse a mismatched profile', t => {
   assert.equal(readFileSync(file, 'utf8'), value)
 })
 
+test('a second launch fails before writing a runtime root on an occupied port', async () => {
+  const server = createServer().listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const { port } = server.address()
+  try {
+    await assert.rejects(checkAvailablePort({ port }), /端口.*已被占用/)
+  } finally {
+    await new Promise(resolve => server.close(resolve))
+  }
+  await checkAvailablePort({ port })
+})
+
 test('orphaned data must not trigger first-run setup', t => {
-  const options = testHome(t)
-  mkdirSync(join(options.home,'sessions'))
-  assert.throws(() => initProfile(options))
-  assert.equal(existsSync(join(options.home,'profiles/web/package.json')), false)
+  for (const name of ['sessions', '.dsh-login', 'workspaces', 'documents', 'storages']) {
+    const options = testHome(t)
+    mkdirSync(join(options.home, name))
+    writeFileSync(join(options.home, name, 'saved'), 'fixture')
+    assert.throws(() => initProfile(options))
+    assert.equal(existsSync(join(options.home, 'profiles/web/package.json')), false)
+  }
+  for (const name of ['.credentials.yaml', 'cordis.patch.yml']) {
+    const options = testHome(t)
+    writeFileSync(join(options.home, name), 'fixture')
+    assert.throws(() => initProfile(options))
+    assert(!existsSync(join(options.home, 'profiles')))
+  }
 })
 
 test('existing Web mode never creates a new account store', t => {
@@ -67,7 +91,7 @@ test('existing Web mode never creates a new account store', t => {
   assert(!existsSync(join(options.home,'profiles')))
 })
 
-test('a user-installed plugin does not override the release or user settings', async t => {
+function legacyHome(t) {
   const options = testHome(t)
   initProfile(options)
   const dir = checkProfile(options)
@@ -75,10 +99,15 @@ test('a user-installed plugin does not override the release or user settings', a
   const legacy = JSON.parse(readFileSync(file))
   legacy.dsh.profile.bundles.pop()
   writeFileSync(file, JSON.stringify(legacy))
+  return { ...options, existing: true }
+}
+
+test('a user-installed plugin does not override the release or user settings', async t => {
+  const options = legacyHome(t)
+  const dir = checkProfile(options)
   const userPatch = join(dir, 'cordis.patch.yml')
   writeFileSync(userPatch, '- id: ui-chat\n  config:\n    performanceUsage: compact\n')
-  options.existing = true
-  const profile = await resolvedWebProfile(options)
+  const profile = await resolvedWebProfile(options, true)
   assert.notEqual(profile.dir, dir)
   assert.equal(profile.patchPath, userPatch)
   assert.equal(profile.patches[0].config.performanceUsage, 'compact')
@@ -90,6 +119,7 @@ test('a user-installed plugin does not override the release or user settings', a
 test('installed versions and root lockfile agree', () => {
   const lock = JSON.parse(readFileSync(join(project, 'package-lock.json'), 'utf8'))
   const versions = checkVersions()
+  assert.equal(lock.packages[''].engines.node, lock.packages['node_modules/@deepseek-ai/dsh'].engines.node)
   for (const [name,version] of Object.entries(versions)) {
     const node = lock.packages['node_modules/' + name]
     assert.equal((node.link ? lock.packages[node.resolved] : node).version, version)
@@ -126,19 +156,104 @@ test('installation is idempotent and retains login endpoints', async () => {
   }
 })
 
-test('DSH merges both interface profiles and retains required components', async t => {
+test('DSH checks both interfaces without rewriting a personal profile root', async t => {
   const options = testHome(t)
   initProfile(options)
-  for (const mode of ['employee','developer']) await verify({ ...options, mode })
-  const dump = spawnSync(process.execPath, [cli,...cliOptions(options),'--dump-config'], {
-    env: childEnv(options), encoding:'utf8', windowsHide:true,
-  })
-  assert.equal(dump.status,0)
-  assert.doesNotThrow(() => checkComposition(dump.stdout, 'employee'))
-  const missing = dump.stdout.replace('- id: ui-approval\n', '- id: removed-approval\n')
-  assert.throws(() => checkComposition(missing,'employee'),/ui-approval/)
-  const unsafe = dump.stdout.replace('takeOverWebRuntime: true', 'takeOverWebRuntime: false')
-  assert.throws(() => checkComposition(unsafe,'employee'),/登录插件/)
-  const noBrowser = dump.stdout.replace('- id: ui-sidebar-browser\n', '- id: removed-browser\n')
-  assert.throws(() => checkComposition(noBrowser, 'employee'), /浏览器/)
+  const file = join(checkProfile(options), 'cordis.yml')
+  const original = '# sentinel for read-only inspection\n[]\n'
+  writeFileSync(file, original)
+  for (const mode of ['employee', 'developer']) {
+    await verify({ ...options, mode })
+    assert.equal(readFileSync(file, 'utf8'), original)
+  }
+  const plan = await composition(options, await resolvedWebProfile(options))
+  assert.equal(plan.display, undefined)
+  const check = (id, change) => {
+    const copy = structuredClone(plan.entries)
+    change(copy.find(row => row.id === id))
+    checkComposition(copy, options)
+  }
+  assert.doesNotThrow(() => checkComposition(plan.entries, options))
+  assert.throws(() => check('ui-approval', row => row.disabled = true), /ui-approval/)
+  assert.throws(() => check('dsh-login', row => row.config.takeOverWebRuntime = false), /登录插件/)
+  assert.throws(() => check('dsh-login', row => row.config.apiBridgeAuth = false), /登录插件/)
+  assert.throws(() => check('dsh-login', row => row.disabled = { __jsExpr: 'false' }), /登录插件/)
+  assert.throws(() => check('ui-sidebar-browser', row => row.disabled = true), /浏览器/)
+  assert.throws(() => check('ui-chat', row => row.config.linkOpening = 'new-tab'), /员工显示/)
+  assert.throws(() => check('better-sidebar', row => row.config.tabsEnabled.browser = false), /员工显示/)
+  assert.throws(() => check('web-startup', row => row.disabled = true), /监听/)
+  for (const host of ['0.0.0.0', '192.0.2.99', { __jsExpr: 'ctx.someOtherHost' }]) {
+    assert.throws(() => check('webserver', row => row.config.host = host), /监听/)
+  }
+  assert.throws(() => check('webserver', row => row.config.port = 8081), /监听/)
+  assert.doesNotThrow(() => check('webserver', row => row.config = { host: '127.0.0.1', port: options.port }))
+})
+
+test('compatibility checks reject missing, invalid and empty stores without printing personal values', async t => {
+  const options = legacyHome(t)
+  const file = join(options.home, '.credentials.yaml')
+  const original = join(checkProfile(options), 'cordis.yml')
+  writeFileSync(original, '# preserved\n[]\n')
+  for (const value of [undefined, 'invalid fixture', 'version: 1\nrefs: {}',
+    'version: 1\nrefs:\n  DSH_LOGIN_PASSWORD_USERS: \'[]\'',
+    'version: 1\nrefs:\n  DSH_LOGIN_PASSWORD_USERS: \'[{"isAdmin":true,"disabled":true}]\'' ]) {
+    if (value) writeFileSync(file, value, { mode: 0o600 })
+    await assert.rejects(verify(options), {message: '无法确认原 Web 管理员账号。已停止启动，请核对本地数据目录及备份。'})
+    assert(!existsSync(runtimeDirectory(options)))
+    assert.equal(readFileSync(original, 'utf8'), '# preserved\n[]\n')
+    if (value) assert.equal(readFileSync(file, 'utf8'), value)
+  }
+})
+
+test('personal sidebar preferences survive both startup and the runtime re-read', async t => {
+  const options = legacyHome(t)
+  const dir = checkProfile(options)
+  const file = join(dir, 'cordis.patch.yml')
+  const patch = [
+    '- id: better-sidebar', '  config:', '    guideRows: 4', '    editorExplorer: true',
+    '    tabsEnabled:', '      jobs: false', '      browser: false', '      git: true',
+    '- id: agent-default-model', '  config:', '    provider: never-copy-this-provider', '',
+  ].join('\n')
+  writeFileSync(file, patch)
+  const profile = await resolvedWebProfile(options)
+  const plan = await composition(options, profile)
+  assert(!existsSync(profile.dir))
+  assert(!plan.display.includes('never-copy-this-provider'))
+  const prefs = plan.entries.find(row => row.id === 'better-sidebar').config
+  assert.equal(prefs.guideRows, 4)
+  assert.equal(prefs.editorExplorer, true)
+  assert.equal(prefs.tabsEnabled.jobs, false)
+  assert.equal(prefs.tabsEnabled.browser, true)
+  assert.equal(prefs.tabsEnabled.git, false)
+  runtimeDirectory(options, true)
+  const overlayPaths = startupPatches(profile, plan)
+  assert.deepEqual(startupPatches(profile, plan), overlayPaths)
+  assert.equal(dirname(overlayPaths.at(-1)), profile.dir)
+  assert.notEqual(profile.dir, dir)
+  const ctx = { ...profile, home: options.home, overlayPaths, installAnchor,
+    telemetryDisabledEnv: process.env.DSH_TELEMETRY_DISABLED }
+  const reloaded = composeEntries([readProfilePatches('dsh', ctx)])
+  assert.deepEqual(reloaded, plan.entries)
+  assert.equal(readFileSync(file, 'utf8'), patch)
+  const dev = await composition({ ...options, mode: 'developer' }, profile)
+  assert.equal(dev.entries.find(row => row.id === 'better-sidebar').config.tabsEnabled.git, true)
+  assert.equal(dev.display, undefined)
+  writeFileSync(overlayPaths.at(-1), '# private file\n')
+  assert.throws(() => startupPatches(profile, plan), /已被占用/)
+  assert.equal(readFileSync(overlayPaths.at(-1), 'utf8'), '# private file\n')
+})
+
+test('the settings editor sees the same profile and home layers as the loader', async t => {
+  const { ConfigEditor } = await import('@deepseek-ai/dsh-config-editor')
+  const options = legacyHome(t)
+  const original = checkProfile(options)
+  writeFileSync(join(original, 'cordis.patch.yml'), '- id: ui-chat\n  config:\n    foldedReplies: all\n')
+  const homePatchPath = join(options.home, 'cordis.patch.yml')
+  writeFileSync(homePatchPath, '- id: ui-chat\n  config:\n    foldedReplies: final\n')
+  const profile = await resolvedWebProfile(options, true)
+  const profileContext = { ...profile, home: options.home, installAnchor, overlayPaths: [] }
+  const loaded = ConfigEditor.prototype.load.call({ ownerContext: {profileContext}, homePatchPath })
+  const expected = readProfilePatches('dsh', profileContext)
+  assert.equal(loaded.profile.patches.length, 1)
+  assert.deepEqual([...loaded.prefix, ...loaded.home], expected)
 })

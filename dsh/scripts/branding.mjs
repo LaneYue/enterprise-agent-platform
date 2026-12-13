@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import sharp from 'sharp'
+import { createOfficeInteractions } from '../patches/office-interactions.mjs'
 
 const assets = fileURLToPath(new URL('../branding/', import.meta.url))
 const web = '@deepseek-ai/dsh-web-frontend/dist'
@@ -50,15 +51,52 @@ function loginView(js, logo) {
   ].join('\n'))
 }
 
+function loginInteractions(js) {
+  const init = 'const ownership = new OwnershipIndex(join4(dataDir, "ownership.json"));'
+  js = replaceOnce(js, init, init + '\n  const interactions = (' +
+    createOfficeInteractions.toString().replaceAll('\r\n', '\n') + ')(ownership, peerUser);')
+  js = replaceOnce(js, 'createApiBridgeAuth({\n        store,', 'createApiBridgeAuth({\n        interactions,\n        store,')
+  js = replaceOnce(js, 'if (!USER_ALLOWED.has(endpoint)) {',
+    'if (!USER_ALLOWED.has(endpoint) && !deps.interactions?.accepts(request)) {')
+  // Cordis proxies service methods. Match the actual registered property
+  // when removing the original login hooks after a reload or partial start.
+  for (const method of ['admit', 'dispatchRpc', 'openWireStream']) {
+    js = replaceOnce(js, 'if (target.' + method + ' !== shadow) return;',
+      'if (Object.getOwnPropertyDescriptor(target, "' + method + '")?.value !== shadow) return;')
+  }
+  return replaceSection(js, 'const uninstallAdmit = installAdmitShadow(', '      }, "dsh-login: dispatch-seam guard");', [
+    'const gateway = tryGetService(fork, "typertGateway");',
+    '        return interactions.install(gateway, [',
+    '          () => installAdmitShadow(fork.connection, guardDeps, warnLog),',
+    '          () => installDispatchShadows(gateway, guardDeps, warnLog),',
+    '        ]);', '',
+  ].join('\n'))
+}
+
 function docxViewer(input) {
   const patch = text(new URL('../patches/dsh-better-sidebar-0.34.1-docx.patch', import.meta.url))
-  const [removed, added] = patch.split(/\r?\n/).filter(line => /^[-+]\s+return file /.test(line))
-  if (!removed || !added || removed[0] !== '-' || added[0] !== '+') throw new Error('DOCX 补丁格式不匹配。')
-  const output = replaceOnce(input, removed.slice(1), added.slice(1))
-  if (sha(output) !== '9c4a2f25712ae72c3a12a61bcc9e59b12092906c6fc575bd1ee24b06d264ac75') {
+  // The tree and chat must use the same session-scoped DOCX address.
+  // Otherwise the same file gets two editors with independent drafts.
+  const changes = patch.split(/\r?\n/).filter(line => /^[-+]\s+/.test(line))
+  let output = input
+  for (let i = 0; i < changes.length; i += 2) {
+    const [removed, added] = changes.slice(i, i + 2)
+    if (removed[0] !== '-' || added?.[0] !== '+') throw new Error('DOCX 补丁格式不匹配。')
+    output = replaceOnce(output, removed.slice(1), added.slice(1))
+  }
+  if (sha(output) !== '2bad2103ad97aa2dbfb7519b0d7053b12895343c9a2cd9f504f1b2673b1f3cfb') {
     throw new Error('DOCX 补丁与验收版本不一致。')
   }
   return output
+}
+
+// With separate runtime and user directories the native editor already
+// writes context.patchPath, but reads from context.dir. Read the same layer
+// the loader uses so home-level edits keep the correct inherited prefix.
+function configEditor(input) {
+  const anchor = 'const profile = loadProfileDirectory("dsh", context.dir, context.installAnchor);'
+  return replaceOnce(input, anchor, anchor +
+    '\n\t\tif (profile.patchPath !== context.patchPath) profile.patches = loadOptionalPatches("dsh", context.patchPath) ?? [];')
 }
 
 function heroCopy(js) {
@@ -96,11 +134,13 @@ function atomicWrite(file, bytes) {
 export async function prepareBrand(modules, { check = false } = {}) {
   const logo = readFileSync(join(assets, 'mark.svg'))
   const transforms = {
-    '@islibaodong/dsh-login/dist/index.js': js => loginView(js, logo),
+    '@islibaodong/dsh-login/dist/index.js': js => loginInteractions(loginView(js, logo)),
+    '@deepseek-ai/dsh-api-gateway/lib/index.js': js => js,
     '@deepseek-ai/dsh-client-ui-layout/lib/client.js': js =>
       replaceOnce(js, 'const productTitle=\x60DeepSeek Harness\x60', 'const productTitle=\x60workthink\x60'),
     '@deepseek-ai/dsh-client-ui-conversation/lib/client.js': heroCopy,
     '@deepseek-ai/dsh-client-ui-settings-models/lib/client.js': welcomeCopy,
+    '@deepseek-ai/dsh-config-editor/lib/index.js': configEditor,
     'dsh-better-sidebar/lib/client.js': docxViewer,
     [web + '/index.html']: html => replaceOnce(
       replaceOnce(html, '<title>DeepSeek Harness</title>', '<title>workthink</title>'),

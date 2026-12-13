@@ -2,6 +2,11 @@
 .env
 .env.*
 !.env.example
+.credentials.yaml
+.credentials.yml
+secrets.json
+*.tmp
+workthink-*.generated.yml
 .workthink/
 .workthink-*/
 .dsh/
