@@ -1,0 +1,12 @@
+diff --git a/lib/client.js b/lib/client.js
+--- a/lib/client.js
++++ b/lib/client.js
+@@ -56580,7 +56580,7 @@
+ 							patterns: ["dsh-resource://file/**"],
+ 							canOpen: (address) => {
+ 								const file = parseFileAddress(address);
+-								return file !== void 0 && !hostOwnedPath(file.path);
++								return file !== void 0 && (!hostOwnedPath(file.path) || (/\.docx$/i.test(file.path) && service.matchFileViewer(file.path)?.id === "superdoc:docx"));
+ 							}
+ 						} : {},
+ 						priority: "extension",

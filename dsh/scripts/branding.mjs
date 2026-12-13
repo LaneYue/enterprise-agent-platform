@@ -1,0 +1,158 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import sharp from 'sharp'
+
+const assets = fileURLToPath(new URL('../branding/', import.meta.url))
+const web = '@deepseek-ai/dsh-web-frontend/dist'
+const text = file => readFileSync(file, 'utf8')
+const hashes = JSON.parse(text(new URL('../patches/upstream.json', import.meta.url)))
+const sha = bytes => createHash('sha256').update(bytes).digest('hex')
+
+export function replaceOnce(input, before, after) {
+  const pos = input.indexOf(before)
+  if (pos < 0 || pos !== input.lastIndexOf(before)) throw new Error('模板锚点缺失或有多处匹配。请复核锁定的上游版本。')
+  return input.slice(0, pos) + after + input.slice(pos + before.length)
+}
+
+function replaceSection(input, start, end, replacement) {
+  const begin = input.indexOf(start)
+  const stop = input.indexOf(end, begin)
+  if (begin < 0 || stop < begin || begin !== input.lastIndexOf(start)) throw new Error('登录页模板已变化。')
+  return replaceOnce(input, input.slice(begin, stop), replacement)
+}
+
+function loginView(js, logo) {
+  const copy = text(join(assets, 'login.html')).trim()
+  if (/[\x60]|\$\{|<script/i.test(copy)) throw new Error('登录页介绍只允许静态内容。')
+  const icon = '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,' + logo.toString('base64') + '">'
+  js = replaceOnce(js, '</title>', '</title>\n  ' + icon)
+  js = replaceOnce(js, '</style>', [
+    '    .pane--light { --accent: #365ec1; }',
+    '    .card button[type="submit"]:hover { background: #294faa; }',
+    '    .card input::placeholder { color: #5c6981; }',
+    '    @media (max-width: 880px) and (max-height: 760px) { .features { display: none; } }',
+    '  </style>',
+  ].join('\n'))
+  js = replaceSection(js, '<header class="brand">', '<section class="pane pane--light">',
+    copy + '\n      </div>\n    </section>\n    ')
+  // Only adjust visible copy. Preserve the upstream form and request handlers.
+  js = replaceSection(js, 'function renderLoginPage() {\n  return renderPage({', '    fields:', [
+    'function renderLoginPage() {', '  return renderPage({',
+    '    title: "登录 · workthink",', '    heading: "登录 workthink",',
+    '    subtitle: "使用工作账号继续。",', '',
+  ].join('\n'))
+  return replaceSection(js, 'function renderSetupPage() {\n  return renderPage({', '    fields:', [
+    'function renderSetupPage() {', '  return renderPage({',
+    '    title: "初始化 · workthink",', '    heading: "初始化 workthink",',
+    '    subtitle: "创建第一个管理员账号。",', '',
+  ].join('\n'))
+}
+
+function docxViewer(input) {
+  const patch = text(new URL('../patches/dsh-better-sidebar-0.34.1-docx.patch', import.meta.url))
+  const [removed, added] = patch.split(/\r?\n/).filter(line => /^[-+]\s+return file /.test(line))
+  if (!removed || !added || removed[0] !== '-' || added[0] !== '+') throw new Error('DOCX 补丁格式不匹配。')
+  const output = replaceOnce(input, removed.slice(1), added.slice(1))
+  if (sha(output) !== '9c4a2f25712ae72c3a12a61bcc9e59b12092906c6fc575bd1ee24b06d264ac75') {
+    throw new Error('DOCX 补丁与验收版本不一致。')
+  }
+  return output
+}
+
+function heroCopy(js) {
+  // The distributed web client embeds its locale dictionary at build time.
+  for (const [from, to] of [
+    ['探索未至之境', 'workthink'], ['Into the Unknown', 'workthink'],
+    ['描述你想要构建的内容, / 调用指令, @ 文件或对话', '描述要完成的工作，或拖入文件开始'],
+    ['Describe what you want to build, / commands, @ files or sessions', 'Describe your task or drop files here'],
+  ]) js = replaceOnce(js, '\x60' + from + '\x60', '\x60' + to + '\x60')
+  return js
+}
+
+// This build still advertises an older release in the one-time notice.
+// Retain the preview warning and credit. Provider and account names stay intact.
+function welcomeCopy(js) {
+  const notices = {
+    '预览版说明': 'workthink 基于 DeepSeek Harness，当前处于试用阶段。你可以在对话中添加文件，点击示例填入需求，再修改和发送。\n\n请使用示例数据，核对生成的数字和文档后再使用。',
+    'Preview Notice': 'workthink is a preview built on DeepSeek Harness. Attach a file, choose a starter and edit the draft before sending.\n\nUse sample data and verify calculations and documents before relying on them.',
+  }
+  for (const [title, copy] of Object.entries(notices)) {
+    const marker = 'welcomeTitle:\x60' + title + '\x60,welcomeBody:\x60'
+    js = replaceSection(js, marker, '\x60,welcomeContinue:', marker + copy)
+  }
+  return js
+}
+
+function atomicWrite(file, bytes) {
+  const tmp = file + '.' + randomUUID() + '.tmp'
+  writeFileSync(tmp, bytes, { flag: 'wx' })
+  renameSync(tmp, file)
+}
+
+// Never mutate linked package-store files in place. Validate every input
+// before replacement. A rerun only accepts a known upstream or previous output.
+export async function prepareBrand(modules, { check = false } = {}) {
+  const logo = readFileSync(join(assets, 'mark.svg'))
+  const transforms = {
+    '@islibaodong/dsh-login/dist/index.js': js => loginView(js, logo),
+    '@deepseek-ai/dsh-client-ui-layout/lib/client.js': js =>
+      replaceOnce(js, 'const productTitle=\x60DeepSeek Harness\x60', 'const productTitle=\x60workthink\x60'),
+    '@deepseek-ai/dsh-client-ui-conversation/lib/client.js': heroCopy,
+    '@deepseek-ai/dsh-client-ui-settings-models/lib/client.js': welcomeCopy,
+    'dsh-better-sidebar/lib/client.js': docxViewer,
+    [web + '/index.html']: html => replaceOnce(
+      replaceOnce(html, '<title>DeepSeek Harness</title>', '<title>workthink</title>'),
+      'name="apple-mobile-web-app-title" content="DSH"', 'name="apple-mobile-web-app-title" content="workthink"'),
+    [web + '/manifest.webmanifest']: data => JSON.stringify({
+      ...JSON.parse(data), name: 'workthink', short_name: 'workthink',
+    }, null, 2) + '\n',
+    [web + '/favicon.svg']: () => logo,
+    [web + '/favicon-dark.svg']: () => logo.toString('utf8').replace('#16191d', '#fafafa').replace('#fff"', '#16191d"'),
+  }
+  for (const [file, size] of [['apple-touch-icon.png', 180], ['icon-192.png', 192],
+    ['icon-512.png', 512], ['icon-maskable-512.png', 512]]) {
+    transforms[web + '/' + file] = () => file.startsWith('icon-maskable')
+      ? sharp(logo, { density: 1152 }).resize(384, 384)
+        .extend({ top: 64, bottom: 64, left: 64, right: 64, background: '#16191d' })
+        .flatten({ background: '#16191d' }).png().toBuffer()
+      : sharp(logo, { density: 1152 }).resize(size, size).png().toBuffer()
+  }
+
+  const manifest = join(modules, '.workthink-install.json')
+  const prior = existsSync(manifest) ? JSON.parse(text(manifest)) : {}
+  const changes = []
+  const next = {}
+  for (const [key, transform] of Object.entries(transforms)) {
+    const file = join(modules, key)
+    const current = readFileSync(file)
+    const digest = sha(current)
+    const original = digest === hashes[key]
+    const copy = join(modules, '.workthink-upstream', hashes[key])
+    if (!original && (digest !== prior[key] || !existsSync(copy) || sha(readFileSync(copy)) !== hashes[key])) {
+      throw new Error('无法核对 ' + key + ' 的上游版本。请先用 npm ci 恢复依赖。')
+    }
+    const base = original ? current : readFileSync(copy)
+    const output = Buffer.from(await transform(base.toString('utf8')))
+    next[key] = sha(output)
+    if (digest !== next[key]) changes.push({ file, output, current, copy, base, key })
+  }
+  if (check && changes.length) throw new Error('请运行 npm run setup。待处理文件数 ' + changes.length)
+  if (!check && changes.length) {
+    mkdirSync(join(modules, '.workthink-upstream'), { recursive: true })
+    const applied = []
+    try {
+      for (const item of changes) {
+        atomicWrite(item.copy, item.base)
+        atomicWrite(item.file, item.output)
+        applied.push(item)
+      }
+      atomicWrite(manifest, JSON.stringify(next, null, 2) + '\n')
+    } catch (err) {
+      for (const item of applied.reverse()) atomicWrite(item.file, item.current)
+      throw err
+    }
+  }
+  return changes.map(item => item.key)
+}

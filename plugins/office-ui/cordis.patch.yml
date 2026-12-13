@@ -1,0 +1,8 @@
+# Keep DSH's own sidebar, browser, hero and composer.
+- id: ui-sidebar-browser
+  disabled: false
+- id: ui-brand-official
+  disabled: true
+- insert:
+    - id: workthink-office-ui
+      name: '@workthink/office-ui'

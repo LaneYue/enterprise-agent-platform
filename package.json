@@ -1,0 +1,25 @@
+{
+  "name": "workthink",
+  "version": "0.1.0",
+  "private": true,
+  "description": "workthink · 基于 DeepSeek Harness 的办公助手",
+  "type": "module",
+  "engines": {
+    "node": ">=24.9.0"
+  },
+  "workspaces": [
+    "dsh",
+    "plugins/*"
+  ],
+  "scripts": {
+    "setup": "node dsh/scripts/setup.mjs",
+    "start": "node dsh/scripts/start.mjs",
+    "doctor": "node dsh/scripts/doctor.mjs",
+    "test": "node --test tests/unit/*.test.mjs",
+    "test:e2e": "node tests/e2e/web.mjs"
+  },
+  "devDependencies": {
+    "fflate": "0.8.4",
+    "playwright-core": "1.62.1"
+  }
+}

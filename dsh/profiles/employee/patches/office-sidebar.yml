@@ -1,0 +1,14 @@
+# 可选 · 仅在已装 dsh-better-sidebar 0.34.1 且条目 ID 为 better-sidebar 的员工配置中使用。
+# 保留文件与编辑器，让既有的 SuperDoc 继续处理 .docx。
+# 已自定义过本行 config 时需合并已有值。以下展示偏好不能限制文件访问或终端权限。
+- id: better-sidebar
+  config:
+    autoOpenSubagent: false
+    autoOpenJobs: false
+    editorGitGutter: false
+    tabsEnabled:
+      git: false
+      clues: false
+      subagent: false
+      sidechat: false
+      terminal-bottom: false

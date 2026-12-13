@@ -1,0 +1,17 @@
+{
+  "name": "workthink-web",
+  "private": true,
+  "dependencies": {},
+  "dsh": {
+    "profile": {
+      "bundles": [
+        "@deepseek-ai/dsh-base",
+        "@deepseek-ai/dsh-web-app",
+        "@islibaodong/dsh-login",
+        "dsh-better-sidebar",
+        "dsh-sidebar-superdoc-docx",
+        "@workthink/office-ui"
+      ]
+    }
+  }
+}

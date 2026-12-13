@@ -1,0 +1,36 @@
+# DSH Web 0.3.0-rc.1 · 员工界面试用配置
+# 在独立的员工 Web 环境用 --patch 叠加。不要覆盖现有 cordis.patch.yml。
+# 同一实例的多个账号共用配置。以下仅调整展示，服务端的工具和文件权限需要另外控制。
+
+# 保留设置服务和原生会话，关闭「显示代码工作视图」。
+- id: ui-settings
+  config:
+    enabled: false
+
+# 完成后优先展示最终答复和交付文件。保留展开步骤、提问、审批和停止。
+- id: ui-chat
+  config:
+    transcriptView: compact
+    collapseTiming: completion
+    foldedReplies: final
+    performanceUsage: compact
+    linkOpening: sidebar
+
+# 从普通员工界面移除原生终端、插件管理和插件推荐入口。
+- id: ui-sidebar-terminal
+  disabled: true
+- id: ui-plugin-manager
+  disabled: true
+- id: entry-customization
+  disabled: true
+- id: client-ui-creation-recommendations
+  disabled: true
+- id: client-ui-plugin-recommendations
+  disabled: true
+- id: ui-cordis
+  disabled: true
+- id: cordis-client-runner
+  disabled: true
+
+# 先由平台配置可用模型和个人工作区，验证后再收起相关选择器。
+# 如使用 Better Sidebar，另叠加 office-sidebar.yml。

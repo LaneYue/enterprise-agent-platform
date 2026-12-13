@@ -1,0 +1,16 @@
+# 第三方组件与版本
+
+项目以依赖声明和锁文件引入官方运行时及社区插件。仓库只保存本项目源码、品牌资源和必要的兼容差异。安装后的第三方代码、办公引擎、个人数据和密钥均不随源码提交。
+
+| 组件 | 固定版本 | 作用 |
+|---|---|---|
+| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.3.0-rc.1) | `0.3.0-rc.1` | 原生 Web、会话与 Agent |
+| [dsh-login](https://github.com/islibaodong/dsh-login) | `0.3.26` | 本地登录与账号管理 |
+| [Better Sidebar](https://github.com/omdsh-dev/DSH-better-sidebar) | `0.34.1` | 文件面板、编辑器注册 |
+| [SuperDoc 侧栏插件](https://github.com/chendefine/dsh-sidebar-superdoc-docx) | `0.1.0` | DOCX 编辑与保存 |
+| [SuperDoc](https://www.superdoc.dev/) | `2.10.0` | 编辑器 |
+| [DOCX Engine](https://docs.superdoc.dev/resources/docx-engine-license) | `0.9.0` | 文档引擎 |
+
+**生产使用前需核对授权。** 编辑器与引擎适用不同许可。参见 [SuperDoc 侧栏插件的第三方说明](https://github.com/chendefine/dsh-sidebar-superdoc-docx#license) 及 [DOCX Engine 原始许可](https://docs.superdoc.dev/resources/docx-engine-license)。内部测试通过不能代替公司对实际部署范围、再分发和商业用途的评估。
+
+DSH 的身份、模型和工具设置仍由上游组件提供。当前仅提供本机回环试用。请勿将共享实例作为已经完成账号间文件、进程和实时消息隔离的服务对外开放。

@@ -1,0 +1,15 @@
+{
+  "@islibaodong/dsh-login/dist/index.js": "a5c467a3c54154a42435faa033d0f2e7152d405ab899c364b915c9cee8092b19",
+  "@deepseek-ai/dsh-client-ui-layout/lib/client.js": "d6648aaaf9cca96387c3b835c7fbd1d9eddcfe4751336b50b59597756023b9ec",
+  "@deepseek-ai/dsh-client-ui-conversation/lib/client.js": "6bc8a50d7032c42eca5ba2b16b73777a5cf3624fb1586ee1b98f0df95b623d53",
+  "@deepseek-ai/dsh-client-ui-settings-models/lib/client.js": "2ce084454c66530ad564bade4c693019b9d42c0e9d54fe8f0941a22189518644",
+  "dsh-better-sidebar/lib/client.js": "47683ab0893b186c881dd4ff4a772f1975b4e220141bba536dbd670e61cd9ae8",
+  "@deepseek-ai/dsh-web-frontend/dist/index.html": "2da61176edc489055f5f8dce06c62a72149028f459269bb33160ef6c75d5dbbd",
+  "@deepseek-ai/dsh-web-frontend/dist/manifest.webmanifest": "0684508930a5e3b36e43afc1dc89252a95893a3d66cdfaccb453cc675012715b",
+  "@deepseek-ai/dsh-web-frontend/dist/favicon.svg": "9e983b4f649c25c6ca0623a50be1a6e705fd8f49f756638b980fa13b40575ab6",
+  "@deepseek-ai/dsh-web-frontend/dist/favicon-dark.svg": "dde7db781f41e7aeb4709ff5485af2bdcf7f4b4ea81b4500cfd5df44efdbd817",
+  "@deepseek-ai/dsh-web-frontend/dist/apple-touch-icon.png": "30a68c6871fc3974968cd285c63c42ddc80aa0e4d37a349cb4dbe824fa52ab92",
+  "@deepseek-ai/dsh-web-frontend/dist/icon-192.png": "1c9743b57541af97dc3ebaa88292bd681f89933917190860650b95bcffef4d1f",
+  "@deepseek-ai/dsh-web-frontend/dist/icon-512.png": "8249e7d2dc370d9a7cfb3cd10da4c90aa33b62f8b60045d54c8e7a44e1c3e375",
+  "@deepseek-ai/dsh-web-frontend/dist/icon-maskable-512.png": "0b80994078a417bf33370e6c4e5b6174313bbece29ce7f3e8c6dc538d6ec46eb"
+}
