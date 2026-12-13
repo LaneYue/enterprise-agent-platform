@@ -6,14 +6,17 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, realpathSy
 import { createServer } from 'node:net'
 import { createServer as servePage } from 'node:http'
 import { dirname, join, basename } from 'node:path'
+import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright-core'
 import { zipSync, strToU8, unzipSync, strFromU8 } from 'fflate'
-import { cli, project, initProfile, verify, webArgs, childEnv } from '../../dsh/scripts/runtime.mjs'
+import { project, initProfile, verify, childEnv } from '../../dsh/scripts/runtime.mjs'
 
 const out = join(project, 'output', 'workthink')
 mkdirSync(out, { recursive: true })
-const home = mkdtempSync(join(out, 'isolated-'))
+// Keeping the profile under the repository masks missing package resolution.
+const temp = realpathSync(tmpdir())
+const home = mkdtempSync(join(temp, 'workthink-isolated-'))
 const pw = () => randomBytes(24).toString('hex')
 const probe = createServer()
 probe.listen(0, '127.0.0.1')
@@ -46,7 +49,13 @@ async function launch(instance = options) {
   await verify(instance)
   const env = childEnv(instance, Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|USERPROFILE|HOMEDRIVE|HOMEPATH|HOME|TEMP|TMP|TMPDIR|LOCALAPPDATA|APPDATA|LANG|LC_ALL|PROGRAMFILES|PROGRAMDATA)$/i.test(key))))
-  service = spawn(process.execPath, [cli, ...webArgs(instance)], { env, cwd: home, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+  Object.assign(env, {
+    WORKTHINK_HOME: home, WORKTHINK_PORT: String(port), WORKTHINK_MODE: instance.mode,
+    WORKTHINK_EXISTING_WEB: instance.existing ? '1' : '0',
+  })
+  service = spawn(process.execPath, [join(project, 'dsh/scripts/start.mjs')], {
+    env, cwd: home, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+  })
   const record = data => { log = (log + data.toString()).slice(-5000) }
   service.stdout.on('data', record)
   service.stderr.on('data', record)
@@ -273,7 +282,7 @@ try {
   if (pages.listening) pages.close()
   await stop()
   // Only remove the new, isolated test home. Never touch the caller's profile.
-  if (dirname(realpathSync(home)) === realpathSync(out) && /^isolated-[a-zA-Z0-9]+$/.test(basename(home))) {
+  if (dirname(realpathSync(home)) === temp && /^workthink-isolated-[a-zA-Z0-9]+$/.test(basename(home))) {
     rmSync(home, { recursive: true, force: true, maxRetries: 4, retryDelay: 200 })
   }
 }

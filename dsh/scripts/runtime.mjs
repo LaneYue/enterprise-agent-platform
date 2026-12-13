@@ -1,4 +1,4 @@
-import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { isAbsolute, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
@@ -7,6 +7,7 @@ import { parseDocument } from 'yaml'
 import { prepareBrand } from './branding.mjs'
 
 export const project = fileURLToPath(new URL('../../', import.meta.url))
+export const installAnchor = join(project, 'dsh/package.json')
 export const modules = join(project, 'node_modules')
 export const cli = join(modules, '@deepseek-ai/dsh/lib/bin.js')
 export const template = join(project, 'dsh/profiles/employee')
@@ -30,7 +31,7 @@ export function settings(env = process.env) {
 
 export function checkVersions() {
   const versions = {}
-  const { dependencies } = json(join(project, 'dsh/package.json'))
+  const { dependencies } = json(installAnchor)
   for (const [name, version] of Object.entries(dependencies)) {
     const pkg = json(join(modules, name, 'package.json'))
     if (pkg.version !== version || pkg.name !== name) throw new Error('组件版本不符，请运行 npm ci。组件 ' + name)
@@ -82,18 +83,22 @@ export function initProfile(options) {
   }
 }
 
-export function cliOptions(options) {
+export function patchFiles(options) {
   const dir = checkProfile(options)
   const overlay = options.existing
     ? join(project, 'plugins/office-ui/cordis.patch.yml')
     : join(dir, 'workthink-local.yml')
-  const args = ['--profile', 'web', '--patch', overlay]
+  const files = [overlay]
   if (options.mode === 'employee') {
     for (const file of ['office-native.yml', 'office-sidebar.yml']) {
-      args.push('--patch', join(template, 'patches', file))
+      files.push(join(template, 'patches', file))
     }
   }
-  return args
+  return files
+}
+
+export function cliOptions(options) {
+  return ['--profile', 'web', ...patchFiles(options).flatMap(file => ['--patch', file])]
 }
 
 export function childEnv({ home }, env = process.env) {
@@ -101,12 +106,22 @@ export function childEnv({ home }, env = process.env) {
 }
 
 export function webArgs(options) {
-  return [...cliOptions(options), '--host', '127.0.0.1', '--port', String(options.port), '--no-open']
+  return ['--host', '127.0.0.1', '--port', String(options.port), '--no-open']
 }
 
 export async function verify(options) {
   const versions = checkVersions()
   await prepareBrand(modules, { check: true })
+  const { createRuntimeResolution, loadProfileDirectory } = await import('@deepseek-ai/dsh-app-boot')
+  const profile = loadProfileDirectory('dsh', checkProfile(options), installAnchor, { userLayer: false })
+  if (profile.skippedBundles.length) throw new Error('存在未加载的 Web 组件。')
+  const resolution = await createRuntimeResolution({ installAnchor, profile, home: options.home })
+  for (const name of required) {
+    const found = resolution.entries.find(entry => entry.name === name)
+    if (!found || realpathSync(found.packageDir) !== realpathSync(join(modules, name))) {
+      throw new Error('运行时组件来源与锁定的安装不一致。组件 ' + name)
+    }
+  }
   const result = spawnSync(process.execPath, [cli, ...cliOptions(options), '--dump-config'], {
     env: childEnv(options), cwd: project, windowsHide: true, encoding: 'utf8', timeout: 30000, maxBuffer: 8 << 20,
   })
