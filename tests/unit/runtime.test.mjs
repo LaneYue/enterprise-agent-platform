@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import {
   checkComposition, checkProfile, checkVersions, childEnv, cli, cliOptions, initProfile,
-  modules, project, settings, verify, webArgs,
+  modules, project, resolvedWebProfile, runtimeDirectory, settings, verify, webArgs,
 } from '../../dsh/scripts/runtime.mjs'
 import { prepareBrand, replaceOnce } from '../../dsh/scripts/branding.mjs'
 
@@ -65,6 +65,26 @@ test('existing Web mode never creates a new account store', t => {
   const options = { ...testHome(t), existing: true }
   assert.throws(() => initProfile(options))
   assert(!existsSync(join(options.home,'profiles')))
+})
+
+test('a user-installed plugin does not override the release or user settings', async t => {
+  const options = testHome(t)
+  initProfile(options)
+  const dir = checkProfile(options)
+  const file = join(dir, 'package.json')
+  const legacy = JSON.parse(readFileSync(file))
+  legacy.dsh.profile.bundles.pop()
+  writeFileSync(file, JSON.stringify(legacy))
+  const userPatch = join(dir, 'cordis.patch.yml')
+  writeFileSync(userPatch, '- id: ui-chat\n  config:\n    performanceUsage: compact\n')
+  options.existing = true
+  const profile = await resolvedWebProfile(options)
+  assert.notEqual(profile.dir, dir)
+  assert.equal(profile.patchPath, userPatch)
+  assert.equal(profile.patches[0].config.performanceUsage, 'compact')
+  assert.equal((await resolvedWebProfile(options)).dir, profile.dir)
+  mkdirSync(join(profile.dir, 'node_modules'))
+  assert.throws(() => runtimeDirectory(options), /目录已被占用/)
 })
 
 test('installed versions and root lockfile agree', () => {

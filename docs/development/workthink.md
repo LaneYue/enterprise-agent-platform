@@ -72,7 +72,9 @@ npm run doctor
 npm start
 ```
 
-此模式以 `--patch` 追加公司品牌插件，不向原有 bundle 列表写入新项，不重建账号。启动入口通过 DSH 的 `runProfile` 将安装源指向工作区的 `dsh/package.json`，确保项目外的数据目录也能加载办公插件。检查命令同时核对配置与组件解析路径。
+此模式以 `--patch` 追加公司品牌插件，不向原有 bundle 列表写入新项，不重建账号。启动入口通过 DSH 的 `runProfile` 将安装源指向工作区的 `dsh/package.json`，确保项目外的数据目录也能加载办公插件。
+
+兼容模式首次启动会在同一个数据目录的 `profiles/workthink-web/` 中创建轻量的运行清单。这样原 `profiles/web/node_modules/` 中的同名插件不会优先于发布版加载。原版插件留在原处，个人设置仍指向原来的 `profiles/web/cordis.patch.yml`，账号和会话共用原数据目录。不要在 `workthink-web` 中安装其他插件。检查命令会核对配置与组件解析路径。
 
 登录界面应直接要求输入原有账号。如果出现初始化页，停止服务并核对路径和备份。回退时停止 workthink 进程，使用原启动脚本和原版本运行环境。回退程序与恢复数据分开进行，保留切换后新增的业务数据。
 

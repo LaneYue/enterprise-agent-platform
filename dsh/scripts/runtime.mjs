@@ -1,4 +1,4 @@
-import { mkdirSync, existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdirSync, existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { isAbsolute, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
@@ -51,6 +51,40 @@ export function checkProfile({ home, existing }) {
     throw new Error('该目录不属于匹配的 workthink 配置。请指定独立的 WORKTHINK_HOME，原文件未修改。')
   }
   return dir
+}
+
+// In DSH, a profile-local node_modules wins over the installation map.
+// Use a separate, dependency-free resolution root for the original five
+// bundles. Preferences, credentials, sessions and documents remain in place.
+export function runtimeDirectory(options, create = false) {
+  const original = checkProfile(options)
+  if (!options.existing) return original
+  const dir = join(options.home, 'profiles', 'workthink-web')
+  const pkg = join(dir, 'package.json')
+  const manifest = {
+    name: 'workthink-profile-runtime', private: true, dependencies: {},
+    dsh: { profile: { bundles: required.slice(0, -1) } },
+  }
+  if (!existsSync(dir)) {
+    if (!create) return dir
+    mkdirSync(dir, { mode: 0o700 })
+    writeFileSync(pkg, JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
+  }
+  if (lstatSync(dir).isSymbolicLink() || !existsSync(pkg) ||
+      JSON.stringify(json(pkg)) !== JSON.stringify(manifest) ||
+      existsSync(join(dir, 'node_modules')) || existsSync(join(dir, 'cordis.patch.yml'))) {
+    throw new Error('workthink-web 配置目录已被占用。请保留现有文件并检查目录。')
+  }
+  return dir
+}
+
+export async function resolvedWebProfile(options) {
+  const { loadProfileDirectory } = await import('@deepseek-ai/dsh-app-boot')
+  const original = loadProfileDirectory('dsh', checkProfile(options), installAnchor)
+  if (!options.existing) return original
+  const dir = runtimeDirectory(options, true)
+  const runtime = loadProfileDirectory('dsh', dir, installAnchor, { userLayer: false })
+  return { ...runtime, patchPath: original.patchPath, patches: original.patches }
 }
 
 export function initProfile(options) {
@@ -114,6 +148,7 @@ export async function verify(options) {
   await prepareBrand(modules, { check: true })
   const { createRuntimeResolution, loadProfileDirectory } = await import('@deepseek-ai/dsh-app-boot')
   const profile = loadProfileDirectory('dsh', checkProfile(options), installAnchor, { userLayer: false })
+  profile.dir = runtimeDirectory(options)
   if (profile.skippedBundles.length) throw new Error('存在未加载的 Web 组件。')
   const resolution = await createRuntimeResolution({ installAnchor, profile, home: options.home })
   for (const name of required) {

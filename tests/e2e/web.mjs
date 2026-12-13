@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, realpathSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, realpathSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { createServer as servePage } from 'node:http'
 import { dirname, join, basename } from 'node:path'
@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright-core'
 import { zipSync, strToU8, unzipSync, strFromU8 } from 'fflate'
-import { project, initProfile, verify, childEnv } from '../../dsh/scripts/runtime.mjs'
+import { project, modules, initProfile, verify, childEnv } from '../../dsh/scripts/runtime.mjs'
 
 const out = join(project, 'output', 'workthink')
 mkdirSync(out, { recursive: true })
@@ -61,7 +61,12 @@ async function launch(instance = options) {
   service.stderr.on('data', record)
   for (let i = 0; i < 100 && service.exitCode == null; i++) {
     const res = await fetch(baseURL + '/login', { signal: AbortSignal.timeout(2000) }).catch(() => null)
-    if (res?.status === 200 && (await res.text()).includes(instance.existing ? '登录 workthink' : '初始化 workthink')) return
+    if (res?.status === 200) {
+      const html = await res.text()
+      assert(html.includes(instance.existing ? '登录 workthink' : '初始化 workthink'),
+        'The instance did not serve the expected branded login or setup view')
+      return
+    }
     await delay(300)
   }
   throw new Error('Isolated web process did not become ready')
@@ -245,6 +250,14 @@ async function exercise() {
   const profilePath = join(home, 'profiles/web/package.json')
   const original = JSON.parse(readFileSync(profilePath, 'utf8'))
   assert.equal(original.dsh.profile.bundles.pop(), '@workthink/office-ui')
+  // A previously installed login package next to the user's original profile
+  // must not shadow the one in the new release. Use pristine dependency bytes.
+  const localLogin = join(home, 'profiles/web/node_modules/@islibaodong/dsh-login')
+  const upstream = JSON.parse(readFileSync(join(project, 'dsh/patches/upstream.json'), 'utf8'))
+  const pristine = join(modules, '.workthink-upstream', upstream['@islibaodong/dsh-login/dist/index.js'])
+  cpSync(join(modules, '@islibaodong/dsh-login'), localLogin, { recursive: true })
+  writeFileSync(join(localLogin, 'dist/index.js'), readFileSync(pristine))
+  original.dependencies['@islibaodong/dsh-login'] = JSON.parse(readFileSync(join(localLogin, 'package.json'))).version
   writeFileSync(profilePath, JSON.stringify(original))
   const previous = readFileSync(profilePath)
   const settingsFile = join(home, 'profiles/web/cordis.patch.yml')
@@ -260,9 +273,15 @@ async function exercise() {
   await dismissIntro()
   assert.equal(await page.locator('[data-workthink-name]').first().innerText(), 'workthink')
   assert.deepEqual(readFileSync(profilePath), previous)
+  assert.deepEqual(readFileSync(join(localLogin, 'dist/index.js')), readFileSync(pristine))
   assert.deepEqual(readFileSync(settingsFile), prefs)
   assert(strFromU8(unzipSync(readFileSync(path))['word/document.xml']).includes('WT-CHECK'))
-  console.log('Existing Web profile: account and document persisted; original configuration intact')
+  await reconnected.close()
+  await stop()
+  await launch({ ...options, existing: true })
+  assert.deepEqual(readFileSync(profilePath), previous)
+  assert.deepEqual(readFileSync(settingsFile), prefs)
+  console.log('Legacy Web profile: two clean restarts with the account, DOCX and original plugin intact')
   assert.deepEqual(errors, [])
 }
 
