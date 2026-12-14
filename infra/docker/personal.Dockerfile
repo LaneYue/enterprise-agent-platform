@@ -17,12 +17,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends git build-essen
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m pip install --no-cache-dir --disable-pip-version-check pipx==1.8.0
 RUN groupadd -g 1000 workthink && useradd -m -u 1000 -g workthink -s /bin/bash workthink
+COPY skills/common/requirements.txt /tmp/workthink-office-requirements.txt
+RUN --mount=type=cache,target=/root/.cache/pip python3 -m venv /opt/workthink/office-env \
+    && /opt/workthink/office-env/bin/python -m pip install --disable-pip-version-check --only-binary=:all: -r /tmp/workthink-office-requirements.txt \
+    && ln -s /opt/workthink/skills/common/workthink_office /opt/workthink/office-env/lib/python3.12/site-packages/workthink_office
 ENV HOME=/home/workthink \
     WORKTHINK_HOME=/home/workthink/.workthink \
     VIRTUAL_ENV=/home/workthink/.venv \
     NPM_CONFIG_PREFIX=/home/workthink/.local \
     PATH="/home/workthink/.venv/bin:/home/workthink/.local/bin:${PATH}"
 COPY --from=build /opt/workthink/ ./
+COPY skills/ ./skills/
+COPY templates/reports/workthink.json ./templates/reports/workthink.json
+COPY --chmod=755 skills/common/wt-office /usr/local/bin/wt-office
 COPY infra/docker/personal.mjs ./infra/docker/personal.mjs
 COPY infra/docker/permissions.yml ./infra/docker/permissions.yml
 COPY --chmod=755 infra/docker/entrypoint.sh ./infra/docker/entrypoint.sh

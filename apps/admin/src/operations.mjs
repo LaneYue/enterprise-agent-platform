@@ -5,6 +5,7 @@ import { docker } from '../../scheduler/src/deployment.mjs'
 import { memoryAvailable } from '../../scheduler/src/idle.mjs'
 import { grantFile } from '../../scheduler/src/model-relay.mjs'
 import { monthStart, unitsPerYuan } from '../../scheduler/src/usage.mjs'
+import { publications } from './publications.mjs'
 
 export const adminOrigin=(cfg,port)=>'http://admin-'+cfg.stack+'.localhost:'+port
 
@@ -78,13 +79,14 @@ export async function dashboard(cfg,pool,readMetrics) {
     FROM employees e JOIN workspaces w ON w.owner_id=e.id
     LEFT JOIN model_policy p ON p.owner_id=e.id LEFT JOIN usage u ON u.owner_id=e.id
     LEFT JOIN versions v ON v.owner_id=e.id ORDER BY e.login`)
-  const [{rows:[policy]},{rows:[worker]},{rows:events},{rows:pending},samples]=await Promise.all([
+  const [{rows:[policy]},{rows:[worker]},{rows:events},{rows:pending},samples,reviews]=await Promise.all([
     pool.query('SELECT * FROM runtime_policy'),
     pool.query(`SELECT requested AND heartbeat_at>now()-interval '20 seconds' AS online FROM scheduler_state`),
     pool.query(`SELECT kind,login,occurred_at FROM activity a LEFT JOIN employees e ON e.id=a.owner_id
       ORDER BY seq DESC LIMIT 100`),
     pool.query('SELECT login,expires_at FROM invitations WHERE expires_at>now() ORDER BY login'),
     readMetrics(rows),
+    publications(pool),
   ])
   const employees=await Promise.all(rows.map(async r=>({
     login:r.login,enabled:r.enabled,state:r.state,generation:r.generation,failure:r.failure,lastActive:r.last_active_at,
@@ -94,5 +96,5 @@ export async function dashboard(cfg,pool,readMetrics) {
     cached:Number(r.cached),amount:Number(r.amount)/unitsPerYuan,held:Number(r.held)/unitsPerYuan,
     monthlyFen:r.monthly_fen,models:r.models,source:await grantSource(cfg,r),
   })))
-  return {employees,events,policy,pending,online:!!worker.online,availableMiB:samples.availableMiB,origin:cfg.origin,stack:cfg.stack}
+  return {employees,events,policy,pending,reviews,online:!!worker.online,availableMiB:samples.availableMiB,origin:cfg.origin,stack:cfg.stack}
 }

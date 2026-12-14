@@ -23,7 +23,8 @@ npm run platform -- invite demo
 打开最后一条命令给出的本地 HTML 文件，点击「设置密码并进入个人工作区」。启用链接在 24 小时内可用一次。以后从 [workthink 统一入口](http://127.0.0.1:3090/) 登录，平台会启动或恢复本人的 DSH。每位员工使用独立账号，登录后浏览器会转到该员工专属的 `*.localhost` 地址。
 
 - `npm run platform -- status` 查看调度器和个人环境状态。
-- `npm run platform -- admin` 生成本机管理员一次性入口。打开输出的 HTML 文件，可邀请员工、管理模型与预算、查看资源和调整空闲策略。
+- `npm run platform -- admin` 生成本机管理员一次性入口。打开输出的 HTML 文件，可邀请员工、管理模型与预算、查看资源、审核技能和调整空闲策略。
+- 员工从左下角「技能库」使用[办公技能和报表模板](docs/development/phase-3.md)，也可在对话中输入 `/wt-monthly` 等原生命令。个人技能可按版本提交共享。
 - 员工从左下角「文件记录」查看上传原件和交付历史。重名成果保留不同版本。
 - `npm run platform -- stop` 停止这套服务及其个人容器，保留数据库和个人卷。用 `npm run platform -- up --no-build` 恢复已有镜像。
 - 请妥善保管 `.local/platform/` 中的本机密钥和启用文件。不要提交或公开分享。

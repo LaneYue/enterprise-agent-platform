@@ -1,0 +1,111 @@
+import { builtins, parseSkill, validateName, field } from '../../../skills/definitions.mjs'
+import { event, transaction } from './shared.mjs'
+import { HttpError } from './store.mjs'
+
+const check=(value,message,status=400)=>{ if (!value) throw new HttpError(status,message) }
+
+const ownSQL=`SELECT v.name,v.revision,v.title,v.description,v.content,p.enabled,p.updated_at,'personal' AS source,
+  (SELECT revision FROM skill_reviews sr WHERE sr.owner_id=p.owner_id AND sr.name=p.name AND sr.state='pending') AS pending,
+  (SELECT revision FROM skill_reviews sr WHERE sr.owner_id=p.owner_id AND sr.name=p.name AND sr.state='approved') AS published,
+  (SELECT state FROM skill_reviews sr WHERE sr.owner_id=p.owner_id AND sr.name=p.name AND sr.revision=p.revision
+   ORDER BY sr.created_at DESC LIMIT 1) AS review
+  FROM personal_skills p JOIN skill_versions v USING(owner_id,name,revision)
+  WHERE p.owner_id=$1 AND NOT p.deleted`
+const sharedSQL=`SELECT r.shared_name AS name,r.revision,v.title,v.description,v.content,true AS enabled,
+  'team' AS source,r.id AS publication FROM skill_reviews r JOIN skill_versions v USING(owner_id,name,revision)
+  WHERE r.state='approved' AND (r.audience IS NULL OR $1::uuid=ANY(r.audience))`
+
+export async function library(pool,row,history) {
+  if(history!==null && history!==undefined) {
+    validateName(history)
+    const {rows}=await pool.query(`SELECT revision,title,description,content,created_at FROM skill_versions
+      WHERE owner_id=$1 AND name=$2 ORDER BY revision DESC LIMIT 50`,[row.owner_id,history])
+    check(rows.length,'找不到这项技能。',404)
+    return {history:rows}
+  }
+  const [own,team]=await Promise.all([pool.query(ownSQL+' ORDER BY p.updated_at DESC',[row.owner_id]),
+    pool.query(sharedSQL+' ORDER BY r.shared_name',[row.owner_id])])
+  return {skills:[...builtins,...team.rows,...own.rows]}
+}
+
+export async function modifySkill(pool,row,input) {
+  const {action}=input
+  check(!['owner','owner_id','workspace','audience','state','source','shared_name','publication'].some(k=>Object.hasOwn(input,k)),
+    '技能归属由登录身份确定。')
+  check(['save','toggle','delete','restore','share','cancel'].includes(action),'不支持的技能操作。')
+  const data=action==='save' && input.markdown!==undefined ? parseSkill(input.markdown):input
+  const name=data.name
+  validateName(name)
+  const revision=input.revision??0
+  check(Number.isSafeInteger(revision) && revision>=0,'版本号无效。')
+  await transaction(pool,async db=>{
+    const owner=row.owner_id
+    const live=await db.query(`SELECT w.id FROM workspaces w JOIN employees e ON e.id=w.owner_id WHERE w.id=$1
+      AND w.owner_id=$2 AND w.generation=$3 AND e.enabled AND w.state='ready' FOR UPDATE OF w`,[row.id,owner,row.generation])
+    check(live.rowCount,'工作区已变更，请重新进入。',409)
+    const {rows:[prior]}=await db.query('SELECT * FROM personal_skills WHERE owner_id=$1 AND name=$2 FOR UPDATE',[owner,name])
+    const exists=prior && !prior.deleted
+    check((exists?prior.revision:0)===revision,'已有同名技能或版本已更新。请刷新后重试。',409)
+    if(action!=='save') check(exists,'找不到这项技能。',404)
+    if(action==='save'||action==='restore') {
+      let value=data
+      if(action==='restore') {
+        check(Number.isInteger(input.version) && input.version>0,'请选择历史版本。')
+        value=(await db.query('SELECT * FROM skill_versions WHERE owner_id=$1 AND name=$2 AND revision=$3',
+          [owner,name,input.version])).rows[0]
+        check(value,'历史版本不存在。',404)
+      }
+      const title=field(value.title??name,50,'标题')
+      const description=field(value.description,300,'说明')
+      const content=field(value.content,12000,'技能内容',true)
+      if(!exists){
+        const {rows:[counts]}=await db.query('SELECT count(*)::int AS n FROM personal_skills WHERE owner_id=$1 AND NOT deleted',[owner])
+        check(counts.n<100,'个人技能数量已达 100 项，请先整理。')
+      }
+      const next=(prior?.revision??0)+1
+      await db.query(`INSERT INTO personal_skills(owner_id,name,revision) VALUES ($1,$2,$3)
+        ON CONFLICT(owner_id,name) DO UPDATE SET revision=$3,enabled=personal_skills.deleted OR personal_skills.enabled,
+        deleted=false,updated_at=now()`,[owner,name,next])
+      await db.query('INSERT INTO skill_versions(owner_id,name,revision,title,description,content) VALUES($1,$2,$3,$4,$5,$6)',
+        [owner,name,next,title,description,content])
+    } else if (action==='share') {
+      check(prior.enabled,'请先启用技能。')
+      const added=await db.query(`INSERT INTO skill_reviews(owner_id,name,revision)
+        SELECT $1::uuid,$2::text,$3::integer WHERE NOT EXISTS(SELECT 1 FROM skill_reviews WHERE owner_id=$1 AND name=$2
+          AND revision=$3 AND state='approved') ON CONFLICT DO NOTHING`,[owner,name,revision])
+      check(added.rowCount,'已有待审核申请或当前版本已发布。',409)
+    } else if (action==='cancel') {
+      const result=await db.query('SELECT withdraw_skill_request($1,$2) AS changed',[owner,name])
+      check(result.rows[0].changed,'当前没有待审核申请。',409)
+    } else {
+      check(action==='delete'||typeof input.enabled==='boolean','请选择启用状态。')
+      await db.query(`UPDATE personal_skills SET deleted=$3,enabled=$4,updated_at=now()
+        WHERE owner_id=$1 AND name=$2`,[owner,name,action==='delete',action==='toggle' && input.enabled])
+      if(action==='delete') await db.query('SELECT withdraw_skill_request($1,$2)',[owner,name])
+    }
+    await event(db,owner,'skill_'+action,row.generation)
+  })
+  return {ok:true,name}
+}
+
+// The private listener authenticates the container independently. A skill is
+// a set of instructions, never an authority to access a tool or employee.
+export async function agentSkills(pool,row,name) {
+  if (name!==undefined) {
+    check(typeof name==='string' && /^(?:team|my)-[a-z0-9-]{1,60}$/.test(name),'技能不可用。',404)
+    const sql=name.startsWith('my-')?ownSQL+' AND p.enabled AND p.name=$2':sharedSQL+' AND r.shared_name=$2'
+    const {rows:[skill]}=await pool.query(sql,[row.owner_id,name])
+    check(skill,'技能已停用。',404)
+    return {skill}
+  }
+  const {rows}=await pool.query(`SELECT name,description,revision,source,publication FROM (
+    SELECT v.name,v.description,p.revision,'personal' AS source,NULL::uuid AS publication
+    FROM personal_skills p JOIN skill_versions v USING(owner_id,name,revision)
+    WHERE p.owner_id=$1 AND p.enabled AND NOT p.deleted
+    UNION ALL
+    SELECT r.shared_name,v.description,r.revision,'team',r.id FROM skill_reviews r
+      JOIN skill_versions v USING(owner_id,name,revision)
+      WHERE r.state='approved' AND (r.audience IS NULL OR $1::uuid=ANY(r.audience))
+  ) AS catalog ORDER BY name`,[row.owner_id])
+  return {skills:rows}
+}

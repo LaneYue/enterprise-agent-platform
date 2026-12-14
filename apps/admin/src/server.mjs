@@ -8,10 +8,9 @@ import { setBudget } from '../../scheduler/src/usage.mjs'
 import { configureModel, restartConfiguredWorkspace } from '../../scheduler/src/model-access.mjs'
 import { adminOrigin, dashboard, changePolicy, metrics } from './operations.mjs'
 import { root } from '../../scheduler/src/deployment.mjs'
+import { HttpError as PublicError } from '../../platform/src/store.mjs'
+import { review } from './publications.mjs'
 
-class PublicError extends Error {
-  constructor(status,message){super(message);this.status=status}
-}
 function check(ok,status=400,message='请检查提交的内容。') {
   if (!ok) throw new PublicError(status,message)
 }
@@ -86,6 +85,7 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
     if (method==='GET' && path==='/api/overview') return send(res,200,await dashboard(cfg,pool,reading))
     check(method==='POST',404)
     const body=await input(req,origin)
+    if(path==='/api/review') return send(res,200,await review(pool,body))
     if(path==='/api/logout') {
       sessions.delete(digest(session))
       setCookie(res)

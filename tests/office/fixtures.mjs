@@ -47,7 +47,7 @@ export function workbook(rows = [['部门', '本月业绩', '达成率'], ['渠�
     files['xl/worksheets/sheet' + (i + 1) + '.xml'] = ['spreadsheetml.worksheet', `<worksheet xmlns="${sheet}">
       <cols><col min="1" max="3" width="18" customWidth="1"/></cols>
       <sheetData>${(i ? [['跟进人']] : rows).map((row, n) => `<row r="${n + 1}">${row.map((v, m) => {
-        const id = 'ABC'[m] + (n + 1)
+        const id = String.fromCharCode(65+m) + (n + 1)
         return typeof v === 'number' ? `<c r="${id}"><v>${v}</v></c>` : `<c r="${id}" t="inlineStr"><is><t>${v}</t></is></c>`
       }).join('')}</row>`).join('')}</sheetData></worksheet>`]
   }

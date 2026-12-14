@@ -146,6 +146,56 @@ CREATE TABLE IF NOT EXISTS admin_tickets (
   expires_at timestamptz NOT NULL DEFAULT now()+interval '15 minutes'
 );
 
+-- Personal skill definitions are immutable. Sharing publishes a particular
+-- revision; later edits never change what another employee already reviewed.
+CREATE TABLE IF NOT EXISTS personal_skills (
+  owner_id uuid NOT NULL REFERENCES employees(id),
+  name text NOT NULL CHECK (name ~ '^my-[a-z0-9]+(-[a-z0-9]+)*$' AND length(name)<=58),
+  revision integer NOT NULL CHECK(revision>0),
+  enabled boolean NOT NULL DEFAULT true,
+  deleted boolean NOT NULL DEFAULT false,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(owner_id,name)
+);
+CREATE TABLE IF NOT EXISTS skill_versions (
+  owner_id uuid NOT NULL,
+  name text NOT NULL,
+  revision integer NOT NULL CHECK(revision>0),
+  title text NOT NULL CHECK(length(title) BETWEEN 1 AND 50),
+  description text NOT NULL CHECK(length(description) BETWEEN 1 AND 300),
+  content text NOT NULL CHECK(length(content) BETWEEN 1 AND 12000),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(owner_id,name,revision),
+  FOREIGN KEY(owner_id,name) REFERENCES personal_skills(owner_id,name)
+);
+CREATE TABLE IF NOT EXISTS skill_reviews (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid NOT NULL,
+  name text NOT NULL,
+  revision integer NOT NULL,
+  state text NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','approved','rejected','revoked','cancelled')),
+  shared_name text CHECK(shared_name ~ '^team-[a-z0-9]+(-[a-z0-9]+)*$' AND length(shared_name)<=63),
+  audience uuid[],
+  created_at timestamptz NOT NULL DEFAULT now(),
+  decided_at timestamptz,
+  FOREIGN KEY(owner_id,name,revision) REFERENCES skill_versions(owner_id,name,revision)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS unique_pending_skill ON skill_reviews(owner_id,name) WHERE state='pending';
+CREATE UNIQUE INDEX IF NOT EXISTS unique_shared_skill ON skill_reviews(shared_name) WHERE state='approved';
+CREATE UNIQUE INDEX IF NOT EXISTS active_publication ON skill_reviews(owner_id,name) WHERE state='approved';
+
+-- The public service may withdraw an undecided submission. It cannot
+-- approve it, change the audience or edit a published revision.
+CREATE OR REPLACE FUNCTION public.withdraw_skill_request(person uuid, skill text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+BEGIN
+  UPDATE public.skill_reviews SET state='cancelled',decided_at=now()
+    WHERE owner_id=person AND name=skill AND state='pending';
+  RETURN FOUND;
+END $$;
+REVOKE ALL ON FUNCTION public.withdraw_skill_request(uuid,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.withdraw_skill_request(uuid,text) TO wt_web;
+
 -- The public gateway cannot register a Docker volume or publish a route.
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO wt_web;
@@ -160,3 +210,6 @@ GRANT UPDATE(last_active_at,pulse_at,runtime_busy,pending_at,archive_pending,arc
 GRANT SELECT ON runtime_policy TO wt_web;
 GRANT INSERT,SELECT,UPDATE,DELETE ON transfers TO wt_web;
 GRANT SELECT,INSERT ON file_versions TO wt_web;
+GRANT SELECT,INSERT,UPDATE ON personal_skills TO wt_web;
+GRANT SELECT,INSERT ON skill_versions TO wt_web;
+GRANT SELECT,INSERT(owner_id,name,revision) ON skill_reviews TO wt_web;

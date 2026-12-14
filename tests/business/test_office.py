@@ -1,0 +1,205 @@
+"""No customer material is required to verify an office delivery."""
+import json
+import tempfile
+import unittest
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+from unittest.mock import patch
+from zipfile import ZipFile
+
+from docx import Document
+from openpyxl import Workbook, load_workbook
+from pptx import Presentation
+
+from workthink_office.__main__ import options, run
+from workthink_office.source import Issue, fingerprint, month, number
+
+
+class BusinessTest(unittest.TestCase):
+    def setUp(self):
+        temp=tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home=Path(temp.name)
+        self.out=self.home/"成果"
+
+    def file(self, content, name="样本.csv", encoding="utf-8-sig"):
+        path=self.home/name
+        path.write_bytes(content.encode(encoding))
+        return path
+
+    def execute(self,command,path,*args):
+        cmd=[command,str(path),*map(str,args)]
+        if command!="inspect":
+            cmd.extend(["--out",str(self.out)])
+        return run(options(cmd))
+
+    def problem(self,code,*args):
+        with self.assertRaises(Issue) as exc:
+            self.execute(*args)
+        self.assertEqual(exc.exception.info["code"],code)
+        return exc.exception.info
+
+    def book(self,result):
+        path=result["files"][0]["path"]
+        book=load_workbook(path,data_only=False)
+        self.addCleanup(book.close)
+        return book
+
+    def test_monthly_review_recovery_and_three_editable_files(self):
+        src=self.file("流水,区域,订单日期,退款日期,交易类型,金额\n"
+                      "001,上海,2026-11-01,,收入,1789.53\n"
+                      "002,北京,2026-11-02,,收入,583.20\n"
+                      "003,北京,2026-10-22,2026-11-09,退款,38.17\n"
+                      "004,上海,2026-11-01,2026-12-03,退款,90.21\n"
+                      "005,北京,2026-11-08,,收入,31.53\n"
+                      "005,北京,2026-11-08,,收入,31.53\n")
+        before=fingerprint(src)
+        args=("report",src,"--period","2026-11")
+        review=self.problem("REVIEW",*args)["review"]
+        self.assertEqual(review["refundPeriod"]["rows"],[4,5])
+        self.assertEqual(review["duplicates"]["rows"],[7])
+        self.assertFalse(self.out.exists())
+        args+=("--duplicates","exact","--refund-period","settled")
+        result=self.execute(*args)
+        self.assertEqual((result["total"],result["count"],result["excluded"]),("2366.09",4,2))
+        self.assertEqual(fingerprint(src),before)
+        self.assertEqual(len(result["files"]),3)
+        for entry in result["files"]:
+            self.assertEqual(fingerprint(Path(entry["path"])),entry["sha256"])
+        xlsx,docx,pptx=[entry["path"] for entry in result["files"]]
+        book=self.book(result)
+        self.assertEqual([r[0] for r in list(book["计入明细"].values)[1:]],[2,3,4,6])
+        self.assertEqual([r[0] for r in list(book["核对清单"].values)[1:]],[4,5,7])
+        self.assertNotIn("缺失 退款日期",str(list(book["核对清单"].values)))
+        self.assertEqual(book["来源明细"]["C2"].value,"001")
+        self.assertEqual(book["汇总"]["E7"].data_type,"n")
+        with ZipFile(xlsx) as archive:
+            self.assertIn("xl/charts/chart1.xml",archive.namelist())
+            self.assertIn(b"<v>576.56</v>",archive.read("xl/worksheets/sheet1.xml"))
+        self.assertEqual(Document(docx).tables[0].rows[-1].cells[-1].text,"2,366.09")
+        slides=Presentation(pptx).slides
+        self.assertEqual(len(slides),3)
+        self.assertIn("2,366.09",[s.text for s in slides[0].shapes if s.has_text_frame])
+        second=self.execute(*args,"--formats","xlsx")
+        self.assertNotEqual(second["files"][0]["path"],xlsx)
+        self.assertEqual(fingerprint(Path(xlsx)),result["files"][0]["sha256"])
+
+    def test_order_month_and_out_of_scope_transactions(self):
+        src=self.file("订单日期,退款日期,类型,地区,金额\n"
+                      "2026-11-01,,收入,北,100.10\n"
+                      "2026-11-02,2026-12-01,退款,北,20.05\n"
+                      "2026-07-01,2026-08-01,退款,南,500\n"
+                      "2026-07-01,2026-08-01,退款,南,500\n")
+        args=("analyze",src,"--period","2026-11")
+        self.assertEqual(self.problem("REVIEW",*args)["review"]["refundPeriod"]["rows"],[3])
+        self.assertEqual(self.execute(*args,"--refund-period","order")["total"],"80.05")
+        self.assertEqual(self.execute(*args,"--refund-period","settled")["total"],"100.10")
+
+    def test_clean_identifiers_formulas_and_tabs(self):
+        src=self.home/"工作簿.xlsx"
+        book=Workbook()
+        first=book.active
+        first.title="明细"
+        first.append(["备注"])
+        first.append(["代码","地区","金额"])
+        first.append([13,"  甲  ",50])
+        first["A3"].number_format="00000"
+        first.append(["00013","乙","=5+2"])
+        first.append([None,None,None])
+        first.append([None,"甲",61])
+        first.append([None,"乙",7])
+        book.create_sheet("说明")
+        book.save(src)
+        args=("--sheet","明细","--header","2")
+        self.assertEqual(self.problem("SHEET","inspect",src)["sheets"],["明细","说明"])
+        overview=self.execute("inspect",src,*args)["input"]
+        self.assertEqual(overview["columns"][2]["formulas"],1)
+        self.assertEqual(overview["blankRows"],1)
+        self.assertEqual(self.problem("REVIEW","analyze",src,*args,"--invalid","exclude")["review"]["formula"]["rows"],[4])
+        result=self.execute("clean",src,*args,"--id","代码","--duplicates","first")
+        self.assertEqual(result["kept"],3)
+        rebuilt=self.book(result)
+        self.assertEqual(list(rebuilt["清洗结果"].values)[1],("00013","甲",50))
+        self.assertEqual(rebuilt["来源明细"]["E3"].value,"=5+2")
+        self.assertEqual(rebuilt["来源明细"]["E3"].data_type,"s")
+
+    def test_merge_by_headers_and_trace_across_sources(self):
+        a=self.file("订单,地区,金额\n01, 南 ,50\n\n02,北,35\n")
+        b=self.file("金额\t地区\t订单\n50\t南\t01\n15\t西\t03\n","来源.tsv")
+        result=self.execute("merge",a,b,"--duplicates","exact")
+        self.assertEqual((result["kept"],result["excluded"]),(3,1))
+        self.assertEqual(len(result["input"]["files"]),2)
+        wb=self.book(result)
+        self.assertEqual(list(wb["清洗结果"].values)[-1],("03","西","15"))
+        self.assertEqual(list(wb["来源明细"].values)[3][:6],(5,"重复排除",2,"来源.tsv","TSV",2))
+        self.assertIn("整行空白",str(list(wb["核对清单"].values)))
+        other=self.file("编号,地区,金额\n1,北,50\n","异构.csv")
+        self.assertEqual(self.problem("SCHEMA","merge",a,other)["missing"],["订单"])
+        self.problem("INPUT","merge",a,a)
+
+    def test_invalid_values_and_mixed_dates(self):
+        src=self.file("地区,日期,金额\n甲,2026-05-01,1.12\n甲,2026-06-01,3.05\n甲,2026-06-01,未录入\n")
+        self.assertEqual(self.problem("REVIEW","report",src)["review"]["invalid"]["rows"],[4])
+        self.problem("PERIOD","report",src,"--invalid","exclude")
+        self.assertEqual(self.execute("report",src,"--invalid","exclude","--all-periods","--formats","docx")["total"],"4.17")
+        self.problem("PERIOD","report",src,"--period","2026-13")
+        self.problem("COLUMN","analyze",src,"--group","金额")
+        self.problem("COLUMN","clean",src,"--duplicates","first")
+
+    def test_missing_refund_date_and_duplicate_scope(self):
+        src=self.file("地区,订单日期,交易类型,金额\n北,2026-11-01,收入,10\n北,2026-11-01,退款,6.50\n")
+        self.assertEqual(self.problem("REVIEW","report",src,"--refund-period","settled")["review"]["invalid"]["rows"],[3])
+        self.assertEqual(self.execute("analyze",src,"--refund-period","order")["total"],"3.50")
+
+    def test_currency_and_template(self):
+        path=self.file("部门,金额,币种\n甲,1,USD\n乙,2,人民币\n")
+        self.problem("CURRENCY","analyze",path)
+        path=self.file("部门,金额,币种\n甲,1,USD\n")
+        self.problem("CURRENCY","report",path)
+        config={"title":"费用明细","organization":"测试部","unit":"USD","accent":"193052"}
+        template=self.file(json.dumps(config),"样式.json")
+        result=self.execute("report",path,"--template",template,"--formats","xlsx")
+        self.assertEqual(self.book(result)["汇总"]["A1"].value,"费用明细")
+        config["accent"]="F7F7F7"
+        self.problem("TEMPLATE","report",path,"--template",self.file(json.dumps(config),"浅色.json"))
+
+    def test_invalid_headers_width_encoding_and_literals(self):
+        self.problem("HEADER","inspect",self.file("金额, 金 额\n1,2\n"))
+        self.problem("WIDTH","inspect",self.file("地区,金额\n南,4,多余\n"))
+        self.problem("EMPTY","inspect",self.file("地区,金额\n,\n"))
+        src=self.file("地区,金额\n=1+2,3.03\n元,5.00\n",encoding="gb18030")
+        self.problem("ENCODING","inspect",src)
+        wb=self.book(self.execute("analyze",src,"--encoding","gb18030"))
+        self.assertEqual(wb["汇总"]["A7"].value,"=1+2")
+        self.assertEqual(wb["汇总"]["A7"].data_type,"s")
+
+    def test_money_and_month(self):
+        for s in ["￥-1,052.03","-¥1，052.03","-1052.03"]:
+            self.assertEqual(number(s),Decimal("-1052.03"))
+        for s in ["NaN","12345,10","2.999","1.1万","1e5","10000000000000","=2+2",None]:
+            self.assertIsNone(number(s))
+        for dt in ["2024年2月29日","2024-02","2024/02/01 11:13:45",date(2024,2,1)]:
+            self.assertEqual(month(dt),"2024-02")
+        self.assertIsNone(month("2025-02-29"))
+
+    def test_signed_plot_keeps_negative_groups_below_zero(self):
+        result=self.execute("analyze",self.file("地区,金额\n甲,158.14\n乙,-22.51\n丙,0\n"))
+        self.assertEqual(result["total"],"135.63")
+        with ZipFile(result["files"][0]["path"]) as archive:
+            self.assertIn(b"lineChart",archive.read("xl/charts/chart1.xml"))
+            self.assertIn(b"<v>-22.51</v>",archive.read("xl/worksheets/sheet1.xml"))
+
+    def test_failed_write_or_changed_source_never_publishes(self):
+        path=self.file("地区,金额\n南,100.01\n")
+        with patch("workthink_office.__main__.presentation",side_effect=PermissionError):
+            with self.assertRaises(PermissionError):
+                self.execute("report",path)
+        self.assertEqual(list(self.out.iterdir()),[])
+        with patch("workthink_office.__main__.fingerprint",return_value="invalid"):
+            self.problem("SOURCE_CHANGED","clean",path)
+        self.assertEqual(list(self.out.iterdir()),[])
+
+
+if __name__=="__main__":
+    unittest.main(verbosity=2)

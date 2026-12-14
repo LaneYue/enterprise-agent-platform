@@ -8,8 +8,8 @@ import { transaction } from '../../platform/src/shared.mjs'
 
 export const root = fileURLToPath(new URL('../../../', import.meta.url))
 // Versioned tags let us build a release alongside the previous pilot.
-export const managedImage = 'workthink-managed:stage2'
-export const gatewayImage = 'workthink-control:stage2'
+export const managedImage = 'workthink-managed:stage3'
+export const gatewayImage = 'workthink-control:stage3'
 const schema = readFileSync(new URL('../../platform/src/schema.sql', import.meta.url), 'utf8')
 const secret = () => randomBytes(32).toString('hex')
 const keyNames = ['dbOwner', 'dbWeb', 'userKey', 'adminKey']

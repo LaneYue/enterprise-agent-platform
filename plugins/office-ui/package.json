@@ -6,7 +6,8 @@
   "main": "index.js",
   "dependencies": {
     "@deepseek-ai/dsh-tools": "0.3.0-rc.1",
-    "sharp": "0.35.5"
+    "sharp": "0.35.5",
+    "yaml": "2.9.1"
   },
   "exports": {
     ".": "./index.js",

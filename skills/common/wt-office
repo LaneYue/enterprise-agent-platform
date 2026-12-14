@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /opt/workthink/office-env/bin/python -I -B -m workthink_office "$@"

@@ -54,7 +54,7 @@ npm run platform -- model demo local-dsh --restart
 
 | 命令 | 效果 |
 |---|---|
-| `npm run platform -- build` | 构建 `workthink-managed:stage2` 和 `workthink-control:stage2`，不替换正在使用的个人容器 |
+| `npm run platform -- build` | 构建 `workthink-managed:stage3` 和 `workthink-control:stage3`，不替换正在使用的个人容器 |
 | `npm run platform -- up` | 构建镜像，启动数据库，初始化或复核表结构，启动网关，检查本机可达性并启动调度器 |
 | `npm run platform -- up --no-build` | 使用已构建的镜像启动或恢复。调度器已在线时复用它 |
 | `npm run platform -- restart-scheduler` | 更新宿主调度器代码后，只重启调度器。现有容器、网关、数据库和登录保持运行 |
@@ -107,6 +107,8 @@ npm run platform -- invite trial-01
 归档异常时保留工作副本和旧版本。先核对文件大小及存档额度，再查看个人卷内的 `.workthink/archive-outbox`。暂存上传失败会重试。若有 `capture.error`，应核对丢失的交付并重新发布，在维护窗口确认资料完整后处理标记。早于本次升级的交付无法追溯当时的文件字节。
 
 ## 停机备份与升级
+
+[第三阶段](phase-3.md) 同时更新个人镜像、网关和宿主调度器。技能正文、历史版本和已发布范围保存在 PostgreSQL，包含在加密备份内。更换镜像后原生的技能库和斜杠菜单才会生效。旧版 3080 和单独运行的个人 Compose 保留原有交互。
 
 备份含 PostgreSQL 业务数据、存档文件及所有登记的个人卷。需要同时保护 `.local/platform/<stack>/deployment.json`，密钥丢失会导致备份无法解密。将密钥与加密备份分开保管。宿主上游密钥、登录会话、邀请及外部模型授权不随副本启用。原地升级保留原宿主授权文件。
 

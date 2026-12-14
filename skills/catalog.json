@@ -1,0 +1,7 @@
+[
+  {"name":"wt-analysis","title":"分析数据","category":"数据分析","path":"data-analysis/wt-analysis","prompt":"分析附件中的数据，核对指标和分组差异，生成汇总工作簿。"},
+  {"name":"wt-clean","title":"清洗表格","category":"数据处理","path":"data-processing/wt-clean","prompt":"检查附件的空值与重复记录，保留原件，另存清洗副本和核对清单。"},
+  {"name":"wt-writing","title":"撰写文档","category":"文档写作","path":"documents/wt-writing","prompt":"把现有材料整理成一份可编辑的 Word 简报，先核实数据和出处。"},
+  {"name":"wt-slides","title":"制作演示文稿","category":"汇报材料","path":"presentations/wt-slides","prompt":"把材料整理成一份可编辑的演示文稿，每页一个结论，附关键依据。"},
+  {"name":"wt-monthly","title":"生成销售月报","category":"销售","path":"departments/sales/wt-monthly","prompt":"根据附件生成销售月报，核对金额和退款口径，交付 Excel、Word 和 PPT。"}
+]

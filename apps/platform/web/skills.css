@@ -1,0 +1,59 @@
+dialog[data-workthink-skills]{
+  --ink:var(--dsw-alias-label-primary,CanvasText);
+  --muted:var(--dsw-alias-label-secondary,#636974);
+  --surface:var(--dsw-alias-bg-layer-2,Canvas);
+  --line:var(--dsw-alias-border-l2,#8883);
+  --hover:var(--dsw-alias-interactive-bg-hover,color-mix(in srgb,currentColor 6%,transparent));
+  position:fixed;inset:0;margin:auto;box-sizing:border-box;overflow:hidden;
+  width:min(640px,94vw);max-height:86dvh;padding:22px 0;color:var(--ink);background:var(--surface);
+  font:14px/1.55 var(--dsw-font-family,system-ui,sans-serif);
+  border:1px solid var(--line);border-radius:16px;box-shadow:0 12px 48px #0c15221f;
+}
+dialog[data-workthink-skills][open]{display:flex;flex-direction:column}
+dialog[data-workthink-skills]::backdrop{background:#10141a55}
+dialog[data-workthink-skills] :is(.wt-line,li){display:flex;align-items:center;gap:10px}
+dialog[data-workthink-skills]>.wt-line{padding:0 24px 16px}
+dialog[data-workthink-skills] .wt-main{overflow:auto;padding:0 24px;overscroll-behavior:contain}
+dialog[data-workthink-skills] h2{margin:0 auto 0 0;font-size:19px;font-weight:600;overflow-wrap:anywhere}
+dialog[data-workthink-skills] :is(input,button,textarea){
+  font:inherit;color:inherit;background:transparent;box-sizing:border-box;min-width:0;
+  border:1px solid var(--line);border-radius:8px;padding:6px 12px
+}
+dialog[data-workthink-skills] input{flex:1}
+dialog[data-workthink-skills] input[type=file]{max-width:100%}
+dialog[data-workthink-skills] button{cursor:pointer;white-space:nowrap}
+dialog[data-workthink-skills] button:hover,dialog[data-workthink-skills] button[aria-pressed=true]{background:var(--hover);color:var(--ink)}
+dialog[data-workthink-skills] button:disabled{opacity:.46;cursor:default}
+dialog[data-workthink-skills] :focus-visible{outline:2px solid var(--dsw-alias-label-primary,currentColor);outline-offset:-2px}
+dialog[data-workthink-skills] .wt-solid{background:var(--ink);color:var(--surface)}
+dialog[data-workthink-skills] .wt-solid:hover{background:var(--ink);color:var(--surface);opacity:.85}
+dialog[data-workthink-skills] .wt-warn{color:var(--dsw-alias-label-error,#c54740)}
+dialog[data-workthink-skills] .wt-dismiss{font-size:22px;line-height:1;padding:4px 8px;border:0;color:var(--muted)}
+dialog[data-workthink-skills] .wt-tabs{flex-wrap:wrap;gap:2px;margin:12px 0}
+dialog[data-workthink-skills] .wt-tabs button{font-size:13px;padding:5px 10px;border:0;color:var(--muted)}
+dialog[data-workthink-skills] .wt-tabs button[aria-pressed=true]{color:var(--ink);font-weight:600}
+dialog[data-workthink-skills] ul{margin:0;padding:0;list-style:none}
+dialog[data-workthink-skills] li{justify-content:space-between;padding:10px 0;border-top:1px solid var(--line)}
+dialog[data-workthink-skills] .wt-summary{flex:1;white-space:normal;text-align:left;padding:5px;border:0;overflow-wrap:anywhere}
+dialog[data-workthink-skills] .wt-summary .wt-line{flex-wrap:wrap;gap:4px 10px}
+dialog[data-workthink-skills] .wt-summary span{font-size:13px;display:-webkit-box;-webkit-box-orient:vertical;
+  -webkit-line-clamp:2;overflow:hidden;color:var(--muted);margin-top:3px}
+dialog[data-workthink-skills] small{font-size:12px;color:var(--muted);display:block;overflow-wrap:anywhere}
+dialog[data-workthink-skills] .wt-use{margin-left:auto}
+dialog[data-workthink-skills] .wt-actions{flex-wrap:wrap;gap:6px}
+dialog[data-workthink-skills] .wt-actions button{font-size:13px;padding:6px 9px}
+dialog[data-workthink-skills] .wt-notice:not(:empty){padding:0 24px 14px;font-size:13px}
+dialog[data-workthink-skills] .wt-empty{padding:36px 8px;justify-content:center;color:var(--muted)}
+dialog[data-workthink-skills] label{display:block;margin:10px 0;font-weight:500}
+dialog[data-workthink-skills] label :is(input,textarea){display:block;width:100%;font-weight:400;resize:vertical;margin-top:5px}
+dialog[data-workthink-skills] :is(p,pre){white-space:pre-wrap;overflow-wrap:anywhere;margin:14px 0;font:inherit}
+dialog[data-workthink-skills] pre{background:var(--dsw-specific-sidebar-fill,var(--hover));padding:16px;border-radius:10px}
+dialog[data-workthink-skills] summary{cursor:pointer;margin:16px 0}
+dialog[data-workthink-skills] details{margin-top:16px;border-top:1px solid var(--line)}
+dialog[data-workthink-skills] :is(small,label)+.wt-line{margin-top:16px;justify-content:flex-end}
+@media(max-width:520px){
+  dialog[data-workthink-skills] :is(.wt-main,.wt-notice),dialog[data-workthink-skills]>.wt-line{padding-inline:16px}
+  dialog[data-workthink-skills] .wt-line{gap:6px}
+  dialog[data-workthink-skills] .wt-tabs button{min-height:36px;padding-inline:6px}
+  dialog[data-workthink-skills] button{min-height:36px;padding-inline:10px}
+}

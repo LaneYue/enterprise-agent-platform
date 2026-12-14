@@ -1,6 +1,7 @@
 import { createServer } from 'node:http'
 import { derive, digest, event, transaction } from './shared.mjs'
 import { HttpError } from './store.mjs'
+import { agentSkills } from './skills.mjs'
 
 const maxBytes=64*1024*1024
 const expired=()=>new HttpError(409,'工作区已变更，请重新进入。')
@@ -94,12 +95,21 @@ export function internalServer(pool,key) {
   return createServer(async (req,res)=>{
     try {
       check(req.method==='POST' && !req.headers.origin,403)
-      const path=/^\/internal\/([0-9a-f-]{36})\/([0-9]{1,9})\/(pulse|snapshot)$/.exec(req.url)
+      const path=/^\/internal\/([0-9a-f-]{36})\/([0-9]{1,9})\/(pulse|snapshot|catalog|skill)$/.exec(req.url)
       check(path && req.headers.authorization==='Bearer '+derive(key,'ingest',path[1]+':'+path[2]),403)
       const {rows:[row]}=await pool.query(`SELECT w.id,w.owner_id,w.generation FROM workspaces w
         JOIN employees e ON e.id=w.owner_id WHERE w.id=$1 AND w.generation=$2 AND e.enabled
         AND w.state='ready' AND w.address=$3::inet`,[path[1],path[2],req.socket.remoteAddress])
       check(row,403)
+      if (path[3]==='catalog' || path[3]==='skill') {
+        // Polling the skill index is not employee activity. Do not extend
+        // the session or keep an idle personal container running.
+        const name=(await read(req,128)).toString()
+        const body=await agentSkills(pool,row,path[3]==='skill'?name:undefined)
+        res.writeHead(200,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'})
+        res.end(JSON.stringify(body))
+        return
+      }
       if(path[3]==='pulse') {
         const {busy,pending,error,changed}=JSON.parse((await read(req,1024)).toString())
         check(typeof busy==='boolean' && typeof error==='boolean' && typeof changed==='boolean' &&
