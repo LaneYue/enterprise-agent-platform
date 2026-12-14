@@ -1,3 +1,22 @@
+// Only expose the authenticated user and the directory chosen by the login
+// provisioner. Two different names may collapse to the same directory (for
+// example, by folding underscores or on case-insensitive filesystems).
+export function createOfficeLogin(verify, ownership, personalRoot) {
+  return {
+    current(headers) {
+      const user = verify(headers)
+      if (!user) return
+      const root = personalRoot(user.username)
+      if (!user.isAdmin) {
+        for (const name of ownership.knownUsernames()) {
+          if (name !== user.username && personalRoot(name).toLowerCase() === root.toLowerCase()) return
+        }
+      }
+      return { ...user, personalRoot: root }
+    },
+  }
+}
+
 // Bundled into the pinned dsh-login build by prepareBrand. Keep this function
 // self-contained. The Web bridge must not admit answers until the gateway can
 // restrict both question/approval delivery and replies to the session owner.

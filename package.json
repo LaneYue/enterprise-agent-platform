@@ -14,6 +14,10 @@
   "scripts": {
     "setup": "node dsh/scripts/setup.mjs",
     "start": "node dsh/scripts/start.mjs",
+    "start:office": "node dsh/scripts/start.mjs --native-office",
+    "test:office": "node --test tests/office/native.test.mjs",
+    "test:office:web": "node tests/e2e/web.mjs --office",
+    "bench:office": "node tests/office/bench.mjs",
     "doctor": "node dsh/scripts/doctor.mjs",
     "test": "node --test tests/unit/*.test.mjs",
     "test:e2e": "node tests/e2e/web.mjs"
@@ -21,6 +25,7 @@
   "devDependencies": {
     "@deepseek-ai/dsh-api-remotes": "0.3.0-rc.1",
     "@deepseek-ai/dsh-llm": "0.3.0-rc.1",
+    "@deepseek-ai/libreoffice-kit": "0.2.5",
     "fflate": "0.8.4",
     "playwright-core": "1.62.1"
   }

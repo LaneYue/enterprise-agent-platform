@@ -32,6 +32,24 @@ export function apply(ctx) {
       if (purpose) return yield* reply('模拟月度指标')
       const result = id => messages.findLast(m => m.role === 'tool' && m.toolCallId === id)
       this.firstSession ??= sessionId
+      const latest = JSON.stringify(messages.findLast(m => m.role === 'user' &&
+        /文档选区|查看报告/.test(JSON.stringify(m))) ?? '')
+      const ref = latest.match(/reference=([a-f0-9-]{36})/)
+      if (ref) {
+        if (latest.includes('等待停止')) await delay(20000, undefined, { signal })
+        if (latest.includes('失败测试')) return yield* reply('未能完成改写。')
+        const id = 'wt_edit_' + ref[1].slice(0, 8)
+        const revenue = latest.includes('本月营收')
+        const final = latest.includes('最终验收段落')
+        if (!result(id)) return yield* call(tools, 'office_edit_selection', id, {
+          reference: ref[1],
+          text: final ? '最终验收时，请逐项核对各渠道的回款金额、到账日期与业务凭证。若有差异，请记录原因，明确负责人和下一次复核时间。'
+            : revenue ? '本月实现营收 200 万元。' : '下月将持续跟进重点客户，相关信息仍待复核。',
+          reason: final ? '补充验收步骤和差异处理要求。'
+            : revenue ? '补充动词“实现”，保留原始营收数字。' : '将“继续”调整为“将持续”，突出后续计划，保留复核提醒。',
+        })
+        return yield* reply(result(id).isError ? '选区未写入。' : '已改写选区并保存。')
+      }
       if (sessionId !== this.firstSession) {
         const other = result('wt_language')
         if (!other) return yield* call(tools, 'ask_user_question', 'wt_language', {

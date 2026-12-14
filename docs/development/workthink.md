@@ -14,7 +14,7 @@ enterprise-agent-platform/
 │   ├── patches/                     DOCX 打开规则、交互兼容代码与上游校验值
 │   ├── profiles/employee/           Web 模板与可选显示配置
 │   └── scripts/                     初始化、检查、品牌适配、启动
-├── plugins/office-ui/               品牌扩展位和办公草稿
+├── plugins/office-ui/               品牌扩展位、办公草稿与可选的原生编辑器
 ├── tests/
 │   ├── unit/                        配置、版本与安装回归
 │   └── e2e/                         浏览器端到端回归
@@ -103,7 +103,7 @@ npm start
 - 通过 `ui-sidebar-browser` 启用 DSH 内置的网页标签。员工配置将 `ui-chat.linkOpening` 设为 `sidebar`。网页在客户端内嵌框架中打开，沿用上游默认沙箱。切回标签时可能重新加载网页，页内表单和滚动位置可能丢失。需登录或限制嵌入的页面可转到系统浏览器访问。
 - `plugins/office-ui/cordis.patch.yml` 关闭原品牌插件，使用官方 `sidebar.brand.mark`、`sidebar.brand.name` 和 `conversation.hero.brand.mark` 插槽。空白会话的 `conversation.input.dock` 提供三个办公示例。输入框已有文字时不展示建议。点击只插入草稿，用户可撤销或继续修改。
 - 网页标题、登录模板、首次使用提示和 PWA 资源有部分内容由上游构建时写入。`dsh/scripts/branding.mjs` 只处理当前安装目录中已核对的文件。保留原有登录表单、接口和模型提供商名称。
-- `dsh/patches/dsh-better-sidebar-0.34.1-docx.patch` 让 SuperDoc 接管 DOCX。同一会话从文件树和交付卡片打开相同的 DOCX 时复用编辑标签。保存会写回当前文件，正式文件须自行保留原件和历史版本。
+- `dsh/patches/dsh-better-sidebar-0.34.1-docx.patch` 让同一会话的文件树和交付卡以相同地址打开 Office 文档。默认 SuperDoc 接管 DOCX。启用[原生编辑试用](office-editor.md)后，`workthink:office` 优先处理 DOCX、XLSX 和 PPTX。保存会写回当前文件，正式文件须独立备份。
 - 如需只读预览，在 Better Sidebar 的 `viewersEnabled` 中将 `superdoc:docx` 设为 `false`，重启后从文件树打开文档即可。需保留 SuperDoc 插件本身以满足此发布版本的组件检查。
 - [提问与审批](../../dsh/patches/office-interactions.mjs) 兼容代码随 `dsh-login` 安装，在两种界面模式均生效。只处理 DSH 的提问和审批，按登录插件记录的会话归属投递并核对答复。未登记归属的旧会话不分配给普通员工。DSH 网关文件只校验原始哈希，登录表单及密码验证沿用上游。升级前需复核这两类事件、会话归属、网关接口和插件卸载行为。
 - `dsh/patches/upstream.json` 保存原文件 SHA-256。任何未识别的文件内容都会中止准备。清洁安装后依次运行 `npm run setup` 两次，第二次应报告更新数为 0。

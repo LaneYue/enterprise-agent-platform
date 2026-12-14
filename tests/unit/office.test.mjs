@@ -1,0 +1,215 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { Readable } from 'node:stream'
+import { link, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { parseRequest } from '../../plugins/office-ui/editor/http.js'
+import { EditorService } from '../../plugins/office-ui/editor/service.js'
+import { changedBand } from '../../plugins/office-ui/editor/engine.js'
+import { OfficeFile, officePath, workspace } from '../../plugins/office-ui/editor/files.js'
+import { editSelectionTool, validReplacement } from '../../plugins/office-ui/editor/ai.js'
+import { apply } from '../../plugins/office-ui/index.js'
+import { createOfficeLogin } from '../../dsh/patches/office-interactions.mjs'
+
+const code = status => error => error.status === status
+const signal = new AbortController().signal
+
+test('live login refuses ambiguous personal directories and expired sessions', () => {
+  const owners = new Set(['account', 'other'])
+  const verify = headers => headers.active ? { username: 'account', isAdmin: false } : undefined
+  const login = createOfficeLogin(verify, { knownUsernames: () => owners },
+    name => '/data/' + name.replace(/^_+|_+$/g, ''))
+  assert.equal(login.current({ active: true }).personalRoot, '/data/account')
+  assert.equal(login.current({ active: false }), undefined)
+  owners.add('_ACCOUNT_')
+  assert.equal(login.current({ active: true }), undefined)
+})
+
+async function fixture(t, factory) {
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'workthink-storage-'))
+  t.after(() => rm(home, { recursive: true, force: true, maxRetries: 3 }))
+  const personalRoot = join(home, 'workspaces', 'one')
+  const user = { username: 'one', personalRoot }
+  const path = join(personalRoot, 'test.docx')
+  await mkdir(personalRoot, { recursive: true })
+  await writeFile(path, 'original')
+  const session = { header: { cwd: personalRoot } }
+  const policy = { mode: 'workspace-write', workspaceRoot: personalRoot }
+  const ctx = {
+    dshLoginOwnership: { lookup: id => id === 'mine' ? 'one' : id === 'theirs' ? 'two' : undefined },
+    sessions: { get: () => session },
+    sandboxPolicy: { resolve: () => policy },
+  }
+  const file = new OfficeFile(home, user.username, personalRoot, path)
+  const service = new EditorService(ctx, home, factory)
+  const call = (payload, live) => service.request(user, { sessionId: 'mine', ...payload }, signal, live)
+  return { ctx, policy, session, user, home, personalRoot, path, file, service, call }
+}
+
+test('native registration stays off on unsupported hosts and is opt-in', async t => {
+  const mode = process.env.WORKTHINK_OFFICE_EDITOR
+  t.after(() => {
+    if (mode === undefined) delete process.env.WORKTHINK_OFFICE_EDITOR
+    else process.env.WORKTHINK_OFFICE_EDITOR = mode
+  })
+  process.env.WORKTHINK_OFFICE_EDITOR = 'superdoc'
+  apply({ inject: () => assert.fail('should not request an engine') })
+  process.env.WORKTHINK_OFFICE_EDITOR = 'native'
+  let checked, warning
+  apply({ inject: (list, callback) => {
+    assert.ok(list.includes('sandboxPolicy') && list.includes('workthinkOfficeLogin'))
+    checked = callback({
+      officeKit: { discoverRuntime: async () => ({ nativePreview: false }) },
+      logger: { warn: message => { warning = message } },
+    })
+  } })
+  await checked
+  assert.match(warning, /原有侧栏/)
+})
+
+test('Office route requires same-origin JSON, a custom header and bounded input', async () => {
+  const headers = { origin: 'http://localhost:3080', host: 'localhost:3080', 'sec-fetch-site': 'same-origin',
+    'content-type': 'application/json', 'x-workthink-office': '1' }
+  const request = (fields, text = '{"action":"status"}', method = 'POST') =>
+    parseRequest(Object.assign(Readable.from([Buffer.from(text)]), { headers: { ...headers, ...fields }, method }))
+  assert.equal((await request({})).action, 'status')
+  await assert.rejects(request({ origin: 'https://invalid.example' }), code(403))
+  await assert.rejects(request({ 'sec-fetch-site': 'cross-site' }), code(403))
+  await assert.rejects(request({ 'x-workthink-office': undefined }), code(403))
+  await assert.rejects(request({ 'content-type': 'text/plain' }), code(415))
+  await assert.rejects(request({}, 'a'.repeat(160 * 1024 + 1)), code(413))
+  await assert.rejects(request({}, 'bad'), code(400))
+  await assert.rejects(request({}, '{}', 'GET'), code(405))
+})
+
+test('access requires both durable session ownership and the provisioned workspace with write permission', async t => {
+  const { ctx, user, personalRoot, policy, home, session } = await fixture(t)
+  assert.equal(workspace(ctx, user, 'mine'), personalRoot)
+  assert.throws(() => workspace(ctx, user, 'theirs'), code(403))
+  assert.throws(() => workspace(ctx, user, 'orphan'), code(403))
+  assert.throws(() => workspace(ctx, { ...user, isAdmin: true }, 'theirs'), code(403))
+  assert.throws(() => workspace(ctx, undefined, 'mine'), code(403))
+  assert.throws(() => officePath(personalRoot, '../one-else/test.docx'), code(403))
+  assert.throws(() => officePath(personalRoot, 'report.doc'), code(415))
+  assert.throws(() => officePath(personalRoot, 'report.docx.txt'), code(415))
+  assert.equal(officePath(personalRoot, 'TEST.PPTX').format, 'pptx')
+  policy.mode = 'read-only'
+  assert.throws(() => workspace(ctx, user, 'mine'), code(403))
+  policy.mode = 'danger-full-access'
+  session.header.cwd = policy.workspaceRoot = home
+  assert.throws(() => workspace(ctx, user, 'mine'), code(403))
+})
+
+test('save rejects stale same-length contents and lost authority; no partial target or extra draft', async t => {
+  const { path, personalRoot, file } = await fixture(t)
+  file.digest = (await file.read()).digest
+  await writeFile(path, 'external')
+  await assert.rejects(file.save(Buffer.from('mine'), () => {}), code(409))
+  assert.deepEqual(await file.history(), [])
+  file.digest = (await file.read()).digest
+  await assert.rejects(file.save(Buffer.from('mine'), () => { throw new Error('session ended') }), /session ended/)
+  assert.equal(await readFile(path, 'utf8'), 'external')
+  assert.deepEqual(await readdir(personalRoot), ['test.docx'])
+})
+
+test('multiply linked source files are refused', async t => {
+  const { path, home, file } = await fixture(t)
+  await link(path, join(home, 'linked.docx'))
+  await assert.rejects(file.read(), code(403))
+})
+
+test('a directory link cannot redirect a read or history write outside the authorized folder', async t => {
+  const { home, personalRoot, file } = await fixture(t)
+  const outside = join(home, 'outside')
+  await mkdir(outside)
+  await writeFile(join(outside, 'outside.docx'), 'external')
+  try {
+    await symlink(outside, join(personalRoot, 'shortcut'), 'junction')
+  } catch (error) {
+    if (error.code === 'EPERM') return t.skip('Host cannot create test junctions')
+    throw error
+  }
+  const viaLink = new OfficeFile(home, 'one', personalRoot, 'shortcut/outside.docx')
+  await assert.rejects(viaLink.read(), code(403))
+  await symlink(personalRoot, join(home, 'office-history'), 'junction')
+  await assert.rejects(file.remember(Buffer.from('hidden'), 'draft'), code(403))
+  assert.deepEqual((await readdir(personalRoot)).sort(), ['shortcut', 'test.docx'])
+})
+
+test('only the last five versions are accessible and history identifiers are scoped to owner and file', async t => {
+  const { file, home, personalRoot, path } = await fixture(t)
+  for (let i = 0; i < 7; i++) await file.remember(Buffer.from(String(i)), 'draft')
+  const versions = await file.history()
+  assert.equal(versions.length, 5)
+  const { id } = versions[0]
+  assert.equal((await file.version(id)).toString(), '6')
+  await assert.rejects(file.version('../../test.docx'), code(404))
+  await assert.rejects(new OfficeFile(home, 'two', personalRoot, path).version(id), code(404))
+  await assert.rejects(new OfficeFile(home, 'one', personalRoot, 'other.docx').version(id), code(404))
+})
+
+test('opening slots are reserved before async work; expiry backs up unsaved data and closes helpers', async t => {
+  let closed = 0
+  const { call, file, service, path, policy } = await fixture(t, async () => ({
+    dirty: true, state: () => ({}), close: async () => { closed++ },
+    snapshot: async () => ({ bytes: Buffer.from('edited') }),
+  }))
+  const open = () => call({ action: 'open', path })
+  const attempts = [open(), open(), open()]
+  await assert.rejects(open(), code(429))
+  const [{ id }] = await Promise.all(attempts)
+  await assert.rejects(call({ id, action: 'save' }, () => undefined), code(403))
+  policy.mode = 'read-only'
+  await assert.rejects(call({ id, action: 'save' }), code(403))
+  await service.reap(Date.now() + 20 * 60 * 1000)
+  assert.equal(closed, 3)
+  assert.equal(service.records.size, 0)
+  assert.equal(await readFile(path, 'utf8'), 'original')
+  assert.equal((await file.version((await file.history())[0].id)).toString(), 'edited')
+  await assert.rejects(call({ id, action: 'status' }), code(410))
+  await service.dispose()
+})
+
+test('failed imports do not consume the per-user engine allowance', async t => {
+  const { call, service, path } = await fixture(t, async () => { throw new Error('import failed') })
+  for (let i = 0; i < 4; i++) await assert.rejects(call({ action: 'open', path }), /import failed/)
+  assert.equal(service.records.size, 0)
+  await service.dispose()
+})
+
+test('incremental paint covers every change since the last displayed frame, falling back for unknown damage', () => {
+  const area = { x: 0, y: 1000, width: 3000, height: 5000 }
+  const log = [{ frame: 5, band: [1800, 2150] }, { frame: 6, band: [2720, 3000] }]
+  assert.equal(changedBand(log, 2, area, 500).height, 500)
+  assert.equal(changedBand(log, 4, area, 500).height, 126)
+  assert.equal(changedBand(log, 5, area, 500).height, 34)
+  assert.equal(changedBand([...log, { frame: 7 }], 6, area, 500).height, 500)
+})
+
+test('only a reference in the current user turn can authorize a saved selection edit', async () => {
+  const args = { reference: '4d74e274-09a8-4bf2-bda1-bf2c42d04551', text: '资料', reason: '精简表述。' }
+  let start = 13
+  const ctx = { agents: { turnBoundaryOf: () => ({ openTurnStartSeq: start }) } }
+  let events = []
+  const session = { id: 'mine', readEvents: async offset => { assert.equal(offset, 13); return events } }
+  const tool = editSelectionTool(ctx, { rewrite: (...values) => {
+    assert.deepEqual(values, ['mine', args.reference, args.text, args.reason, signal])
+    return { before: '参考资料', after: args.text }
+  } })
+  const call = () => tool.execute(args, { agent: { session }, signal })
+  const content = [{ type: 'text', text: '文档选区 reference=' + args.reference }]
+  await assert.rejects(call(), code(403))
+  events = [{ type: 'user/message', data: { source: { kind: 'system' }, content } }]
+  await assert.rejects(call(), code(403))
+  events[0].data.source.kind = 'user'
+  const change = await call()
+  assert.equal(change.after, '资料')
+  assert.deepEqual(tool.output.presentationMeta(args, change), { workthinkOfficeChange: change })
+  start = null
+  await assert.rejects(call(), code(409))
+})
+
+test('spreadsheet rewrites must be plain text', () => {
+  for (const text of [' =A1', '甲\t乙', '甲\n乙', '@数量']) assert.throws(() => validReplacement(text, 'xlsx'), code(422))
+})

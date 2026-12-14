@@ -5,7 +5,7 @@ diff --git a/lib/client.js b/lib/client.js
  		function fileAddressFor(sessionId, cwd, path) {
  			const normalized = path.replace(/\\/g, "/");
 -			if (!isAbsolutePath(normalized)) return sessionFileAddress(sessionId, normalized);
-+			if (!isAbsolutePath(normalized) || /\.docx$/i.test(normalized)) return sessionFileAddress(sessionId, normalized);
++			if (!isAbsolutePath(normalized) || /\.(docx|xlsx|pptx)$/i.test(normalized)) return sessionFileAddress(sessionId, normalized);
  			const root = cwd === void 0 ? "" : cwd.replace(/\\/g, "/").replace(/\/+$/, "");
  			if (root !== "" && normalized === root) return sessionFileAddress(sessionId, "");
 @@ -56580,7 +56580,7 @@
@@ -13,7 +13,7 @@ diff --git a/lib/client.js b/lib/client.js
  							canOpen: (address) => {
  								const file = parseFileAddress(address);
 -								return file !== void 0 && !hostOwnedPath(file.path);
-+								return file !== void 0 && (!hostOwnedPath(file.path) || (/\.docx$/i.test(file.path) && service.matchFileViewer(file.path)?.id === "superdoc:docx"));
++								return file !== void 0 && (!hostOwnedPath(file.path) || (/\.(docx|xlsx|pptx)$/i.test(file.path) && ["superdoc:docx", "workthink:office"].includes(service.matchFileViewer(file.path)?.id)));
  							}
  						} : {},
  						priority: "extension",

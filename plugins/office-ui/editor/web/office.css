@@ -1,0 +1,183 @@
+/* Document first, then compact actions, then status. Use the DSH theme
+   for chrome; the raster surface always retains the file's paper colors. */
+.wo-editor {
+  --ink: var(--dsw-alias-label-primary);
+  --sub: var(--dsw-alias-label-secondary);
+  --line: var(--dsw-alias-border-l2);
+  --layer: var(--dsw-alias-bg-layer-1);
+  --hover: var(--dsw-alias-interactive-bg-hover);
+  --accent: var(--dsw-alias-state-business-primary, #365ec1);
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  container-type: inline-size;
+  box-sizing: border-box;
+  width: 100%; height: 100%; min-width: 0; min-height: 0;
+  overflow: hidden;
+  color: var(--ink);
+  background: var(--layer);
+  font: 400 14px/1.5 "Segoe UI", system-ui, sans-serif;
+}
+.wo-editor *, .wo-editor *::before, .wo-editor *::after { box-sizing: border-box }
+.wo-row, .wo-error {
+  display: flex; gap: 4px; align-items: center; min-width: 0; flex-shrink: 0;
+}
+.wo-editor strong { font-weight: 600 }
+.wo-editor button, .wo-editor select, .wo-editor textarea, .wo-editor input {
+  font: inherit; color: inherit; min-width: 0; background: transparent;
+  border: 1px solid transparent; border-radius: 6px;
+}
+.wo-editor button, .wo-editor select {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 30px; padding: 4px 8px; cursor: pointer; flex: none;
+  font-size: 13px; white-space: nowrap; line-height: 1.4;
+}
+.wo-editor select { max-width: 48%; padding-inline: 4px }
+.wo-editor option { color: CanvasText; background: Canvas }
+.wo-editor button[aria-label] { padding: 6px; min-width: 30px }
+.wo-editor button:disabled { opacity: .45; cursor: default }
+.wo-editor :is(button,select):hover:enabled { background: var(--hover) }
+.wo-editor :is(button,select,textarea,input):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+.wo-editor button.wo-primary {
+  background: var(--accent); color: var(--dsw-alias-label-on-color, white); font-weight: 600; padding-inline: 14px;
+}
+.wo-editor button.wo-primary:enabled:hover { background: color-mix(in srgb, var(--accent) 88%, black) }
+.wo-footer, .wo-tools, .wo-sheet { padding: 4px 8px; border-bottom: 1px solid var(--line) }
+.wo-sub, .wo-footer { color: var(--sub); font-size: 12px; flex-shrink: 0 }
+.wo-space { flex: 1 }
+.wo-tools { gap: 8px; min-height: 42px }
+.wo-format { overflow-x: auto; scrollbar-width: thin; flex-shrink: 1; gap: 2px }
+.wo-format button[aria-label="重做"] { margin-right: 8px }
+.wo-format select { width: 56px; flex: none; padding: 4px }
+.wo-editor .wo-revert { gap: 6px; font-weight: 600; color: var(--accent) }
+.wo-tools .wo-sub { white-space: nowrap }
+.wo-more { position: relative; flex: none; display: flex }
+.wo-more > button[aria-expanded="true"] { background: var(--hover) }
+.wo-options {
+  position: absolute; top: calc(100% + 4px); right: 0; z-index: 3;
+  width: 152px; display: grid; gap: 2px; padding: 4px;
+  background: var(--layer); border: 1px solid var(--line);
+  border-radius: 10px; box-shadow: 0 3px 14px #0002, 0 1px 3px #0001;
+}
+.wo-editor .wo-options button { justify-content: flex-start; gap: 10px; padding: 8px 12px }
+.wo-options svg { color: var(--sub) }
+.wo-footer { border-bottom: 0; border-top: 1px solid var(--line); padding-block: 2px }
+.wo-footer .wo-hint { text-align: center; text-overflow: ellipsis; overflow: hidden; white-space: nowrap }
+.wo-editor .wo-sheet input { border-color: var(--line); padding: 4px 8px; width: 68px; font-size: 13px }
+.wo-sheet i { font: italic 16px Georgia, serif; color: var(--sub); padding-inline: 4px }
+.wo-sheet input:last-child { flex: 1 }
+.wo-error { font-size: 13px; background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, transparent);
+  padding: 6px 12px; border-bottom: 1px solid var(--line); gap: 8px }
+.wo-error span { flex: 1 }
+.wo-error button { text-decoration: underline }
+.wo-recovery { font-size: 13px; padding: 4px 12px; background: color-mix(in srgb, var(--accent) 8%, var(--layer)) }
+.wo-recovery button { color: var(--accent); font-weight: 600 }
+.wo-panel {
+  padding: 8px 16px 12px; display: grid; gap: 8px; flex: none;
+  max-height: 58%; overflow: auto; overscroll-behavior: contain;
+  border-bottom: 1px solid var(--line);
+}
+.wo-panel .wo-row { gap: 8px }
+.wo-version { border-top: 1px solid var(--line); padding-top: 4px; font-size: 13px }
+.wo-version button { color: var(--accent); font-weight: 600 }
+.wo-stage { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; background: color-mix(in srgb, var(--ink) 6%, var(--layer)) }
+.wo-scroll { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none }
+.wo-paper { position: relative; margin: 0 auto; overflow: hidden; background: white; user-select: none; cursor: text }
+.wo-editor[data-format="xlsx"] .wo-paper { cursor: cell }
+.wo-editor[data-format="xlsx"] .wo-scroll { top: 24px; left: 40px }
+.wo-columns, .wo-rows {
+  position: absolute; overflow: hidden; background: var(--layer); color: var(--sub);
+  font-size: 12px; font-variant-numeric: tabular-nums; line-height: 1;
+}
+.wo-columns { inset: 0 0 auto 40px; height: 24px }
+.wo-rows { inset: 24px auto 0 0; width: 40px }
+.wo-columns span, .wo-rows span {
+  position: absolute; display: grid; place-content: center; overflow: hidden;
+  border-right: 1px solid var(--line); border-bottom: 1px solid var(--line);
+}
+.wo-columns span { height: 24px }
+.wo-rows span { width: 40px }
+.wo-stage [data-active="true"] { font-weight: 600; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--layer)) }
+.wo-paper canvas, .wo-paper > span { position: absolute; pointer-events: none; max-width: none }
+.wo-paper canvas { touch-action: pan-x pan-y }
+.wo-highlight { background: color-mix(in srgb, var(--accent) 28%, transparent) }
+.wo-object { outline: 1px dashed var(--accent) }
+.wo-cell { outline: 2px solid var(--accent); outline-offset: -1px }
+.wo-editor textarea.wo-input {
+  position: absolute; padding: 0; border: 0; opacity: 0; width: 1px; height: 1px;
+  pointer-events: none; resize: none; overflow: hidden;
+}
+.wo-paper:focus-within .wo-caret { background: black; animation: wo-blink 1.1s steps(1) infinite }
+@keyframes wo-blink { 50% { opacity: 0 } }
+@media (prefers-reduced-motion: reduce) { .wo-paper:focus-within .wo-caret { animation: none } }
+.wo-mark { background: #ffe18c; mix-blend-mode: multiply }
+.wo-stage > .wo-floating {
+  position: absolute; z-index: 2; width: max-content; max-width: calc(100% - 12px);
+  background: var(--layer); border: 1px solid color-mix(in srgb, var(--ink) 32%, var(--layer));
+  border-radius: 12px; corner-shape: round; box-shadow: 0 2px 6px #0001;
+}
+.wo-pending { padding: 5px 8px 5px 12px; gap: 12px; font-size: 13px }
+.wo-pending button { color: var(--accent) }
+.wo-floating:has(.wo-prompt) { width: 320px }
+.wo-prompt { display: flex; align-items: center; gap: 8px; padding: 7px 11px 7px 12px }
+.wo-editor .wo-prompt textarea {
+  flex: 1; padding: 0; border: 0; resize: none; font-size: 13px; line-height: 20px;
+  min-height: 20px; max-height: 100px; field-sizing: content;
+}
+.wo-prompt textarea::placeholder { color: color-mix(in srgb, var(--ink) 38%, var(--layer)); opacity: 1; text-indent: 8px }
+.wo-editor .wo-prompt textarea:focus-visible { outline: none }
+.wo-floating:has(textarea:focus-visible) { border-color: color-mix(in srgb, var(--ink) 34%, var(--layer)) }
+.wo-prompt button.wo-submit[aria-label] {
+  background: color-mix(in srgb, var(--ink) 82%, var(--layer)); color: var(--layer);
+  border: 0; border-radius: 50%; corner-shape: round; min-width: 24px; min-height: 24px; padding: 0;
+  width: 24px; height: 24px; opacity: 1;
+}
+.wo-submit svg { width: 12px; height: 12px; stroke-width: 3 }
+.wo-prompt button.wo-submit:enabled:hover { background: var(--ink) }
+.wo-prompt button.wo-submit:focus-visible { outline-offset: 2px }
+button.wo-quote {
+  display: inline-flex; gap: 4px; align-items: center; vertical-align: middle;
+  background: var(--dsw-alias-interactive-bg-hover); padding: 2px 6px;
+  border-radius: 5px; border: 0; font: inherit; font-size: 13px; color: inherit;
+  cursor: pointer; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.wo-quote svg { flex: none }
+.wo-comparison {
+  color: var(--dsw-alias-label-primary); font-size: 15px; line-height: 1.75;
+  padding-block: 6px; min-width: 0; overflow-wrap: anywhere;
+}
+.wo-comparison strong { font-weight: 600 }
+.wo-comparison-title { display: flex; align-items: center; gap: 12px; margin-bottom: 6px }
+.wo-comparison-title strong { flex: none; font-size: 17px }
+.wo-comparison-title span {
+  color: var(--dsw-alias-label-secondary); font-size: 13px; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.wo-comparison-title button {
+  flex: none; margin-left: auto; font: inherit; font-size: 13px; cursor: pointer;
+  color: var(--dsw-alias-state-business-primary, #365ec1);
+  padding: 3px 8px; border: 0; border-radius: 6px; background: transparent;
+}
+.wo-comparison-title button:hover { background: var(--dsw-alias-interactive-bg-hover) }
+.wo-comparison blockquote {
+  margin: 6px 0 12px; border-left: 3px solid var(--dsw-alias-border-l2);
+  white-space: pre-wrap; padding: 0 12px;
+}
+.wo-comparison .wo-explanation p { margin: 4px 0 0; white-space: pre-wrap }
+.wo-editor .wo-loading { margin: auto; color: var(--sub); padding: 12px; overflow-wrap: anywhere }
+.wo-stage .wo-loading { position: absolute; top: 25%; left: 50%; transform: translateX(-50%); background: var(--layer) }
+@container (max-width: 440px) {
+  .wo-editor .wo-tools { gap: 2px; padding-inline: 4px }
+  .wo-editor .wo-format { gap: 0 }
+  .wo-format button[aria-label="重做"] { margin-right: 0 }
+  .wo-editor .wo-format select { width: 52px; padding-inline: 2px }
+  .wo-editor .wo-primary { padding-inline: 8px }
+  .wo-editor .wo-revert { padding-inline: 4px; gap: 2px }
+  .wo-tools .wo-sub svg { display: none }
+  .wo-panel { padding-inline: 8px }
+  .wo-hint { font-size: 0 }
+}
+@media (pointer: coarse) {
+  .wo-editor button, .wo-editor select { min-height: 38px }
+  .wo-editor button[aria-label] { min-width: 38px }
+}

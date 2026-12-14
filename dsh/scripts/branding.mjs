@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import sharp from 'sharp'
-import { createOfficeInteractions } from '../patches/office-interactions.mjs'
+import { createOfficeInteractions, createOfficeLogin } from '../patches/office-interactions.mjs'
 
 const assets = fileURLToPath(new URL('../branding/', import.meta.url))
 const web = '@deepseek-ai/dsh-web-frontend/dist'
@@ -52,6 +52,16 @@ function loginView(js, logo) {
 }
 
 function loginInteractions(js) {
+  // Resolve the live session on each request. Do not expose the cookie store,
+  // a second credential verifier or any identity selected by the browser.
+  const published = 'ctx.provide("dshLoginOwnership", ownership);'
+  js = replaceOnce(js, published, published + '\n' + [
+    '  if (process.env.WORKTHINK_OFFICE_EDITOR === "native") ctx.provide("workthinkOfficeLogin", (' +
+      createOfficeLogin.toString().replaceAll('\r\n', '\n') + ')(',
+    '    headers => sessionFromHeaders(headers, store)?.user, ownership,',
+    '    name => join4(workspaceRoot, sandboxSegment(name))',
+    '  ));',
+  ].join('\n'))
   const init = 'const ownership = new OwnershipIndex(join4(dataDir, "ownership.json"));'
   js = replaceOnce(js, init, init + '\n  const interactions = (' +
     createOfficeInteractions.toString().replaceAll('\r\n', '\n') + ')(ownership, peerUser);')
@@ -75,7 +85,7 @@ function loginInteractions(js) {
 
 function docxViewer(input) {
   const patch = text(new URL('../patches/dsh-better-sidebar-0.34.1-docx.patch', import.meta.url))
-  // The tree and chat must use the same session-scoped DOCX address.
+  // The tree and chat must use the same session-scoped Office address.
   // Otherwise the same file gets two editors with independent drafts.
   const changes = patch.split(/\r?\n/).filter(line => /^[-+]\s+/.test(line))
   let output = input
@@ -84,7 +94,7 @@ function docxViewer(input) {
     if (removed[0] !== '-' || added?.[0] !== '+') throw new Error('DOCX 补丁格式不匹配。')
     output = replaceOnce(output, removed.slice(1), added.slice(1))
   }
-  if (sha(output) !== '2bad2103ad97aa2dbfb7519b0d7053b12895343c9a2cd9f504f1b2673b1f3cfb') {
+  if (sha(output) !== 'bec2e750109def5c0a04d96460aca6ad62f0df652f78157f09eae7ba5f7131f5') {
     throw new Error('DOCX 补丁与验收版本不一致。')
   }
   return output

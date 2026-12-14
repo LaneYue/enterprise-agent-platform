@@ -1,5 +1,6 @@
 import { checkAvailablePort, installAnchor, preflight, runtimeDirectory, settings, startupPatches, webArgs } from './runtime.mjs'
 
+if (process.argv.includes('--native-office')) process.env.WORKTHINK_OFFICE_EDITOR = 'native'
 const config = settings()
 process.env.DSH_HOME = config.home
 await checkAvailablePort(config)

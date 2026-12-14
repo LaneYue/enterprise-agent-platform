@@ -10,6 +10,8 @@
 | [SuperDoc 侧栏插件](https://github.com/chendefine/dsh-sidebar-superdoc-docx) | `0.1.0` | DOCX 编辑与保存 |
 | [SuperDoc](https://www.superdoc.dev/) | `2.10.0` | 编辑器 |
 | [DOCX Engine](https://docs.superdoc.dev/resources/docx-engine-license) | `0.9.0` | 文档引擎 |
+| [DSH Office Kit](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.3.0-rc.1/packages/document/office-kit) | `0.3.0-rc.1` | Web 已加载的官方 Office 服务 |
+| [DeepSeek LibreOffice Kit](https://github.com/deepseek-ai/dsh-libreoffice-kit/blob/master/README.zh.md) | Node 接口 `0.2.5`、平台引擎 `0.2.4` | 可选原生编辑、页面绘制和原格式导出 |
 
 **生产使用前需核对授权。** 编辑器与引擎适用不同许可。参见 [SuperDoc 侧栏插件的第三方说明](https://github.com/chendefine/dsh-sidebar-superdoc-docx#license) 及 [DOCX Engine 原始许可](https://docs.superdoc.dev/resources/docx-engine-license)。内部测试通过不能代替公司对实际部署范围、再分发和商业用途的评估。
 

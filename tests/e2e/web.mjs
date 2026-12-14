@@ -12,7 +12,8 @@ import { chromium } from 'playwright-core'
 import { zipSync, strToU8, unzipSync, strFromU8 } from 'fflate'
 import { project, modules, initProfile, verify, childEnv } from '../../dsh/scripts/runtime.mjs'
 
-const out = join(project, 'output', 'workthink')
+const native = process.argv.includes('--office')
+const out = join(project, 'output', native ? 'workthink-office' : 'workthink')
 mkdirSync(out, { recursive: true })
 // Keeping the profile under the repository masks missing package resolution.
 const temp = realpathSync(tmpdir())
@@ -67,7 +68,7 @@ async function launch(instance = options) {
     WORKTHINK_EXISTING_WEB: instance.existing ? '1' : '0',
     WORKTHINK_TEST_PAGE_PORT: String(pages.address().port),
   })
-  service = spawn(process.execPath, [join(project, 'dsh/scripts/start.mjs')], {
+  service = spawn(process.execPath, [join(project, 'dsh/scripts/start.mjs'), ...(native ? ['--native-office'] : [])], {
     env, cwd: home, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
   })
   const record = data => { log = (log + data.toString()).slice(-5000) }
@@ -239,6 +240,12 @@ async function exercise() {
   await page.waitForURL(baseURL + '/')
   await dismissIntro()
   await page.locator('[data-workthink-starters] button').first().waitFor()
+  if (native) {
+    const { office } = await import('./office.mjs')
+    await office({ home, employee, colleague, browser, settings, page, snap, openPage, signIn, send })
+    assert.deepEqual(errors, [])
+    return
+  }
   await snap('employee')
   await page.emulateMedia({ colorScheme: 'dark' })
   await delay(350)
@@ -489,7 +496,7 @@ try {
     await snap('failure').catch(()=>{})
     console.error((await page.locator('body').innerText().catch(()=>'' )).slice(0,460))
   }
-  console.error(log.replace(/([?&]token=)[^\s&]+/gi, '$1[hidden]').slice(-1250))
+  console.error(log.replace(/([?&]token=)[^\s&]+/gi, '$1[hidden]').slice(native ? -4000 : -1250))
   console.error(errors.slice(0,4))
   throw error
 } finally {
