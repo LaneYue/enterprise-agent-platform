@@ -19,6 +19,7 @@ const eventNames={admin_login:'管理员登录',admin_logout:'管理员退出',i
   logout:'退出登录',activated:'启用账号',model_granted:'授予模型访问',model_revoked:'撤销模型访问',enabled:'恢复账号',
   skill_save:'保存个人技能',skill_restore:'恢复技能版本',skill_toggle:'更新技能状态',skill_delete:'删除个人技能',
   skill_share:'申请共享技能',skill_cancel:'撤回共享申请',skill_approved:'发布团队技能',skill_revoked:'下架团队技能',skill_rejected:'退回共享申请',
+  scheduled_wake:'定时任务唤醒工作区',
   disabled:'停用账号',budget_changed:'调整模型预算或范围',policy_changed:'调整运行策略',wake_requested:'请求进入工作区',
   starting:'启动容器',ready:'工作区就绪',stopped:'容器已停止',sleeping:'准备休眠',idle_stopped:'空闲休眠',
   sleep_failed:'休眠未完成',archived_result:'保存交付版本',archived_original:'保存上传原件',volume_missing:'未找到个人卷',
@@ -280,7 +281,7 @@ function rowFor(row) {
       num(row.monthlyFen==null?'不限额':amount(row.monthlyFen/100)),num(actions)])
   }
   const monitor=state==='ready'?(!row.fresh?'等待上报':row.busy?'任务中':'空闲'):row.failure
-  return cells([person,tag,monitor,num(row.metrics?.cpu),num(row.metrics?.mem),num(row.metrics?.pids),
+  return cells([person,tag,row.nextRun?stack(monitor||'待唤醒','下一次 '+date(row.nextRun)):monitor,num(row.metrics?.cpu),num(row.metrics?.mem),num(row.metrics?.pids),
     num(stack(size(row.bytes),row.archiveError?'归档异常':row.pending?'待存 '+row.pending:row.files+' 份'))])
 }
 function render() {

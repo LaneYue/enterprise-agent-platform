@@ -108,6 +108,7 @@ export async function setEnabled(pool, login, enabled) {
     if (!user) throw new Error('账号不存在。')
     if (!enabled) {
       await db.query('UPDATE login_sessions SET revoked_at=now() WHERE owner_id=$1 AND revoked_at IS NULL', [user.id])
+      await db.query('UPDATE workspaces SET automation_at=NULL,automation_key=NULL WHERE owner_id=$1',[user.id])
       await db.query(`UPDATE workspaces SET address=NULL, state='failed', failure='disabled', lease_until=NULL,
         updated_at=now() WHERE owner_id=$1 AND state NOT IN ('new','stopped')`, [user.id])
     }

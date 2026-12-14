@@ -111,13 +111,18 @@ export function internalServer(pool,key) {
         return
       }
       if(path[3]==='pulse') {
-        const {busy,pending,error,changed}=JSON.parse((await read(req,1024)).toString())
+        const {busy,pending,error,changed,occurrence=null}=JSON.parse((await read(req,1024)).toString())
         check(typeof busy==='boolean' && typeof error==='boolean' && typeof changed==='boolean' &&
           Number.isInteger(pending) && pending>=0 && pending<=100000)
+        check(occurrence===null || (typeof occurrence.key==='string' && /^[a-f0-9]{64}$/.test(occurrence.key) &&
+          typeof occurrence.at==='string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(occurrence.at) &&
+          Number.isFinite(Date.parse(occurrence.at)) && new Date(occurrence.at).toISOString()===occurrence.at))
         await pool.query(`UPDATE workspaces SET pulse_at=now(),runtime_busy=$3,archive_pending=$4,archive_error=$5,
+          automation_at=$7,automation_key=$8,
           last_active_at=CASE WHEN $6 THEN now() ELSE last_active_at END,
           pending_at=CASE WHEN $6 THEN NULL ELSE pending_at END
-          WHERE id=$1 AND generation=$2 AND state='ready'`,[row.id,row.generation,busy,pending,error,changed||busy||pending>0])
+          WHERE id=$1 AND generation=$2 AND state='ready'`,
+        [row.id,row.generation,busy,pending,error,changed||busy||pending>0,occurrence?.at,occurrence?.key])
       } else {
         check(writes<4,429)
         writes++

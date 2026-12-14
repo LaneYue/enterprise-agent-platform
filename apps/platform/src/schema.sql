@@ -76,6 +76,11 @@ ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS pending_at timestamptz;
 ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS archive_pending integer NOT NULL DEFAULT 0;
 ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS archive_error boolean NOT NULL DEFAULT false;
 ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS sleep_until timestamptz;
+ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS automation_at timestamptz;
+ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS automation_key text;
+ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS last_wake_key text;
+CREATE INDEX IF NOT EXISTS due_wake ON workspaces(automation_at)
+  WHERE state='stopped' AND automation_at IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS runtime_policy (
   singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
@@ -207,6 +212,7 @@ GRANT SELECT, INSERT, DELETE ON handoffs TO wt_web;
 GRANT INSERT ON activity TO wt_web;
 GRANT SELECT ON scheduler_state TO wt_web;
 GRANT UPDATE(last_active_at,pulse_at,runtime_busy,pending_at,archive_pending,archive_error) ON workspaces TO wt_web;
+GRANT UPDATE(automation_at,automation_key) ON workspaces TO wt_web;
 GRANT SELECT ON runtime_policy TO wt_web;
 GRANT INSERT,SELECT,UPDATE,DELETE ON transfers TO wt_web;
 GRANT SELECT,INSERT ON file_versions TO wt_web;

@@ -38,6 +38,8 @@ async function noChildren(host,row) {
 // Require a fresh DSH heartbeat, a quiet interval, no active model request,
 // no upload/download, and a successful archive. Missing data vetoes sleep.
 const eligible=`w.state='ready' AND NOT w.runtime_busy AND w.archive_pending=0 AND NOT w.archive_error
+  AND (w.automation_at IS NULL OR w.automation_at>now()+interval '90 seconds'
+    OR w.automation_at<now()-interval '10 minutes')
   AND w.pulse_at>now()-interval '8 seconds'
   AND w.last_active_at<now()-($1::integer*interval '1 minute')
   AND NOT EXISTS(SELECT 1 FROM transfers t WHERE t.workspace_id=w.id AND t.generation=w.generation AND t.expires_at>now())

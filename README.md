@@ -26,6 +26,7 @@ npm run platform -- invite demo
 - `npm run platform -- admin` 生成本机管理员一次性入口。打开输出的 HTML 文件，可邀请员工、管理模型与预算、查看资源、审核技能和调整空闲策略。
 - 员工从左下角「技能库」使用[办公技能和报表模板](docs/development/phase-3.md)，也可在对话中输入 `/wt-monthly` 等原生命令。个人技能可按版本提交共享。
 - 员工从左下角「文件记录」查看上传原件和交付历史。重名成果保留不同版本。
+- 使用「自动化任务」安排定时报表。平台在线时会提前唤醒休眠的个人容器。执行仍使用本人的模型授权、预算和文件权限。
 - `npm run platform -- stop` 停止这套服务及其个人容器，保留数据库和个人卷。用 `npm run platform -- up --no-build` 恢复已有镜像。
 - 请妥善保管 `.local/platform/` 中的本机密钥和启用文件。不要提交或公开分享。
 
