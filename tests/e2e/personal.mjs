@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { strToU8, zipSync } from 'fflate'
+import { pythonFixture, wheel } from './fixtures.mjs'
 import { chromium } from 'playwright-core'
 
 const composeFile = fileURLToPath(new URL('../../infra/docker/compose.yaml', import.meta.url))
@@ -39,47 +38,12 @@ function project(person) {
   }
 }
 
-// Minimal pure-Python wheel containing a module and one CLI. Neither the
-// fixture nor its installation needs a public package registry.
-function wheel(version) {
-  const info = 'wt_probe-' + version + '.dist-info/'
-  const files = {
-    'wt_probe.py': strToU8('def total(): return sum([25, 75])\ndef main(): print("WT_TOTAL=" + str(total()))\n'),
-    [info+'WHEEL']: strToU8('Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n'),
-    [info+'METADATA']: strToU8('Metadata-Version: 2.1\nName: wt-probe\nVersion: ' + version + '\n'),
-    [info+'entry_points.txt']: strToU8('[console_scripts]\nwt-sum = wt_probe:main\n'),
-  }
-  files[info+'RECORD'] = strToU8([...Object.keys(files), info+'RECORD'].map(n => n + ',,\n').join(''))
-  return Buffer.from(zipSync(files)).toString('base64')
-}
-
-function prepare(primary) {
-  const fixture = readFileSync(new URL('./personal-reply.mjs', import.meta.url), 'utf8')
-  primary.init([
-    "import { initProfile, settings } from './dsh/scripts/runtime.mjs'",
-    "import { mkdirSync, writeFileSync, appendFileSync } from 'node:fs'",
-    "import { join } from 'node:path'",
-    'const options = settings()',
-    'initProfile(options)',
-    "const dir = join(options.home, 'profiles/web')",
-    "const mock = join(dir, 'node_modules/workthink-python-test')",
-    'mkdirSync(mock, {recursive:true})',
-    "writeFileSync(join(mock,'package.json'), JSON.stringify({name:'workthink-python-test',type:'module',exports:'./index.js'}))",
-    "writeFileSync(join(mock,'index.js')," + JSON.stringify(fixture) + ')',
-    "writeFileSync(join(process.env.HOME,'wt_probe-1.0-py3-none-any.whl'),Buffer.from('" + wheel('1.0') + "','base64'))",
-    "appendFileSync(join(dir,'workthink-local.yml')," + JSON.stringify([
-      '- id: agent-default-model', '  config:', '    provider: test-personal', '    model: local',
-      '- insert:', '    - id: python-test', '      name: workthink-python-test', '',
-    ].join('\n')) + ')',
-  ].join('\n'))
-}
-
 const password = () => randomBytes(24).toString('hex')
 let browser
 async function scenario() {
   const primary = project('test-a-' + suffix)
   const other = project('test-b-' + suffix)
-  prepare(primary)
+  primary.init(pythonFixture())
   other.init("import {writeFileSync} from 'node:fs'; writeFileSync(process.env.HOME + " +
     "'/wt_probe-2.0-py3-none-any.whl',Buffer.from('" + wheel('2.0') + "','base64'))")
   const baseURL = primary.up()

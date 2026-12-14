@@ -1,0 +1,10 @@
+{
+  "name": "@workthink/scheduler",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "dependencies": {
+    "@deepseek-ai/dsh-credentials-local": "0.3.0-rc.1",
+    "pg": "8.23.1"
+  }
+}

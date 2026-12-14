@@ -1,6 +1,14 @@
 // Keep the standard SuperDoc profile, including Linux containers, free of
 // native editor routes and model tools. Only an explicit pilot opts in.
 export function apply(ctx) {
+  if (process.platform === 'linux' && process.env.WORKTHINK_MANAGED === '1') {
+    ctx.inject(['webServer','workthinkOfficeLogin','dshLoginOwnership','sessions','sessionQuery'],async fork => {
+      const { registerDownloads } = await import('./delivery.js')
+      const { monitor } = await import('./runtime.js')
+      registerDownloads(fork)
+      monitor(fork)
+    })
+  }
   if (process.env.WORKTHINK_OFFICE_EDITOR !== 'native') return
   ctx.inject(['webServer', 'workthinkOfficeLogin', 'dshLoginOwnership', 'sessions',
     'officeKit', 'sandboxPolicy', 'agents', 'tools'], async fork => {

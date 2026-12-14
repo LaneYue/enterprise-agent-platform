@@ -13,3 +13,20 @@
       read-only: { sandbox: read-only, approval: ask }
       workspace-write: { sandbox: workspace-write, approval: ask }
       danger-full-access: { sandbox: danger-full-access, approval: never }
+
+# Only the loopback client or the gateway contacts a personal instance.
+- id: dsh-login
+  config:
+    password: DSH_LOGIN_PASSWORD
+    sessionTtl: 604800
+    takeOverWebRuntime: true
+    enabled: true
+    # SuperDoc reads this separate trust list. Only the bound Docker NIC and
+    # port are valid for the lifetime of this process.
+    trustedHosts: !!js "[ctx.webServer.host + ':' + ctx.webServer.port]"
+    autoTrustHosts: false
+    remoteWebUiCompat: false
+
+# Headless personal containers have no desktop applications to launch.
+- id: ui-open-in-app
+  disabled: true

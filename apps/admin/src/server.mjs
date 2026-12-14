@@ -1,0 +1,148 @@
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { digest, token, validToken, validLogin, event } from '../../platform/src/shared.mjs'
+import { invite, setEnabled } from '../../scheduler/src/cli.mjs'
+import { setBudget } from '../../scheduler/src/usage.mjs'
+import { configureModel, restartConfiguredWorkspace } from '../../scheduler/src/model-access.mjs'
+import { adminOrigin, dashboard, changePolicy, metrics } from './operations.mjs'
+import { root } from '../../scheduler/src/deployment.mjs'
+
+class PublicError extends Error {
+  constructor(status,message){super(message);this.status=status}
+}
+function check(ok,status=400,message='请检查提交的内容。') {
+  if (!ok) throw new PublicError(status,message)
+}
+async function input(req,origin) {
+  check(req.headers.origin===origin && req.headers['sec-fetch-site']!=='cross-site',403,'请从本机管理后台操作。')
+  check(req.headers['content-type']?.split(';')[0]==='application/json',415)
+  let n=0
+  const chunks=[]
+  for await (const part of req) {
+    n+=part.length
+    check(n<8192,413)
+    chunks.push(part)
+  }
+  let result
+  try { result=JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { throw new PublicError(400,'格式错误。') }
+  check(result && typeof result==='object' && !Array.isArray(result))
+  return result
+}
+function send(res,status,data,type='application/json') {
+  res.writeHead(status,{'content-type':type+'; charset=utf-8'})
+  res.end(type==='application/json'?JSON.stringify(data):data)
+}
+function cookie(req) {
+  const items=(req.headers.cookie??'').split(';').map(s=>s.trim()).filter(s=>s.startsWith('wt_operator='))
+  return items.length===1?items[0].slice('wt_operator='.length):null
+}
+function setCookie(res,value) {
+  res.setHeader('set-cookie','wt_operator='+(value||'')+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+(value?3600:0))
+}
+
+export async function startAdmin(cfg,pool,host,ensureRelay) {
+  const sessions=new Map()
+  const reading=metrics(host)
+  const actions=new Set()
+  const assets=new Map()
+  // Read the installed, version-locked DSH tokens instead of maintaining a
+  // second palette. An absent optional stylesheet must not stop scheduling.
+  const theme=join(root,'node_modules','@deepseek-ai','dsh-client-ui-theme','src','styles')
+  const tokens=await Promise.all(['base.css','design-platform.css'].map(file=>
+    readFile(join(theme,file),'utf8').catch(()=>'')))
+  assets.set('/theme.css',[tokens.join('\n'),'text/css'])
+  assets.set('/favicon.svg',[await readFile(join(root,'dsh','branding','mark.svg')),'image/svg+xml'])
+  for(const [path,file,type] of [['/','index.html','text/html'],['/admin.css','admin.css','text/css'],
+    ['/admin.js','admin.js','text/javascript']]) assets.set(path,[await readFile(new URL('../web/'+file,import.meta.url)),type])
+  let origin
+  async function handle(req,res) {
+    res.setHeader('cache-control','no-store')
+    res.setHeader('content-security-policy',"default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+    res.setHeader('x-content-type-options','nosniff')
+    res.setHeader('referrer-policy','no-referrer')
+    res.setHeader('x-frame-options','DENY')
+    check('http://'+req.headers.host===origin,421,'请从管理入口访问。')
+    const path=req.url
+    if (req.method==='GET' && assets.has(path)) return send(res,200,...assets.get(path))
+    const method=req.method
+    check(method==='POST' || method==='GET',405)
+    const now=Date.now()
+    for (const [key,deadline] of sessions) if (deadline<=now) sessions.delete(key)
+    if (method==='POST' && path==='/api/session') {
+      const {ticket}=await input(req,origin)
+      check(validToken(ticket))
+      const claim=await pool.query('DELETE FROM admin_tickets WHERE hash=$1 AND expires_at>now()',[digest(ticket)])
+      check(claim.rowCount,401,'启用链接已被使用或已过期。')
+      const raw=token()
+      sessions.set(digest(raw),now+3600000)
+      setCookie(res,raw)
+      await event(pool,null,'admin_login')
+      return send(res,200,{ok:true})
+    }
+    const session=cookie(req)
+    check(validToken(session) && sessions.has(digest(session)),401,'请使用本机管理员入口登录。')
+    if (method==='GET' && path==='/api/overview') return send(res,200,await dashboard(cfg,pool,reading))
+    check(method==='POST',404)
+    const body=await input(req,origin)
+    if(path==='/api/logout') {
+      sessions.delete(digest(session))
+      setCookie(res)
+      await event(pool,null,'admin_logout')
+      return send(res,200,{ok:true})
+    }
+    if(path==='/api/policy') {
+      try {await changePolicy(pool,body)} catch {throw new PublicError(400,'请核对资源上限和空闲时间，并行启动数不能大于运行上限。')}
+      return send(res,200,{ok:true})
+    }
+    const {login}=body
+    check(validLogin(login),400,'账号须以小写字母或数字开头，最多 32 位，可含下划线和连字符。')
+    check(!actions.has(login),409,'该账号的变更尚未完成。')
+    actions.add(login)
+    try {
+      if(path==='/api/invite') {
+        let value
+        try {value=await invite(pool,login)} catch {throw new PublicError(409,'该账号已启用或无法创建。')}
+        await event(pool,null,'invitation_issued')
+        return send(res,200,{url:cfg.origin+'/#activate='+value+'&user='+login})
+      }
+      if(path==='/api/enabled') {
+        check(typeof body.enabled==='boolean')
+        await setEnabled(pool,login,body.enabled)
+      } else if(path==='/api/budget') {
+        try {await setBudget(pool,login,body.monthlyFen,body.models)}
+        catch {throw new PublicError(400,'账号、模型范围或预算无效。')}
+      } else if(path==='/api/model') {
+        check(['platform','local-dsh','off'].includes(body.source) && typeof body.restart==='boolean')
+        const {rows:[workspace]}=await pool.query(`SELECT w.*,EXISTS (SELECT 1 FROM transfers WHERE workspace_id=w.id
+          AND expires_at>now()) AS transferring FROM workspaces w JOIN employees e ON e.id=w.owner_id WHERE e.login=$1`,[login])
+        check(workspace,404,'账号不存在。')
+        if (body.restart) check(workspace.state==='ready' && !workspace.runtime_busy && !workspace.transferring &&
+          workspace.archive_pending===0 && !workspace.archive_error && workspace.pulse_at && Date.now()-workspace.pulse_at<8000,
+          409,'当前工作区正在运行任务、存档或状态不明。请稍后重试，或取消立即重启。')
+        let record
+        try {
+          if (body.source!=='off') await ensureRelay()
+          record=await configureModel(cfg,pool,login,body.source)
+        } catch {throw new PublicError(409,'请确认员工工作区已启动、所选宿主凭据存在且可用。')}
+        if (body.restart && record) {
+          try {await restartConfiguredWorkspace(cfg,pool,record)}
+          catch {throw new PublicError(409,'授权已变更，工作区尚未重新就绪。请检查运行状态。')}
+        }
+      } else throw new PublicError(404,'没有这个操作。')
+      return send(res,200,{ok:true})
+    } finally {actions.delete(login)}
+  }
+  const server=createServer((req,res)=>handle(req,res).catch(error=>{
+    if (res.destroyed || res.headersSent) return res.destroy()
+    if (error instanceof PublicError) return send(res,error.status,{error:error.message})
+    send(res,503,{error:'服务暂时不可用，请稍后重试。'})
+  }))
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  const port=server.address().port
+  origin=adminOrigin(cfg,port)
+  await writeFile(join(cfg.state,'admin-port'),String(port),{mode:0o600})
+  return server
+}

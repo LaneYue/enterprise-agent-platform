@@ -57,6 +57,9 @@ test('only the dedicated container entrypoint opts into the personal preset', as
   const plan = await composition(personal, profile)
   checkComposition(plan.entries, personal)
   assert.equal(webArgs(personal)[1], personal.host)
+  const login = plan.entries.find(row => row.id === 'dsh-login').config
+  assert.equal(login.autoTrustHosts,false)
+  assert.equal(login.trustedHosts.__jsExpr, "[ctx.webServer.host + ':' + ctx.webServer.port]")
   assert.equal(preset(plan).defaultPreset, 'personal')
   assert.equal(preset(plan).presets.personal.sandbox, 'danger-full-access')
   assert.equal(preset(plan).presets.personal.approval, 'ask')

@@ -1,0 +1,11 @@
+**
+!package.json
+!package-lock.json
+!apps/platform/package.json
+!apps/platform/src/*.mjs
+!apps/platform/src/*.sql
+!apps/platform/web/*.js
+!apps/platform/web/*.html
+!apps/platform/web/*.css
+!dsh/branding/mark.svg
+!dsh/branding/login.html

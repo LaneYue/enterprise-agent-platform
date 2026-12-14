@@ -319,6 +319,10 @@ export function checkComposition(entries, options) {
         policy.config.presets.personal.approval !== 'ask') {
       throw new Error('个人容器的执行配置未正确加载。')
     }
+    if (login.config?.autoTrustHosts !== false || login.config?.remoteWebUiCompat !== false ||
+        !isDeepStrictEqual(login.config?.trustedHosts, { __jsExpr: "[ctx.webServer.host + ':' + ctx.webServer.port]" })) {
+      throw new Error('个人容器的访问地址配置未正确加载。')
+    }
   }
   const browser = row('ui-sidebar-browser')
   if (browser?.name !== '@deepseek-ai/dsh-client-ui-sidebar-browser' || browser.disabled !== false) {

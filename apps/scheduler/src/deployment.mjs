@@ -1,0 +1,94 @@
+import { randomBytes } from 'node:crypto'
+import { execFile } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import pg from 'pg'
+import { transaction } from '../../platform/src/shared.mjs'
+
+export const root = fileURLToPath(new URL('../../../', import.meta.url))
+// Versioned tags let us build a release alongside the previous pilot.
+export const managedImage = 'workthink-managed:stage2'
+export const gatewayImage = 'workthink-control:stage2'
+const schema = readFileSync(new URL('../../platform/src/schema.sql', import.meta.url), 'utf8')
+const secret = () => randomBytes(32).toString('hex')
+const keyNames = ['dbOwner', 'dbWeb', 'userKey', 'adminKey']
+
+// All deployments are local. The browser cannot supply a stack name, an
+// image, an executable, a port, a volume, or a Docker flag.
+export function deployment(env = process.env, create = false) {
+  const stack = env.WORKTHINK_STACK || 'dev'
+  if (!/^[a-z][a-z0-9-]{0,20}$/.test(stack)) throw new Error('请使用小写字母开头的独立部署标识。')
+  const state = join(root, '.local', 'platform', stack)
+  const file = join(state, 'deployment.json')
+  if (!existsSync(file)) {
+    if (!create) throw new Error('请先启动平台。')
+    const port = Number(env.WORKTHINK_PLATFORM_PORT || 3090)
+    if (!validPort(port)) throw new Error('平台端口应在 1024 至 65535 之间，避开现有 3080。')
+    mkdirSync(state, { recursive:true, mode:0o700 })
+    const keys = Object.fromEntries(keyNames.map(name => [name, secret()]))
+    writeFileSync(file, JSON.stringify({port, ...keys}), {flag:'wx', mode:0o600})
+  }
+  const stored = JSON.parse(readFileSync(file, 'utf8'))
+  if (!validPort(stored.port) || !keyNames.every(name => /^[a-f0-9]{64}$/.test(stored[name]))) {
+    throw new Error('本地部署记录损坏。请恢复该部署的备份。')
+  }
+  if (env.WORKTHINK_PLATFORM_PORT && Number(env.WORKTHINK_PLATFORM_PORT) !== stored.port) {
+    throw new Error('端口与既有部署不符，请保留原端口或另设 WORKTHINK_STACK。')
+  }
+  return { ...stored, state, stack, project:'wt-' + stack, origin:'http://127.0.0.1:' + stored.port }
+}
+
+function validPort(port) {
+  return Number.isInteger(port) && port >= 1024 && port <= 65535 && port !== 3080
+}
+
+export function docker(args, { env = process.env, timeout = 45000, input, stream = false } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = execFile('docker', args, {cwd:root, env, windowsHide:true, timeout,
+      encoding:'utf8', maxBuffer: 8 * 1024 * 1024}, (error, stdout, stderr) => {
+      if (!error) return resolve(stdout.trim())
+      // Raw docker errors may contain arguments or environment values.
+      const missing = /no such (object|volume|container|network|image)|(?:network|volume) \S+ not found/i.test(stderr)
+      const failure = new Error('Docker ' + args[0] + ' 操作失败。')
+      failure.code = missing ? 'not_found' : 'docker_failed'
+      if (error.killed) failure.code = 'docker_timeout'
+      reject(failure)
+    })
+    if (stream) {
+      child.stdout.pipe(process.stdout, {end:false})
+      child.stderr.pipe(process.stderr, {end:false})
+    }
+    child.stdin.on('error', () => {})
+    child.stdin.end(input)
+  })
+}
+
+export function compose(cfg, args, opts = {}) {
+  return docker(['compose', '-p', cfg.project, '-f', 'infra/docker/platform.yaml', ...args], {
+    ...opts, env:{ ...process.env, WT_PORT:String(cfg.port), WT_DB_OWNER_PASSWORD:cfg.dbOwner,
+      WT_DB_WEB_PASSWORD:cfg.dbWeb, WT_USER_KEY:cfg.userKey, WT_GATEWAY_IMAGE:cfg.gatewayImage??gatewayImage },
+  })
+}
+
+export async function database(cfg) {
+  const address = await compose(cfg, ['port', 'db', '5432'])
+  const match = /^127\.0\.0\.1:(\d+)$/.exec(address)
+  if (!match) throw new Error('平台数据库未绑定到本机回环地址。')
+  const pool = new pg.Pool({ host:'127.0.0.1', port:Number(match[1]), user:'wt_owner',
+    password:cfg.dbOwner, database:'workthink', max:8, connectionTimeoutMillis:4000, statement_timeout:10000 })
+  pool.on('error', () => console.error('数据库连接中断。'))
+  return pool
+}
+
+export async function migrate(pool, cfg) {
+  await transaction(pool, async db => {
+    await db.query('SELECT pg_advisory_xact_lock(803104)')
+    const found = await db.query("SELECT 1 FROM pg_roles WHERE rolname='wt_web'")
+    if (!found.rowCount) {
+      if (!/^[a-f0-9]{64}$/.test(cfg.dbWeb)) throw new Error('部署记录不完整。')
+      await db.query("CREATE ROLE wt_web LOGIN PASSWORD '" + cfg.dbWeb + "'")
+    }
+    await db.query(schema)
+  })
+}

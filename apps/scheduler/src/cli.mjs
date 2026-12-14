@@ -1,0 +1,236 @@
+import { spawn } from 'node:child_process'
+import { closeSync, existsSync, openSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
+import { compose, database, deployment, docker, gatewayImage, managedImage, migrate, root } from './deployment.mjs'
+import { digest, event, lockLogin, token, transaction, validLogin } from '../../platform/src/shared.mjs'
+import { RuntimeHost } from './docker.mjs'
+import { configureModel, restartConfiguredWorkspace } from './model-access.mjs'
+import { relayLive } from './model-relay.mjs'
+import { issueAdminFile } from '../../admin/src/operations.mjs'
+import { setBudget } from './usage.mjs'
+
+export async function build() {
+  for (const [file, image] of [['personal', managedImage], ['platform', gatewayImage]]) {
+    await docker(['build','--tag',image,'--file','infra/docker/' + file + '.Dockerfile','.'],
+      {timeout:1200000, stream:true})
+  }
+}
+
+export async function workerLive(pool) {
+  return (await pool.query(`SELECT requested AND instance IS NOT NULL AND
+    heartbeat_at > now()-interval '15 seconds' AND EXISTS (
+      SELECT 1 FROM pg_locks WHERE locktype='advisory' AND granted AND classid=0 AND objid=803105
+      AND objsubid=1 AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+    ) AS ok FROM scheduler_state`)).rows[0]?.ok
+}
+
+async function launchScheduler(cfg, pool) {
+  if (await workerLive(pool)) return
+  await pool.query('UPDATE scheduler_state SET requested=true')
+  const fd = openSync(join(cfg.state, 'scheduler.log'), 'a', 0o600)
+  try {
+    const script = fileURLToPath(new URL('./worker.mjs', import.meta.url))
+    const worker = spawn(process.execPath, [script], {
+      windowsHide:true, cwd:root, env:{ ...process.env, WORKTHINK_STACK:cfg.stack, WORKTHINK_PLATFORM_PORT:String(cfg.port) },
+      detached:true, stdio:['ignore',fd,fd],
+    })
+    worker.unref()
+  } finally {
+    closeSync(fd)
+  }
+  for (let i=0;i<70;i++) {
+    if (await workerLive(pool)) return
+    await delay(350)
+  }
+  throw new Error('调度器启动超时，请检查本机部署目录下的 scheduler.log。')
+}
+
+export async function up(cfg, rebuild) {
+  if (existsSync(join(cfg.state,'restore-in-progress'))) throw Error('此部署尚未完整恢复，已阻止启动。')
+  if (rebuild) await build()
+  const start = ['up','-d','--no-build','--wait','--wait-timeout','90']
+  await compose(cfg, [...start,'db'], {timeout:130000})
+  const pool = await database(cfg)
+  try {
+    await migrate(pool,cfg)
+    await compose(cfg, [...start,'gateway'], {timeout:130000})
+    // A healthy process inside Docker does not by itself prove that the
+    // loopback listener still reaches the control interface after a restart.
+    await waitForEntry(cfg)
+    await launchScheduler(cfg,pool)
+    console.log('workthink 平台入口', cfg.origin)
+  } finally { await pool.end() }
+}
+
+async function waitForEntry(cfg) {
+  const end = Date.now()+15000
+  while (Date.now()<end) {
+    try {
+      const response = await fetch(cfg.origin+'/healthz',{redirect:'error',signal:AbortSignal.timeout(2000)})
+      if (response.ok && (await response.json()).ok === true) return
+    } catch { /* The port forwarding rule may still be pending. */ }
+    await delay(400)
+  }
+  throw new Error('容器已启动，但本机无法连接平台入口。请检查网关网络与端口绑定。')
+}
+
+export async function invite(pool, login) {
+  if (!validLogin(login)) throw new Error('账号由 1 至 32 位小写字母、数字、下划线或连字符组成，以字母或数字开头。')
+  const value = token()
+  const result = await pool.query(`INSERT INTO invitations (login,token_hash,expires_at)
+    SELECT $1,$2, now()+interval '24 hours' WHERE NOT EXISTS(SELECT 1 FROM employees WHERE login=$1)
+    ON CONFLICT (login) DO UPDATE SET token_hash=excluded.token_hash, expires_at=excluded.expires_at`,
+  [login,digest(value)])
+  if (!result.rowCount) throw new Error('账号已启用。')
+  return value
+}
+
+export async function inviteFile(cfg, pool, login) {
+  const value = await invite(pool,login)
+  const url = cfg.origin + '/#activate=' + value + '&user=' + login
+  const path = join(cfg.state, 'invite-' + login + '.html')
+  writeFileSync(path, '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>启用 workthink</title>' +
+    '<body style="margin:10%;font:16px/1.6 system-ui;color:#172137"><h1>workthink</h1>' +
+    '<p>账号 ' + login + ' · 链接 24 小时内有效，仅可使用一次。</p>' +
+    '<a style="color:#365ec1" href="' + url.replace('&','&amp;') + '">设置密码并进入个人工作区</a></body></html>',
+  {mode:0o600})
+  console.log('一次性启用文件，请仅交给账号本人',path)
+  return path
+}
+
+export async function setEnabled(pool, login, enabled) {
+  if (!validLogin(login)) throw new Error('账号格式不正确。')
+  await transaction(pool, async db => {
+    await lockLogin(db,login)
+    const {rows:[user]} = await db.query('UPDATE employees SET enabled=$2 WHERE login=$1 RETURNING id', [login, enabled])
+    if (!user) throw new Error('账号不存在。')
+    if (!enabled) {
+      await db.query('UPDATE login_sessions SET revoked_at=now() WHERE owner_id=$1 AND revoked_at IS NULL', [user.id])
+      await db.query(`UPDATE workspaces SET address=NULL, state='failed', failure='disabled', lease_until=NULL,
+        updated_at=now() WHERE owner_id=$1 AND state NOT IN ('new','stopped')`, [user.id])
+    }
+    await event(db,user.id,enabled ? 'enabled':'disabled')
+  })
+}
+
+async function stopScheduler(pool) {
+  await pool.query('UPDATE scheduler_state SET requested=false')
+  const timeout = Date.now() + 130000
+  for (;;) {
+    // An advisory lock disappears even if the old process crashed and left
+    // its UUID behind. Never stop containers while an active wake owns it.
+    if ((await pool.query('SELECT pg_try_advisory_xact_lock(803105) AS free')).rows[0].free) break
+    if (Date.now() >= timeout) throw new Error('调度器尚未完成退出，请稍后重试停止。')
+    await delay(600)
+  }
+  await pool.query('UPDATE scheduler_state SET instance=NULL, heartbeat_at=NULL WHERE NOT requested')
+}
+
+export async function stopStack(cfg, pool) {
+  await stopScheduler(pool)
+  const host = new RuntimeHost(cfg)
+  const {rows} = await pool.query('SELECT * FROM workspaces WHERE volume_registered')
+  for (const row of rows) await host.stop(row)
+  await pool.query(`UPDATE workspaces SET state='stopped',address=NULL,lease_until=NULL,updated_at=now()
+    WHERE state IN ('queued','starting','ready')`)
+}
+
+async function main([action, arg, source, option]) {
+  if (action === 'build') return build()
+  if (['upgrade','rollback','check-upgrade'].includes(action)) {
+    const {upgrade,rollback,preflightUpgrade}=await import('./upgrade.mjs')
+    const cfg=deployment()
+    if(action==='upgrade') return upgrade(cfg)
+    if(action==='rollback') return rollback(cfg,arg)
+    const plan=await preflightUpgrade(cfg)
+    console.log('升级前检查通过，个人卷数量',plan.workspaces.length)
+    return
+  }
+  if (['backup','restore','verify-backup'].includes(action)) {
+    const {backup,restore,verifyBackup}=await import('./recovery.mjs')
+    const cfg=deployment()
+    if (action==='backup') {
+      const saved=await backup(cfg)
+      console.log('加密备份已完成，个人卷数量',saved.homes,'备份编号',saved.id)
+    } else if (action==='verify-backup') {
+      const parts=await verifyBackup(cfg,arg)
+      console.log('备份完整，个人卷数量',parts.length-1)
+    } else {
+      const target=await restore(cfg,arg,source,option)
+      console.log('已恢复至独立部署',target.stack,'请切换 WORKTHINK_STACK 后启动，按需重新授予模型权限。')
+    }
+    return
+  }
+  if (!['up','status','invite','disable','enable','restart-scheduler','model','stop','admin','budget'].includes(action)) {
+    console.log('npm run platform -- admin | budget <账号> <每月元数|off> [all|flash|pro]')
+    console.log('npm run platform -- backup | verify-backup <编号> | restore <编号> <新部署名> <端口>')
+    console.log('npm run platform -- check-upgrade | upgrade | rollback <升级备份编号>')
+    console.log('npm run platform -- build | up [--no-build] | status | invite <账号> | disable <账号> | enable <账号> | model <账号> local-dsh|platform|off [--restart] | restart-scheduler | stop')
+    return
+  }
+  const cfg = deployment(process.env, action === 'up')
+  if (action === 'up') return up(cfg, arg !== '--no-build')
+  const pool = await database(cfg)
+  try {
+    if (action==='admin') {
+      if (!await workerLive(pool)) throw Error('调度器不在线。')
+      console.log('管理入口文件仅供本机管理员使用，15 分钟有效',await issueAdminFile(cfg,pool))
+      return
+    }
+    if (action==='budget') {
+      if(source!=='off' && !/^\d{1,7}(?:\.\d{1,2})?$/.test(source??'')) throw Error('请输入金额或 off。')
+      await setBudget(pool,arg,source==='off'?null:Math.round(Number(source)*100),option??'all')
+      console.log('模型范围和预算已更新。')
+      return
+    }
+    if (action === 'model') {
+      if (!['platform','local-dsh','off'].includes(source)) throw new Error('请指定本机模型凭据源或 off。')
+      if (option && option!=='--restart') throw new Error('未知参数。重启工作区请使用 --restart。')
+      const row = await configureModel(cfg,pool,arg,source)
+      if (source!=='off' && !await relayLive(cfg)) {
+        await stopScheduler(pool)
+        await launchScheduler(cfg,pool)
+        if (!await relayLive(cfg)) throw new Error('模型代理未能监听，请检查调度器日志。')
+      }
+      console.log(source==='off' ? '已撤销模型授权。' : '已设置工作区专属的模型授权。')
+      if (row && option==='--restart') {
+        if (!await workerLive(pool)) throw new Error('调度器不在线，未重启工作区。')
+        await restartConfiguredWorkspace(cfg,pool,row)
+        console.log('个人工作区已恢复，请从统一入口重新进入。')
+      } else if (row) console.log('请保存工作，重新启动该个人容器使配置生效。')
+      return
+    }
+    if (action === 'restart-scheduler') {
+      await stopScheduler(pool)
+      await launchScheduler(cfg,pool)
+      console.log('调度器已重新加载，现有工作区保持运行。')
+      return
+    }
+    if (action === 'invite') return await inviteFile(cfg,pool,arg)
+    if (action === 'status') {
+      console.log('入口', cfg.origin, '调度器', (await workerLive(pool)) ? '在线' : '离线')
+      const result = await pool.query(`SELECT login, enabled, state, generation, failure
+        FROM employees JOIN workspaces ON employees.id=owner_id ORDER BY login`)
+      console.table(result.rows)
+      return
+    }
+    if (action === 'stop') await stopStack(cfg,pool)
+    else {
+      await setEnabled(pool, arg, action === 'enable')
+      console.log('账号状态已更新。')
+    }
+  } finally { await pool.end() }
+  if (action === 'stop') {
+    await compose(cfg, ['stop'])
+    console.log('平台已停止，个人卷和数据库已保留。')
+  }
+}
+
+if (import.meta.main) {
+  main(process.argv.slice(2)).catch(error => {
+    console.error(error.code ? '平台操作失败 ' + error.code : error.message)
+    process.exitCode = 1
+  })
+}

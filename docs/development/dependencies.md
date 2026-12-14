@@ -5,6 +5,8 @@
 | 组件 | 固定版本 | 作用 |
 |---|---|---|
 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.3.0-rc.1) | `0.3.0-rc.1` | 原生 Web、会话与 Agent |
+| [PostgreSQL](https://www.postgresql.org/) | `16-alpine` 镜像 | 本地统一入口的账号、工作区、会话与事件 |
+| [node-postgres](https://node-postgres.com/) | `8.23.1` | 统一入口和调度器连接 PostgreSQL |
 | [dsh-login](https://github.com/islibaodong/dsh-login) | `0.3.26` | 本地登录与账号管理 |
 | [Better Sidebar](https://github.com/omdsh-dev/DSH-better-sidebar) | `0.34.1` | 文件面板、编辑器注册 |
 | [SuperDoc 侧栏插件](https://github.com/chendefine/dsh-sidebar-superdoc-docx) | `0.1.0` | DOCX 编辑与保存 |
@@ -15,4 +17,4 @@
 
 **生产使用前需核对授权。** 编辑器与引擎适用不同许可。参见 [SuperDoc 侧栏插件的第三方说明](https://github.com/chendefine/dsh-sidebar-superdoc-docx#license) 及 [DOCX Engine 原始许可](https://docs.superdoc.dev/resources/docx-engine-license)。内部测试通过不能代替公司对实际部署范围、再分发和商业用途的评估。
 
-DSH 的身份、模型和工具设置仍由上游组件提供。当前仅提供本机回环试用。请勿将共享实例作为已经完成账号间文件、进程和实时消息隔离的服务对外开放。
+平台账号由本地 PostgreSQL 管理，个人实例中的普通账号与工具由 DSH 及登录插件提供。当前仅提供本机回环试用。请勿将共享实例作为已经完成账号间文件、进程和实时消息隔离的服务对外开放。

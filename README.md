@@ -8,9 +8,29 @@
 
 **默认架构为方案 A，每位员工一个独立 Docker 环境。** Agent 直接使用容器内的 Bash、Python、pip、pipx 和 npm，可自行装包、编写脚本、运行、纠错和复用工具。日常任务无需另外提交到计算服务，无需逐条批准命令或包名。
 
-当前版本用于本机开发和试用。统一身份、自动调度、企业工具授权和完整的多人隔离仍需实现或验收。请先使用模拟材料。
+当前版本可在一台开发机上验证统一登录、按需启动和独立工作区。只绑定回环地址，请使用模拟材料。平台与原 3080 服务的账号、文件和模型配置相互独立。
 
-## 快速开始 · 个人 Docker
+## 快速开始 · 统一入口
+
+需要 Node.js `^24.22.3 || >=26.13.1`、npm、Docker Linux 容器、Compose 和本机 Chrome 或 Edge。在仓库根目录运行以下命令。首次构建需要访问镜像与依赖源。
+
+```powershell
+npm ci
+npm run platform -- up
+npm run platform -- invite demo
+```
+
+打开最后一条命令给出的本地 HTML 文件，点击「设置密码并进入个人工作区」。启用链接在 24 小时内可用一次。以后从 [workthink 统一入口](http://127.0.0.1:3090/) 登录，平台会启动或恢复本人的 DSH。每位员工使用独立账号，登录后浏览器会转到该员工专属的 `*.localhost` 地址。
+
+- `npm run platform -- status` 查看调度器和个人环境状态。
+- `npm run platform -- admin` 生成本机管理员一次性入口。打开输出的 HTML 文件，可邀请员工、管理模型与预算、查看资源和调整空闲策略。
+- 员工从左下角「文件记录」查看上传原件和交付历史。重名成果保留不同版本。
+- `npm run platform -- stop` 停止这套服务及其个人容器，保留数据库和个人卷。用 `npm run platform -- up --no-build` 恢复已有镜像。
+- 请妥善保管 `.local/platform/` 中的本机密钥和启用文件。不要提交或公开分享。
+
+默认不会沿用 3080 的模型授权。首次使用对话前，由管理员为指定员工[启用模型代理](docs/development/platform.md#为个人工作区启用模型)。未授权时会显示「暂无可用模型」或 `MISSING_CREDENTIAL`。已有部署升级前请阅读[停机备份与升级](docs/development/platform.md#停机备份与升级)。[第二阶段验收](docs/development/phase-2.md) 记录真实模型月报、20 人压力测试、升级回退与适用范围。
+
+## 单独运行个人 Docker
 
 需要 Linux 容器和 Docker Compose。在仓库根目录运行以下 PowerShell 命令。
 
@@ -73,6 +93,20 @@ npm start
 
 ## 验证
 
+统一入口的测试使用单独的随机端口和临时数据库。
+
+```sh
+npm run test:platform
+npm run platform -- build
+npm run test:platform:web
+npm run test:platform:model
+npm run test:platform:admin
+npm run test:platform:recovery
+npm run test:platform:upgrade
+```
+
+原工作台的测试保留原命令。
+
 ```sh
 npm test
 npm run test:e2e
@@ -85,6 +119,7 @@ npm run test:e2e
 ## 开发与部署边界
 
 - [开发指南](docs/development/workthink.md) 包含当前结构、版本、启动流程、旧版兼容模式和回退方法。
+- [统一入口](docs/development/platform.md) 说明员工账号、容器调度、工作台转发、文件下载和故障处理。
 - [办公插件](plugins/office-ui/client.js) 通过 DSH 原生扩展点提供网页标识和示例指令。
 - [员工显示配置](dsh/profiles/employee/patches/office-native.yml) 和[右侧面板配置](dsh/profiles/employee/patches/office-sidebar.yml) 只调整界面，不授予或撤销服务端权限。
 - [提问与审批兼容改动](dsh/patches/office-interactions.mjs) 让登录用户在自己的会话中回答问题和处理审批。升级 DSH 或登录插件时需重新验证。
