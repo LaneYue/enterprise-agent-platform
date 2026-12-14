@@ -201,6 +201,27 @@ END $$;
 REVOKE ALL ON FUNCTION public.withdraw_skill_request(uuid,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.withdraw_skill_request(uuid,text) TO wt_web;
 
+-- Operator-published read-only snapshots. A grant refers to one revision.
+-- No database credentials or arbitrary SQL are passed to an employee.
+CREATE TABLE IF NOT EXISTS data_views (
+  name text PRIMARY KEY CHECK (name ~ '^[a-z][a-z0-9_]{0,31}$'),
+  title text NOT NULL CHECK(length(title) BETWEEN 1 AND 48),
+  description text NOT NULL CHECK(length(description) BETWEEN 1 AND 240),
+  revision integer NOT NULL DEFAULT 1 CHECK(revision>0),
+  fields text[] NOT NULL,
+  records jsonb NOT NULL CHECK(jsonb_typeof(records)='array'),
+  digest text NOT NULL CHECK(digest ~ '^[0-9a-f]{64}$'),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS data_grants (
+  owner_id uuid NOT NULL REFERENCES employees(id),
+  name text NOT NULL REFERENCES data_views(name),
+  revision integer NOT NULL CHECK(revision>0),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(owner_id,name)
+);
+ALTER TABLE activity ADD COLUMN IF NOT EXISTS resource text;
+
 -- The public gateway cannot register a Docker volume or publish a route.
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO wt_web;
@@ -219,3 +240,4 @@ GRANT SELECT,INSERT ON file_versions TO wt_web;
 GRANT SELECT,INSERT,UPDATE ON personal_skills TO wt_web;
 GRANT SELECT,INSERT ON skill_versions TO wt_web;
 GRANT SELECT,INSERT(owner_id,name,revision) ON skill_reviews TO wt_web;
+GRANT SELECT ON data_views,data_grants TO wt_web;

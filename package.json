@@ -22,6 +22,7 @@
     "test:platform:skills": "node tests/e2e/platform-skills.mjs",
     "test:platform:monthly": "node tests/e2e/platform-monthly.mjs",
     "test:platform:automation": "node tests/e2e/platform-automation.mjs",
+    "test:platform:data": "node tests/e2e/platform-data.mjs",
     "test:business": "node tests/business/office.mjs",
     "test:platform:recovery": "node tests/e2e/platform-recovery.mjs",
     "test:platform:upgrade": "node tests/e2e/platform-upgrade.mjs",

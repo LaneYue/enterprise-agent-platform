@@ -14,15 +14,16 @@ function candidate(item) {
   return info
 }
 
-export function provider(control,request,notify=()=>{}) {
+export function provider(control,request,notify=()=>{},syncData=async()=>{}) {
   const stable=builtins.map(candidate)
   let changed, pending
   async function discover() {
     let entries=[],complete=false
     try {
-      const {skills}=await request('catalog','',control.signal)
+      const {skills,data=[]}=await request('catalog','',control.signal)
       entries=skills.map(candidate)
       complete=true
+      await syncData(data).catch(()=>{}) // A disconnected app must not block unrelated skills.
     } catch { /* Bootstrap and reconnect can precede the first valid generation. */ }
     const signature=JSON.stringify(entries)
     if (changed!==undefined && changed!==signature) {

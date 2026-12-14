@@ -116,13 +116,15 @@ dialog{width:min(460px,94vw);background:var(--panel);color:var(--ink);border:1px
 dialog::backdrop{background:#10141a55}
 form{padding:24px}
 #close{border:0;min-height:30px;padding:0 8px;color:var(--muted);font-size:20px;line-height:1}
-#fields{display:grid;gap:16px;margin:20px 0}
+#fields{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin:20px 0;overflow-wrap:anywhere}
 #fields p{font-size:13px;color:var(--muted)}
 #fields label{display:grid;font-size:13px;gap:6px;font-weight:600}
-#fields :is(input,select,textarea){width:100%;font-size:14px;font-weight:400}
+#fields :is(input,select,textarea){width:100%;min-width:0;font-size:14px;font-weight:400}
 #fields .check{display:flex;align-items:center;gap:10px}
 #fields input[type=checkbox]{height:16px;width:16px;min-height:0;accent-color:var(--link)}
 #fields textarea{resize:none;min-height:100px;overflow-wrap:anywhere}
+#fields input[type=file]::file-selector-button{font:inherit;color:var(--ink);background:var(--side);
+  cursor:pointer;border:1px solid var(--line);border-radius:6px;padding:4px 10px;margin-right:10px}
 .skill-name{white-space:normal;overflow-wrap:anywhere;max-width:30ch}
 dialog:has(.skill-content){width:min(580px,94vw);overflow-wrap:anywhere}
 .skill-content{font:inherit;white-space:pre-wrap;overflow:auto;max-height:30dvh;margin:0;

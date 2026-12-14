@@ -5,7 +5,9 @@
   "type": "module",
   "main": "index.js",
   "dependencies": {
+    "@deepseek-ai/dsh-mcp-client": "0.3.0-rc.1",
     "@deepseek-ai/dsh-tools": "0.3.0-rc.1",
+    "@modelcontextprotocol/client": "2.2.0",
     "sharp": "0.35.5",
     "yaml": "2.9.1"
   },

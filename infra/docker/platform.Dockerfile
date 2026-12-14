@@ -5,6 +5,8 @@ COPY apps/platform/package.json ./apps/platform/
 RUN --mount=type=cache,target=/root/.npm npm ci --workspace=@workthink/platform --omit=dev --ignore-scripts --no-audit --no-fund
 COPY apps/platform/src ./apps/platform/src
 COPY apps/platform/web ./apps/platform/web
+COPY mcp/gateway/ ./mcp/gateway/
+COPY mcp/database/ ./mcp/database/
 COPY skills/ ./skills/
 COPY dsh/branding ./dsh/branding
 USER node

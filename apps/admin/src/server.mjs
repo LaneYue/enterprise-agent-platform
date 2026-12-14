@@ -10,18 +10,19 @@ import { adminOrigin, dashboard, changePolicy, metrics } from './operations.mjs'
 import { root } from '../../scheduler/src/deployment.mjs'
 import { HttpError as PublicError } from '../../platform/src/store.mjs'
 import { review } from './publications.mjs'
+import { importData,setDataAccess } from './data.mjs'
 
 function check(ok,status=400,message='请检查提交的内容。') {
   if (!ok) throw new PublicError(status,message)
 }
-async function input(req,origin) {
+async function input(req,origin,limit=8192) {
   check(req.headers.origin===origin && req.headers['sec-fetch-site']!=='cross-site',403,'请从本机管理后台操作。')
   check(req.headers['content-type']?.split(';')[0]==='application/json',415)
   let n=0
   const chunks=[]
   for await (const part of req) {
     n+=part.length
-    check(n<8192,413)
+    check(n<limit,413)
     chunks.push(part)
   }
   let result
@@ -84,8 +85,15 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
     check(validToken(session) && sessions.has(digest(session)),401,'请使用本机管理员入口登录。')
     if (method==='GET' && path==='/api/overview') return send(res,200,await dashboard(cfg,pool,reading))
     check(method==='POST',404)
+    if(path==='/api/import') {
+      check(!actions.has(':import'),409,'正在读取另一份表格，请稍后重试。')
+      actions.add(':import')
+      try {return send(res,200,await importData(pool,await input(req,origin,6*1024*1024)))}
+      finally {actions.delete(':import')}
+    }
     const body=await input(req,origin)
     if(path==='/api/review') return send(res,200,await review(pool,body))
+    if(path==='/api/data') return send(res,200,await setDataAccess(pool,body))
     if(path==='/api/logout') {
       sessions.delete(digest(session))
       setCookie(res)

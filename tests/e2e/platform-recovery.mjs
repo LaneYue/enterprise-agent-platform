@@ -3,6 +3,9 @@ import { join } from 'node:path'
 import { readFile,writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import { archive } from '../../apps/platform/src/files.mjs'
+import { modifySkill,library } from '../../apps/platform/src/skills.mjs'
+import { publishTable,setDataAccess } from '../../apps/admin/src/data.mjs'
+import { review,publications } from '../../apps/admin/src/publications.mjs'
 import { digest,token } from '../../apps/platform/src/shared.mjs'
 import { stopStack } from '../../apps/scheduler/src/cli.mjs'
 import { compose,docker } from '../../apps/scheduler/src/deployment.mjs'
@@ -20,6 +23,17 @@ await withLab(async lab=>{
     const user=await employee(browser,lab,'recover-test')
     const first=await row(user.name)
     const marker=token()
+    const skill={action:'save',name:'my-restore',title:'恢复样本',description:'仅用于合成验证',content:'固定共享版本'}
+    await modifySkill(pool,first,skill)
+    await modifySkill(pool,first,{action:'share',name:skill.name,revision:1})
+    const [publication]=await publications(pool)
+    await review(pool,{id:publication.id,decision:'approve',audience:[user.name]})
+    await modifySkill(pool,first,{...skill,revision:1,content:'本人草稿版本'})
+    const input=join(cfg.state,'test-view.json')
+    await writeFile(input,JSON.stringify({name:'example',title:'测试数据',description:'本地恢复验收',
+      fields:['区域','金额'],records:[['合成',31.11]]}))
+    await publishTable(pool,input)
+    await setDataAccess(pool,{login:user.name,name:'example',revision:1,enabled:true})
     const payload=Buffer.from(marker)
     const version=await archive(pool,first,{kind:'original',name:'sample.csv',source:'upload:test',size:1,sha256:digest(payload)},payload)
     const code="const fs=require('node:fs');fs.writeFileSync('/home/workthink/recovery.txt',"+JSON.stringify(marker)+
@@ -32,6 +46,7 @@ await withLab(async lab=>{
     await assert.rejects(backup(cfg),/停止此部署/)
     await user.context.close()
     await stopStack(cfg,pool)
+    await pool.query(`UPDATE workspaces SET automation_at=now(),automation_key=$2 WHERE id=$1`,[first.id,'a'.repeat(64)])
     await pool.end()
     await compose(cfg,['stop'])
     const {id,homes}=await backup(cfg)
@@ -44,6 +59,8 @@ await withLab(async lab=>{
       assert.equal(current.id,first.id)
       assert.equal(current.volume_id,first.volume_id)
       assert.equal(current.state,'stopped')
+      assert.equal(current.automation_at,null)
+      assert.equal(current.automation_key,null)
       for (const table of ['admin_tickets','login_sessions','invitations','handoffs']) {
         assert.equal((await target.pool.query('SELECT 1 FROM '+table)).rowCount,0)
       }
@@ -54,6 +71,12 @@ await withLab(async lab=>{
       await page.locator('[data-workthink-name]').first().waitFor({timeout:90000})
       assert.equal(await page.evaluate(async id=>await (await fetch('/platform/files/'+id)).text(),version),marker)
       const second=await target.row(user.name)
+      const catalog=await library(target.pool,second)
+      assert.equal(catalog.skills.find(s=>s.name==='my-restore').content,'本人草稿版本')
+      assert.equal(catalog.skills.find(s=>s.name==='team-restore').content,'固定共享版本')
+      assert.deepEqual(catalog.sources.map(source=>source.name),['example'])
+      assert.equal((await library(target.pool,second,'my-restore')).history.length,2)
+      console.log('Restored private revision history, pinned team snapshot and local table permissions. No automatic wake on clone')
       assert.notEqual(second.container_id,first.container_id)
       assert.equal(await docker(['exec',second.container_id,'cat','/home/workthink/recovery.txt']),marker)
       assert.equal(await docker(['exec',second.container_id,'wt-sum']),'WT_TOTAL=100')

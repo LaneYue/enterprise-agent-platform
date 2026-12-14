@@ -1,5 +1,6 @@
 """No customer material is required to verify an office delivery."""
 import json
+from io import BytesIO
 import tempfile
 import unittest
 from datetime import date
@@ -14,6 +15,8 @@ from pptx import Presentation
 
 from workthink_office.__main__ import options, run
 from workthink_office.source import Issue, fingerprint, month, number
+from workthink_office.intake import convert
+from workthink_office.dataset import materialize
 
 
 class BusinessTest(unittest.TestCase):
@@ -199,6 +202,35 @@ class BusinessTest(unittest.TestCase):
         with patch("workthink_office.__main__.fingerprint",return_value="invalid"):
             self.problem("SOURCE_CHANGED","clean",path)
         self.assertEqual(list(self.out.iterdir()),[])
+
+    def test_authorized_dataset_keeps_ids_types_and_formula_like_text(self):
+        rows=[["0001","=10+1",Decimal("576.56"),True],["0002","东区",None,False]]
+        path=self.home/"企业数据.xlsx"
+        materialize({"fields":["编号","来源","金额","确认"],"records":rows},path)
+        book=load_workbook(path)
+        self.addCleanup(book.close)
+        self.assertEqual(book.active["A2"].value,"0001")
+        self.assertEqual(book.active["B2"].value,"=10+1")
+        self.assertEqual(book.active["B2"].data_type,"s")
+        self.assertEqual(book.active["C2"].data_type,"n")
+        self.assertEqual(book.active["D2"].data_type,"b")
+        parsed=json.loads(convert(BytesIO(path.read_bytes()),"xlsx"),parse_float=Decimal)
+        self.assertEqual(parsed["records"],rows)
+
+    def test_administrator_csv_and_formula_intake(self):
+        raw="标题\n地区,金额\n东区,725.24\n\n西区,281.90\n".encode("gb18030")
+        parsed=json.loads(convert(BytesIO(raw),"csv",header=2,encoding="gb18030"))
+        self.assertEqual(parsed["records"],[["东区","725.24"],["西区","281.90"]])
+        self.assertEqual(parsed["blank"],1)
+        book=Workbook()
+        book.active.append(["地区","金额"])
+        book.active.append(["西区","=5+2"])
+        stream=BytesIO()
+        book.save(stream)
+        stream.seek(0)
+        with self.assertRaises(Issue) as problem:
+            convert(stream,"xlsx")
+        self.assertEqual(problem.exception.info["code"],"FORMULA")
 
 
 if __name__=="__main__":

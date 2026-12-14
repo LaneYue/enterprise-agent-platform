@@ -7,6 +7,8 @@
 !apps/platform/web/*.js
 !apps/platform/web/*.html
 !apps/platform/web/*.css
+!mcp/gateway/*.mjs
+!mcp/database/*.mjs
 !skills/catalog.json
 !skills/definitions.mjs
 !skills/**/SKILL.md

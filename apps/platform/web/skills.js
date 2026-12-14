@@ -6,7 +6,7 @@ const create=(tag,text,cls)=>{
   if (cls) element.className=cls
   return element
 }
-const sources={company:'内置',team:'团队共享',personal:'我的技能'}
+const sources={company:'内置',team:'团队共享',personal:'我的技能',dataset:'企业数据'}
 const button=(text,run,cls)=>{
   const node=create('button',text,cls)
   node.type='button'
@@ -73,6 +73,17 @@ export function openLibrary(insert) {
     if(!res.ok) throw Error(result.error||'暂时无法访问技能库，请稍后重试。')
     return result
   }
+  async function catalog() {
+    const {skills,sources}=await request()
+    const tables=sources.map(source=>({
+      name:source.name,title:source.title,source:'dataset',enabled:true,
+      category:'只读 · 第 '+source.revision+' 版 · '+source.count+' 行',description:source.description,
+      content:'可用字段\n'+source.fields.join('、')+'\n\n使用后，Agent 会在当前工作区生成 Excel 副本，原表保持不变。',
+      prefix:'请使用企业数据表「'+source.title+'」（'+source.name+' 第 '+source.revision+' 版），',
+      prompt:'核对明细并生成分析工作簿。',
+    }))
+    return [...skills,...tables]
+  }
   async function act(operation) {
     if (busy) return
     busy=true
@@ -90,7 +101,7 @@ export function openLibrary(insert) {
   const change=(payload,message)=>act(async()=>{
     const {name}=await request(payload)
     dirty=false
-    data=(await request()).skills
+    data=await catalog()
     const item=data.find(x=>x.name===name)
     if(item) detail(item)
     else list()
@@ -98,7 +109,7 @@ export function openLibrary(insert) {
   })
   const use=item=>{
     const action=button('使用',()=>{
-      try {insert(item);close()} catch(error) {notice.textContent=error.message}
+      try {insert(item.source==='dataset'?{...item,name:'wt-analysis'}:item);close()} catch(error) {notice.textContent=error.message}
     },'wt-use')
     action.disabled=!item.enabled
     action.setAttribute('aria-label','使用 '+item.title)
@@ -131,6 +142,7 @@ export function openLibrary(insert) {
         '可新建个人技能，也可导入已有的 SKILL.md。':'暂无共享技能。','wt-empty'))
     }
     for (const [key,name] of Object.entries({all:'全部',...sources})) {
+      if(key==='dataset'&&!data.some(item=>item.source==='dataset')) continue
       const choice=button(name,()=>{
         tab=key
         for (const entry of tabs.children) entry.setAttribute('aria-pressed',String(entry===choice))
@@ -147,7 +159,7 @@ export function openLibrary(insert) {
   function detail(item) {
     start(item.title)
     const personal=item.source==='personal'
-    const info=[sources[item.source],'/'+item.name,state(item)]
+    const info=[sources[item.source],(item.source==='dataset'?'':'/')+item.name,state(item)]
     const actions=line(button('返回技能库',list))
     if(personal) {
       actions.append(button('编辑',()=>edit(item)),button('版本记录',()=>versions(item)),
@@ -236,7 +248,7 @@ export function openLibrary(insert) {
       },'wt-solid')))
   }
   const refresh=()=>act(async()=>{
-    data=(await request()).skills
+    data=await catalog()
     list()
   })
   main.append(button('重新加载',refresh))

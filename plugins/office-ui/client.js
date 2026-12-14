@@ -165,7 +165,7 @@ window.__ModuleLoader__.load({
           if(!binding || state==='busy') throw Error('请先回到可编辑的对话。')
           if(state==='slash') throw Error('草稿里已有命令，请先确认原来的内容。')
           const input=context.conversation.input.for(binding.ctx)
-          const prompt='/'+item.name+' '+(state==='empty'?item.prompt??'':'')
+          const prompt='/'+item.name+' '+(item.prefix??'')+(state==='empty'?item.prompt??'':'')
           const span={...inputActions.captureInsertion(),start:0,end:0}
           if(!inputActions.insertText(prompt,span)) throw Error('草稿已变化，请再试一次。')
           requestAnimationFrame(()=>input.focus())

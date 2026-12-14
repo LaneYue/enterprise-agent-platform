@@ -2,13 +2,15 @@
 // native editor routes and model tools. Only an explicit pilot opts in.
 export function apply(ctx) {
   if (process.platform === 'linux' && process.env.WORKTHINK_MANAGED === '1') {
-    ctx.inject(['skills'],async fork=>{
+    ctx.inject(['skills','tools'],async fork=>{
       const { provider }=await import('./skills.js')
       const { requestSkills }=await import('./runtime.js')
+      const { registerDataBridge }=await import('./data.js')
       // DSH 0.3 caches slash completions per session. The plugin change
       // event also clears the browser cache for already-open sessions.
       fork.skills.registerProvider(control=>{
-        const registry=provider(control,requestSkills,()=>fork.emit('plugin-manager/changed',{reason:'plugin'}))
+        const sync=registerDataBridge(fork,control.signal)
+        const registry=provider(control,requestSkills,()=>fork.emit('plugin-manager/changed',{reason:'plugin'}),sync)
         fork.on('agent/pre-step',async(_,next)=>{
           await registry.list()
           return next()

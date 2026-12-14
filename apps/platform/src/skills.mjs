@@ -1,4 +1,5 @@
 import { builtins, parseSkill, validateName, field } from '../../../skills/definitions.mjs'
+import { availableData } from '../../../mcp/database/views.mjs'
 import { event, transaction } from './shared.mjs'
 import { HttpError } from './store.mjs'
 
@@ -23,9 +24,9 @@ export async function library(pool,row,history) {
     check(rows.length,'找不到这项技能。',404)
     return {history:rows}
   }
-  const [own,team]=await Promise.all([pool.query(ownSQL+' ORDER BY p.updated_at DESC',[row.owner_id]),
-    pool.query(sharedSQL+' ORDER BY r.shared_name',[row.owner_id])])
-  return {skills:[...builtins,...team.rows,...own.rows]}
+  const [own,team,sources]=await Promise.all([pool.query(ownSQL+' ORDER BY p.updated_at DESC',[row.owner_id]),
+    pool.query(sharedSQL+' ORDER BY r.shared_name',[row.owner_id]),availableData(pool,row)])
+  return {skills:[...builtins,...team.rows,...own.rows],sources}
 }
 
 export async function modifySkill(pool,row,input) {
@@ -107,5 +108,6 @@ export async function agentSkills(pool,row,name) {
       JOIN skill_versions v USING(owner_id,name,revision)
       WHERE r.state='approved' AND (r.audience IS NULL OR $1::uuid=ANY(r.audience))
   ) AS catalog ORDER BY name`,[row.owner_id])
-  return {skills:rows}
+  const data=await availableData(pool,row)
+  return {skills:rows,data:data.map(view=>view.name+'@'+view.revision)}
 }

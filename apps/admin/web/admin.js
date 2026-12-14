@@ -7,7 +7,7 @@ const create=(tag,value,cls)=>{
   return element
 }
 const pages={
-  people:['员工与工作区','员工首次进入时，平台会自动创建独立的工作区。','员工列表',''],
+  people:['员工与工作区','员工首次进入时，平台会自动创建独立的工作区。','员工列表','导入数据表'],
   models:['模型用量','按员工管理模型授权和每月预算。','本月明细',''],
   resources:['运行资源','按需启动个人容器，空闲时释放计算资源。','个人容器','调整资源策略'],
   publishing:['技能发布','查看员工提交的版本，选择可使用该技能的同事。','团队技能',''],
@@ -20,6 +20,8 @@ const eventNames={admin_login:'管理员登录',admin_logout:'管理员退出',i
   skill_save:'保存个人技能',skill_restore:'恢复技能版本',skill_toggle:'更新技能状态',skill_delete:'删除个人技能',
   skill_share:'申请共享技能',skill_cancel:'撤回共享申请',skill_approved:'发布团队技能',skill_revoked:'下架团队技能',skill_rejected:'退回共享申请',
   scheduled_wake:'定时任务唤醒工作区',
+  data_published:'登记数据表',data_granted:'授予数据访问',data_revoked:'撤销数据访问',
+  data_read:'读取企业数据',data_denied:'数据访问被拒绝',
   disabled:'停用账号',budget_changed:'调整模型预算或范围',policy_changed:'调整运行策略',wake_requested:'请求进入工作区',
   starting:'启动容器',ready:'工作区就绪',stopped:'容器已停止',sleeping:'准备休眠',idle_stopped:'空闲休眠',
   sleep_failed:'休眠未完成',archived_result:'保存交付版本',archived_original:'保存上传原件',volume_missing:'未找到个人卷',
@@ -84,7 +86,7 @@ function lock(text) {
 async function request(path,body) {
   const response=await fetch('/api/'+path,{method:body?'POST':'GET',
     headers:body?{'content-type':'application/json'}:{},body:body?JSON.stringify(body):undefined,
-    cache:'no-store',signal:AbortSignal.timeout(path==='model'?140000:18000)}).catch(()=>{throw Error('管理服务连接中断，请检查调度器。')})
+    cache:'no-store',signal:AbortSignal.timeout(path==='model'?140000:path==='import'?45000:18000)}).catch(()=>{throw Error('管理服务连接中断，请检查调度器。')})
   const result=await response.json()
   if(response.status===401) lock(result.error)
   if(!response.ok) throw Error(result.error||'操作失败。')
@@ -179,6 +181,109 @@ function grant(row) {
   el('fields').append(paragraph('启用后员工请求会通过所选凭据发往 DeepSeek，可能产生费用。请先确认数据范围和付费授权。'),label,
     paragraph('工作区在线时可启用。撤销会立即拒绝后续请求。正在工作时请勿重启。'))
 }
+function importTable() {
+  const records=new Map(data.datasets.map(d=>[d.name,d]))
+  const fresh='table_'+crypto.randomUUID().slice(0,8)
+  let proof=null,version=0
+  dialog('导入数据表','核对明细',async()=>{
+    const selected=records.get(target.value)
+    const file=source.files[0]
+    if(!file?.size||file.size>4194304) throw Error('请选择 4 MiB 以内的文件。')
+    const format=file.name.split('.').at(-1).toLowerCase()
+    if(!['xlsx','csv','tsv'].includes(format)) throw Error('请使用 XLSX、CSV 或 TSV 文件。')
+    const current=version
+    const args={format,name:code.value.trim(),title:title.value.trim(),description:description.value.trim(),
+      sheet:sheet.value,header:header.valueAsNumber,encoding:encoding.value,previous:selected?.revision,proof}
+    const bytes=await new Promise((resolve,reject)=>{
+      const reader=new FileReader()
+      reader.onerror=()=>reject(Error('无法读取文件。'))
+      reader.onload=()=>resolve(reader.result.split(',')[1])
+      reader.readAsDataURL(file)
+    })
+    if(!source.isConnected||current!==version) return false
+    const result=await request('import',{...args,bytes})
+    if(result.revision) return '已登记 '+result.name+' 第 '+result.revision+' 版，请为员工分配数据权限。'
+    if(!source.isConnected||current!==version) return false
+    if(result.sheets) {
+      sheet.replaceChildren(new Option('请选择工作表',''))
+      for (const name of result.sheets) sheet.add(new Option(name,name))
+      sheet.parentElement.hidden=false
+      sheet.required=true
+      sheet.focus()
+      throw Error('该文件包含多个工作表，请选择要导入的一张。')
+    }
+    proof=result.proof
+    summary.textContent=result.sheet+' · '+result.count+' 条数据 · 跳过 '+result.blank+' 个空行。字段包括 '+result.fields.join('、')+'。'+
+      (selected?'替换将撤销此表的全部现有授权。':'登记后默认无人可读，请在员工列表中授权。')
+    el('apply').textContent=selected?'确认替换':'确认登记'
+    el('apply').classList.toggle('danger',!!selected)
+    summary.scrollIntoView({block:'nearest'})
+    return false
+  })
+  const target=select('登记方式',Object.fromEntries([['','新建数据表'],...data.datasets.map(d=>
+    [d.name,'替换 '+d.title+' · '+d.name+' · 第 '+d.revision+' 版'])]),'')
+  if(!records.size) target.parentElement.hidden=true
+  const source=field('数据文件','','file',{accept:'.xlsx,.csv,.tsv',required:true})
+  const sheet=select('工作表',{'':'请选择工作表'},'')
+  sheet.parentElement.hidden=true
+  const title=field('表名','','text',{required:true,maxLength:48,placeholder:'例如 区域回款'})
+  const description=field('适用场景','','text',{required:true,maxLength:240,placeholder:'说明数据范围、单位和统计口径'})
+  const code=field('数据标识',fresh,'text',{required:true,maxLength:32,pattern:'[a-z][a-z0-9_]{0,31}'})
+  const header=field('表头所在行',1,'number',{min:1,max:1000,step:1,required:true})
+  const encoding=select('文件编码',{'':'UTF-8',gb18030:'GB 18030','utf-16':'UTF-16'},'')
+  encoding.parentElement.hidden=true
+  const summary=paragraph('')
+  el('fields').append(paragraph('支持 XLSX、CSV、TSV，最大 4 MiB。请只导入已获授权的明细，公式需先在副本中转为已核对的值。'),summary)
+  for(const node of [target,source,title,description,code,header,encoding,sheet]) node.oninput=()=>{
+    version++
+    proof=null
+    summary.textContent=''
+    el('apply').textContent='核对明细'
+    el('apply').classList.remove('danger')
+  }
+  source.onchange=()=>{
+    sheet.required=false
+    sheet.value=''
+    sheet.parentElement.hidden=true
+    encoding.value=''
+    const file=source.files[0]
+    encoding.parentElement.hidden=!file||/\.xlsx$/i.test(file.name)
+    if(file&&!title.value) title.value=file.name.replace(/\.[^.]+$/,'').slice(0,48)
+  }
+  target.onchange=()=>{
+    const prior=records.get(target.value)
+    title.value=prior?.title??''
+    description.value=prior?.description??''
+    code.value=prior?.name??fresh
+    code.readOnly=!!prior
+  }
+}
+function dataAccess(row) {
+  const entries=new Map(data.datasets.map(d=>[d.name,d]))
+  const allowed=d=>d.readers.includes(row.login)
+  dialog('数据授权 · '+row.login,'确认授权',async()=>{
+    const item=entries.get(view.value)
+    const enabled=!allowed(item)
+    await request('data',{login:row.login,name:item.name,revision:item.revision,enabled})
+    return enabled?'已授予该版本的读取权限。':'已撤销该版本的读取权限。'
+  })
+  const view=select('数据表',Object.fromEntries(data.datasets.map(d=>[d.name,d.title+' · '+d.name+' · '+(allowed(d)?'已授权':'未授权')])),
+    data.datasets[0].name)
+  const description=paragraph(''),summary=paragraph(''),warning=paragraph('')
+  el('fields').append(description,summary,warning)
+  const renderScope=()=>{
+    const item=entries.get(view.value)
+    const granted=allowed(item)
+    description.textContent=item.description
+    summary.textContent='第 '+item.revision+' 版 · '+item.count+' 行 · '+item.fields.join('、')
+    warning.textContent=granted?'撤销会阻止后续读取。已导入个人工作区的副本仍会保留。':
+      '授权后该员工和本人的 Agent 可以读取整张表并生成个人副本。请先核对数据范围。'
+    el('apply').textContent=granted?'确认撤销':'确认授权'
+    el('apply').classList.toggle('danger',granted)
+  }
+  view.onchange=renderScope
+  renderScope()
+}
 function resources() {
   const p=data.policy
   dialog('调整资源策略','保存策略',async()=>{
@@ -270,7 +375,9 @@ function rowFor(row) {
   const actions=create('div',null,'actions')
   if(state==='waiting') return cells([person,tag,'—',num('—'),'有效至 '+date(row.expires_at),num(button('重新邀请',()=>invite(row.login)))])
   if(view==='people') {
-    actions.append(button('模型授权',()=>grant(row)),button(row.enabled?'停用':'恢复',()=>account(row)))
+    actions.append(button('模型授权',()=>grant(row)))
+    if(data.datasets.length) actions.append(button('数据授权',()=>dataAccess(row)))
+    actions.append(button(row.enabled?'停用':'恢复',()=>account(row)))
     return cells([person,tag,sources[row.source],num(stack(amount(row.amount),row.monthlyFen==null?'不限额':'上限 '+amount(row.monthlyFen/100))),
       date(row.lastActive),num(actions)])
   }
@@ -296,7 +403,7 @@ function render() {
   el('description').textContent=desc
   el('primary').hidden=!action
   el('primary').textContent=action
-  el('primary').onclick=resources
+  el('primary').onclick=view==='people'?importTable:resources
   el('filter').hidden=view!=='people'
   el('list-title').textContent=list
   el('deployment').textContent=data.stack+' · 本机 '+new URL(data.origin).port
@@ -338,7 +445,8 @@ function render() {
   const items=isSkill?data.reviews:view==='events'?data.events:view==='people'?[...people,...data.pending.map(r=>({...r,state:'waiting'}))]:people
   const rows=items.filter(r=>(isSkill?[r.login,r.title,r.command].join(' '):r.login||'平台').toLowerCase().includes(el('search').value.trim().toLowerCase()) &&
     (view!=='people'||!el('filter').value||el('filter').value===status(r)))
-  el('rows').replaceChildren(...rows.map(r=>isSkill?skillRow(r):view==='events'?cells([new Date(r.occurred_at).toLocaleString('zh-CN'),r.login||'平台',eventNames[r.kind]||r.kind]):rowFor(r)))
+  el('rows').replaceChildren(...rows.map(r=>isSkill?skillRow(r):view==='events'?cells([
+    new Date(r.occurred_at).toLocaleString('zh-CN'),r.login||'平台',stack(eventNames[r.kind]||r.kind,r.resource)]):rowFor(r)))
   for (const row of el('rows').rows) for (const cell of row.cells) {
     cell.dataset.label=el('head').rows[0].cells[cell.cellIndex].textContent
   }

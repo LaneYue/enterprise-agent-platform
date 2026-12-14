@@ -25,6 +25,7 @@ npm run platform -- invite demo
 - `npm run platform -- status` 查看调度器和个人环境状态。
 - `npm run platform -- admin` 生成本机管理员一次性入口。打开输出的 HTML 文件，可邀请员工、管理模型与预算、查看资源、审核技能和调整空闲策略。
 - 员工从左下角「技能库」使用[办公技能和报表模板](docs/development/phase-3.md)，也可在对话中输入 `/wt-monthly` 等原生命令。个人技能可按版本提交共享。
+- 管理员可[导入企业数据表](docs/development/phase-3.md#企业数据表与-mcp)并逐人授权。员工在「技能库 → 企业数据」选表，Agent 通过只读 MCP 接口取得副本并分析。试点使用合成数据。
 - 员工从左下角「文件记录」查看上传原件和交付历史。重名成果保留不同版本。
 - 使用「自动化任务」安排定时报表。平台在线时会提前唤醒休眠的个人容器。执行仍使用本人的模型授权、预算和文件权限。
 - `npm run platform -- stop` 停止这套服务及其个人容器，保留数据库和个人卷。用 `npm run platform -- up --no-build` 恢复已有镜像。

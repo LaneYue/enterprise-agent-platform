@@ -36,6 +36,7 @@ enterprise-agent-platform/
 │   └── scripts/                     初始化、检查、品牌适配、启动
 ├── plugins/office-ui/               品牌、办公草稿、交付下载与可选的原生编辑器
 ├── skills/                          内置办公技能、销售月报口径和公共 Python 工具
+├── mcp/                             私有 MCP 网关与按员工授权的只读数据表
 ├── templates/reports/               可校验的公司报表模板参数
 ├── infra/docker/                    网关、数据库、个人镜像、权限预设及 Compose
 ├── tests/
@@ -56,7 +57,7 @@ enterprise-agent-platform/
 | 计划路径 | 责任范围 |
 |---|---|
 | `apps/admin/` 后续扩展 | 部门与外部应用授权、审计导出 |
-| `mcp/` | 按身份授权的企业数据连接器 |
+| `mcp/` 后续扩展 | 接入经授权的公司在线系统 |
 | `config/` | 平台策略和不含密钥的示例配置 |
 
 ## 个人 Docker 环境
