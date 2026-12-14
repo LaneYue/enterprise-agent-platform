@@ -20,7 +20,8 @@
     "bench:office": "node tests/office/bench.mjs",
     "doctor": "node dsh/scripts/doctor.mjs",
     "test": "node --test tests/unit/*.test.mjs",
-    "test:e2e": "node tests/e2e/web.mjs"
+    "test:e2e": "node tests/e2e/web.mjs",
+    "test:personal": "node tests/e2e/personal.mjs"
   },
   "devDependencies": {
     "@deepseek-ai/dsh-api-remotes": "0.3.0-rc.1",

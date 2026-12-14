@@ -43,6 +43,29 @@ test('only local ports are selected, and environment does not enable extra flags
   assert.equal(childEnv(options, {}).DSH_HOME, options.home)
 })
 
+test('only the dedicated container entrypoint opts into the personal preset', async t => {
+  const local = testHome(t)
+  initProfile(local)
+  const profile = await resolvedWebProfile(local)
+  const preset = plan => plan.entries.find(row => row.id === 'permission').config
+  const baseline = await composition(local, profile)
+  assert.equal(preset(baseline).presets.personal, undefined)
+  assert.equal(settings({WORKTHINK_PERSON:'demo', WORKTHINK_MODE:'developer'}).personal, undefined)
+  assert.equal(webArgs({ ...local, host:'172.18.0.2' })[1], '127.0.0.1')
+
+  const personal = { ...local, personal:true, host:'172.18.0.2' }
+  const plan = await composition(personal, profile)
+  checkComposition(plan.entries, personal)
+  assert.equal(webArgs(personal)[1], personal.host)
+  assert.equal(preset(plan).defaultPreset, 'personal')
+  assert.equal(preset(plan).presets.personal.sandbox, 'danger-full-access')
+  assert.equal(preset(plan).presets.personal.approval, 'ask')
+  assert.equal(plan.entries.find(row => row.id === 'ui-sidebar-terminal').disabled, true)
+  assert.throws(() => webArgs({ ...personal, host:'0.0.0.0' }))
+  assert.throws(() => checkComposition(baseline.entries, personal), /执行配置/)
+  assert.deepEqual(await composition(local, profile), baseline)
+})
+
 test('reruns preserve settings, and refuse a mismatched profile', t => {
   const options = testHome(t)
   initProfile(options)

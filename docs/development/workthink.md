@@ -1,11 +1,27 @@
 # workthink 开发指南
 
+## 行动总纲
+
+**尽可能释放 Agent 的自主执行能力。**
+
+设计每项功能时，先问一句，员工交代目标后，还有哪些步骤可以交给 Agent 完成？以下原则用于产品设计、开发和验收。当前已实现的能力见[项目首页](../../README.md)。
+
+| 场景 | 设计要求 |
+|---|---|
+| 目标明确、操作已获授权 | Agent 自主选择工具、编写和运行代码、处理可恢复的错误、核对结果并交付。员工可以查看进度、补充要求或停止任务。 |
+| 业务口径影响结果 | 先查已有指令、材料和适用规则。仍需员工决定时，说明选项和影响，只暂停依赖该决定的步骤。 |
+| 操作需要确认 | 说明涉及的文件、对象和后果。确认后从原进度继续，避免重复询问或重复写入。 |
+| 操作超出授权 | 服务端阻止越权操作。Agent 继续完成其余可行工作，交代已完成的部分、缺少的权限和可选方案。 |
+
+**用销售月报验收。** 员工选好源表和模板，要求按既定口径生成月报。预期 Agent 自行检查列名、清洗副本、计算、制图、核对总额，交付可下载的报表和 Word 报告。口径明确时，员工全程无需选择 Python 库或逐步批准脚本。若退款归属月份没有明确规则，Agent 只需就这一业务选择提问，得到答案后继续。若员工仅要求生成报告，交付到个人工作区即可，外发另需授权。
+
 ## 当前工程
 
-产品名使用小写 `workthink`。仓库名为 `enterprise-agent-platform`。员工在 DSH 原生 Web 会话中工作，侧栏、搜索、附件、文件与审批仍由上游提供。此版本完成本机安装、界面适配和验证，企业管理服务与容器调度仍属于后续工作。
+产品名使用小写 `workthink`。仓库名为 `enterprise-agent-platform`。员工在 DSH 原生 Web 会话中工作，侧栏、搜索、附件、文件与审批仍由上游提供。当前可使用 Compose 启动个人容器，企业管理服务与按需调度仍属于后续工作。
 
 ```text
 enterprise-agent-platform/
+├── AGENTS.md                        贡献者和开发 Agent 的设计与验收指引
 ├── package.json                     npm workspaces 与统一命令
 ├── package-lock.json                固定运行时和测试依赖
 ├── dsh/
@@ -15,6 +31,7 @@ enterprise-agent-platform/
 │   ├── profiles/employee/           Web 模板与可选显示配置
 │   └── scripts/                     初始化、检查、品牌适配、启动
 ├── plugins/office-ui/               品牌扩展位、办公草稿与可选的原生编辑器
+├── infra/docker/                    个人镜像、启动入口、权限预设及 Compose
 ├── tests/
 │   ├── unit/                        配置、版本与安装回归
 │   └── e2e/                         浏览器端到端回归
@@ -30,13 +47,57 @@ enterprise-agent-platform/
 | 计划路径 | 责任范围 |
 |---|---|
 | `apps/platform/`、`apps/admin/` | 企业身份、员工入口、管理后台、任务与审计 |
-| `apps/scheduler/` | 按员工启动、恢复和回收独立运行环境 |
+| `apps/scheduler/` | 按员工启动、恢复和回收个人容器，管理实例资源 |
 | `skills/data-analysis/`、`skills/data-processing/`、`skills/documents/` | 可复用的分析、清洗和撰写步骤及验收样例 |
-| `workers/office-python/` | 资源受限的计算和文件处理任务 |
 | `mcp/` | 按身份授权的企业数据连接器 |
-| `infra/`、`config/` | 部署定义、策略和不含密钥的示例配置 |
+| `config/` | 平台策略和不含密钥的示例配置 |
 
-## 运行与配置
+## 个人 Docker 环境
+
+**方案 A 让每位员工的 DSH 与计算工具在同一容器中工作。** 收起员工界面的终端入口后，Agent 仍可直接用原生 Bash 完成安装、运行和调试。默认流程不依赖 `office.run`、任务提交接口、包名白名单或第二个计算容器。调度器只需管理个人实例的生命周期和资源。
+
+### 使用方式
+
+从仓库根目录执行。以下命令适用于 PowerShell 和 Docker Desktop 的 Linux 容器。构建需访问 Docker Hub、Debian、npm 和 PyPI。
+
+```powershell
+$env:WORKTHINK_PERSON = 'demo-001'
+$env:WORKTHINK_HTTP_PORT = '3081'
+docker compose -f infra/docker/compose.yaml up --build -d --wait
+docker compose -f infra/docker/compose.yaml port workthink 3080
+```
+
+访问显示的本机地址，首次进入时设置该实例的管理员。请只在本人受信的机器上完成初始化。测试第二个人时换用 `demo-002` 和 `3082`。不指定 `WORKTHINK_HTTP_PORT` 时自动分配回环端口，重建后请再次查询。此环境与本机 Node 版的账号、模型设置和文件相互独立。
+
+使用稳定、唯一的小写员工 ID 作为 `WORKTHINK_PERSON`。它用于命名 Compose 项目、容器和卷，不能用作登录凭证。保留同一组环境变量，`docker compose -f infra/docker/compose.yaml stop` 停止服务，`up -d --wait` 恢复。更新镜像前保存文件并备份个人卷。普通 `down` 保留命名卷，附带 `--volumes` 会删除个人数据。
+
+### 执行与持久化
+
+| 范围 | 行为 |
+|---|---|
+| [个人入口](../../infra/docker/personal.mjs) | 仅供 Linux 容器使用。DSH 绑定容器内部 IPv4，[Compose](../../infra/docker/compose.yaml) 只向宿主 `127.0.0.1` 发布端口。 |
+| [个人权限预设](../../infra/docker/permissions.yml) | 新会话默认在容器用户的权限内完整访问文件、执行命令。工具显式请求的业务审批仍可回答。已有会话保留其选择。 |
+| `/home/workthink` | 每人独立的持久卷，包括 `.workthink` 中的会话和文件、`.venv` 中的 Python 依赖、`.local` 中的 CLI 和 npm 全局包。 |
+| [个人镜像](../../infra/docker/personal.Dockerfile) | 使用普通 Linux 用户。默认 `python` 与 `pip` 指向个人虚拟环境。可直接 `pipx install`、`npm install -g` 或为项目另建 `venv`。系统级库随镜像维护。 |
+
+例如，Agent 可以在个人工作目录中自行安装 Excel 处理库、使用表格命令行工具，并按项目需要保留不同版本的依赖。
+
+```sh
+python -m pip install openpyxl
+pipx install tabulate
+python -m venv .venv-report
+.venv-report/bin/python -m pip install pandas
+```
+
+同一容器内的脚本和第三方包能接触该员工有权读取的资料，包括个人运行状态。每个容器只供一位员工使用。不要挂载共享 Web 数据、宿主主目录、Docker 控制接口或企业长期密钥。外部系统按员工实际授权访问。切换 Python 主次版本或平台架构时，应在备份副本中验证依赖，必要时根据依赖清单重建虚拟环境。
+
+### 验收方式
+
+先构建个人镜像并在宿主仓库执行 `npm ci`，再用本机 Chrome 执行 `npm run test:personal`。测试使用两个随机命名的 Compose 项目和临时卷。本地模拟模型驱动真实 DSH Bash，在普通员工会话中安装离线 Python 示例包、导入模块、调用 CLI 并写入结果。测试检查另一个容器没有收到这些文件或依赖，再分别核对两人使用的同名包版本。重建原容器后重新登录，检查工具和结果仍可用。结束时只清理本次测试的两个项目和卷。
+
+这项测试不验证真实模型选包质量、统一入口、生产网络隔离或企业应用授权。请勿将个人权限预设复制到原共享 Web 实例。
+
+## 本机 Node.js 运行与配置
 
 | 操作 | 命令 | 检查内容 |
 |---|---|---|

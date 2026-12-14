@@ -1,0 +1,43 @@
+# One Compose project, network and persistent home per employee.
+name: workthink-${WORKTHINK_PERSON:?Set WORKTHINK_PERSON to a unique lowercase employee ID}
+services:
+  workthink:
+    image: workthink-personal:local
+    pull_policy: never
+    container_name: workthink-${WORKTHINK_PERSON:?Set WORKTHINK_PERSON}
+    build:
+      context: ../..
+      dockerfile: infra/docker/personal.Dockerfile
+    init: true
+    environment:
+      # Load the image's own native modules directly. The temporary
+      # filesystem is not an executable module cache on Docker Desktop.
+      NARB_DISABLE_NATIVE_CACHE: "1"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:${WORKTHINK_HTTP_PORT:-0}:3080"
+    volumes:
+      - home:/home/workthink
+    tmpfs:
+      - /tmp:mode=1777
+      - /var/tmp:mode=1777
+    healthcheck:
+      test:
+        - CMD
+        - /usr/local/bin/node
+        - -e
+        - >-
+          const interfaces = Object.values(require('node:os').networkInterfaces()).flat();
+          const ip = interfaces.find(n => n.family === 'IPv4' && !n.internal).address;
+          fetch('http://' + ip + ':3080/login').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))
+      interval: 10s
+      start_interval: 2s
+      start_period: 30s
+      timeout: 5s
+      retries: 3
+volumes:
+  home:
+    name: workthink-${WORKTHINK_PERSON:?Set WORKTHINK_PERSON}_home

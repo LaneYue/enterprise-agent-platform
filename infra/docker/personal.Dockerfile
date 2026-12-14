@@ -1,0 +1,31 @@
+FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS node
+FROM python:3.12-slim@sha256:57cd7c3a7a273101a6485ba99423ee568157882804b1124b4dd04266317710de AS base
+COPY --from=node /usr/local/ /usr/local/
+WORKDIR /opt/workthink
+
+FROM base AS build
+COPY package.json package-lock.json ./
+COPY dsh/package.json ./dsh/
+COPY plugins/office-ui/package.json ./plugins/office-ui/
+RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --no-audit --no-fund
+COPY dsh/ ./dsh/
+COPY plugins/office-ui/ ./plugins/office-ui/
+RUN WORKTHINK_HOME=/tmp/workthink-build node dsh/scripts/setup.mjs
+
+FROM base AS personal
+RUN apt-get update && apt-get install -y --no-install-recommends git build-essential pkg-config \
+    && rm -rf /var/lib/apt/lists/* \
+    && python3 -m pip install --no-cache-dir --disable-pip-version-check pipx==1.8.0
+RUN groupadd -g 1000 workthink && useradd -m -u 1000 -g workthink -s /bin/bash workthink
+ENV HOME=/home/workthink \
+    WORKTHINK_HOME=/home/workthink/.workthink \
+    VIRTUAL_ENV=/home/workthink/.venv \
+    NPM_CONFIG_PREFIX=/home/workthink/.local \
+    PATH="/home/workthink/.venv/bin:/home/workthink/.local/bin:${PATH}"
+COPY --from=build /opt/workthink/ ./
+COPY infra/docker/personal.mjs ./infra/docker/personal.mjs
+COPY infra/docker/permissions.yml ./infra/docker/permissions.yml
+COPY --chmod=755 infra/docker/entrypoint.sh ./infra/docker/entrypoint.sh
+USER workthink
+EXPOSE 3080
+ENTRYPOINT ["/opt/workthink/infra/docker/entrypoint.sh"]

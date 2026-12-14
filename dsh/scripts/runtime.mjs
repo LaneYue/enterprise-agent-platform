@@ -1,6 +1,6 @@
 import { mkdirSync, existsSync, lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync, renameSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { createServer } from 'node:net'
+import { createServer, isIPv4 } from 'node:net'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -138,6 +138,10 @@ export function patchFiles(options) {
     ? join(project, 'plugins/office-ui/cordis.patch.yml')
     : join(dir, 'workthink-local.yml')
   const files = [overlay]
+  if (options.personal) {
+    if (options.existing) throw new Error('个人容器不能沿用共享 Web 数据。')
+    files.push(join(project, 'infra/docker/permissions.yml'))
+  }
   if (options.mode === 'employee') {
     for (const file of ['office-native.yml', 'office-sidebar.yml']) {
       files.push(join(template, 'patches', file))
@@ -150,19 +154,26 @@ export function childEnv({ home }, env = process.env) {
   return { ...env, DSH_HOME: home }
 }
 
+function bindHost(options) {
+  if (!options.personal) return '127.0.0.1'
+  if (!isIPv4(options.host) || options.host === '0.0.0.0') throw new Error('必须指定容器的独立 IPv4 地址。')
+  return options.host
+}
+
 export function webArgs(options) {
-  return ['--host', '127.0.0.1', '--port', String(options.port), '--no-open']
+  return ['--host', bindHost(options), '--port', String(options.port), '--no-open']
 }
 
 // Reject an accidental second launch before DSH writes its runtime root.
 // DSH still performs the actual bind. Doctor can inspect a running instance.
-export async function checkAvailablePort({ port }) {
+export async function checkAvailablePort(options) {
+  const { port } = options
   const probe = createServer(socket => socket.destroy())
   await new Promise((resolve, reject) => {
     probe.once('error', error => reject(error.code === 'EADDRINUSE'
       ? new Error('本机端口 ' + port + ' 已被占用。请检查是否已经启动了 workthink 或 DSH Web。')
       : error))
-    probe.listen({ host:'127.0.0.1', port, exclusive:true }, () => probe.close(resolve))
+    probe.listen({ host:bindHost(options), port, exclusive:true }, () => probe.close(resolve))
   })
 }
 
@@ -190,10 +201,11 @@ function displayOverrides(entries, patches) {
 export async function composition(options, profile) {
   const { composeEntries, loadOverlayPatches, readProfilePatches } = await import('@deepseek-ai/dsh-app-boot')
   const files = patchFiles(options)
-  const [local, ...display] = files
+  const baseFiles = files.slice(0, options.personal ? 2 : 1)
+  const display = files.slice(baseFiles.length)
   const context = {
     dir: profile.dir, name: profile.name, patchPath: profile.patchPath,
-    home: options.home, installAnchor, overlayPaths: [local],
+    home: options.home, installAnchor, overlayPaths: baseFiles,
     telemetryDisabledEnv: process.env.DSH_TELEMETRY_DISABLED,
   }
   try {
@@ -206,7 +218,7 @@ export async function composition(options, profile) {
     if (isDeepStrictEqual(merged, patches)) return { entries, files }
     // Only the three display rows can carry inherited fields. Keep model
     // config, credentials and other profile layers out of the UI overlay.
-    return { entries, files: [local], display: stringifyEntryYaml(merged) }
+    return { entries, files: baseFiles, display: stringifyEntryYaml(merged) }
   } catch {
     // A parser error can quote personal settings.
     throw new Error('DSH 配置合并失败。请核对配置格式与显示偏好。')
@@ -276,7 +288,8 @@ export async function verify(options) {
   return (await preflight(options)).versions
 }
 
-export function checkComposition(entries, { mode, port }) {
+export function checkComposition(entries, options) {
+  const { mode, port } = options
   if (!Array.isArray(entries)) throw new Error('缺少 Web 配置。')
   const row = id => {
     const matches = entries.filter(item => item.id === id)
@@ -290,7 +303,7 @@ export function checkComposition(entries, { mode, port }) {
   // No !!js expression from a profile is evaluated during inspection.
   if (startup?.name !== '@deepseek-ai/dsh-web-app/startup' || (startup.disabled ?? false) !== false ||
       server?.name !== '@deepseek-ai/dsh-host-webserver' || (server.disabled ?? false) !== false ||
-      (config.host !== '127.0.0.1' && !isDeepStrictEqual(config.host, { __jsExpr: "ctx.webStartup.host ?? '127.0.0.1'" })) ||
+      (config.host !== bindHost(options) && !isDeepStrictEqual(config.host, { __jsExpr: "ctx.webStartup.host ?? '127.0.0.1'" })) ||
       (config.port !== port && !isDeepStrictEqual(config.port, { __jsExpr: 'ctx.webStartup.port ?? 3080' }))) {
     throw new Error('Web 配置与本机监听地址或指定端口不一致，已停止启动。')
   }
@@ -299,6 +312,14 @@ export function checkComposition(entries, { mode, port }) {
     if (!row(id) || row(id).disabled === true) throw new Error('缺少必要组件 ' + id)
   }
   const login = row('dsh-login')
+  if (options.personal) {
+    const policy = row('permission')
+    if (!policy || policy.disabled || policy.config?.defaultPreset !== 'personal' ||
+        policy.config.presets?.personal?.sandbox !== 'danger-full-access' ||
+        policy.config.presets.personal.approval !== 'ask') {
+      throw new Error('个人容器的执行配置未正确加载。')
+    }
+  }
   const browser = row('ui-sidebar-browser')
   if (browser?.name !== '@deepseek-ai/dsh-client-ui-sidebar-browser' || browser.disabled !== false) {
     throw new Error('右侧浏览器未启用。')
