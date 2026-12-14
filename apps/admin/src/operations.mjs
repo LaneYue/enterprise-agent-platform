@@ -73,11 +73,12 @@ export async function dashboard(cfg,pool,readMetrics) {
         sum(input_tokens+cached_tokens+output_tokens) AS tokens,sum(cached_tokens) AS cached,
         sum(estimate) AS amount,sum(reserved) AS held FROM model_usage WHERE started_at>=`+monthStart+` GROUP BY owner_id
     ),versions AS (SELECT owner_id,count(*)::int AS files,sum(size_bytes) AS bytes FROM file_versions GROUP BY owner_id)
-    SELECT e.id,e.login,e.enabled,w.id AS workspace,w.volume_id,w.container_id,w.state,w.failure,w.generation,
+    SELECT e.id,e.login,e.enabled,d.department,w.id AS workspace,w.volume_id,w.container_id,w.state,w.failure,w.generation,
       w.last_active_at,w.pending_at,w.runtime_busy,w.archive_error,w.archive_pending,w.pulse_at,w.automation_at,
       u.requests,u.limited,u.tokens,u.cached,u.amount,u.held,v.files,v.bytes,
       p.monthly_fen,coalesce(p.models,'all') AS models
     FROM employees e JOIN workspaces w ON w.owner_id=e.id
+    LEFT JOIN employee_departments d ON d.owner_id=e.id
     LEFT JOIN model_policy p ON p.owner_id=e.id LEFT JOIN usage u ON u.owner_id=e.id
     LEFT JOIN versions v ON v.owner_id=e.id ORDER BY e.login`)
   const [{rows:[policy]},{rows:[worker]},{rows:events},{rows:pending},samples,reviews,datasets]=await Promise.all([
@@ -91,7 +92,7 @@ export async function dashboard(cfg,pool,readMetrics) {
     dataCatalog(pool),
   ])
   const employees=await Promise.all(rows.map(async r=>({
-    login:r.login,enabled:r.enabled,state:r.state,generation:r.generation,failure:r.failure,lastActive:r.last_active_at,
+    login:r.login,enabled:r.enabled,department:r.department,state:r.state,generation:r.generation,failure:r.failure,lastActive:r.last_active_at,
     busy:r.runtime_busy,draining:!!r.pending_at,archiveError:r.archive_error,pending:r.archive_pending,nextRun:r.automation_at,
     fresh:!!r.pulse_at && Date.now()-r.pulse_at.getTime()<10000,metrics:samples.items[r.container_id]??null,
     files:r.files??0,bytes:Number(r.bytes),requests:r.requests??0,limited:r.limited??0,tokens:Number(r.tokens),

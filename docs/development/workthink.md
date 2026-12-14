@@ -25,7 +25,7 @@ enterprise-agent-platform/
 ├── package.json                     npm workspaces 与统一命令
 ├── package-lock.json                固定运行时和测试依赖
 ├── apps/
-│   ├── admin/                       管理后台、员工与模型预算、技能发布、资源策略、运行记录
+│   ├── admin/                       管理后台、员工与部门、模型预算、技能发布、数据表和资源策略
 │   ├── platform/                    统一登录、会话、工作区元数据及网关
 │   └── scheduler/                   本机运维命令、容器生命周期与启动检查
 ├── dsh/
@@ -56,7 +56,7 @@ enterprise-agent-platform/
 
 | 计划路径 | 责任范围 |
 |---|---|
-| `apps/admin/` 后续扩展 | 部门与外部应用授权、审计导出 |
+| `apps/admin/` 后续扩展 | 企业目录同步、外部应用授权、审计导出 |
 | `mcp/` 后续扩展 | 接入经授权的公司在线系统 |
 | `config/` | 平台策略和不含密钥的示例配置 |
 

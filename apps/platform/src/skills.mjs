@@ -12,9 +12,13 @@ const ownSQL=`SELECT v.name,v.revision,v.title,v.description,v.content,p.enabled
    ORDER BY sr.created_at DESC LIMIT 1) AS review
   FROM personal_skills p JOIN skill_versions v USING(owner_id,name,revision)
   WHERE p.owner_id=$1 AND NOT p.deleted`
+const visiblePublication=`r.state='approved' AND (
+  (r.department IS NULL AND (r.audience IS NULL OR $1::uuid=ANY(r.audience))) OR
+  EXISTS(SELECT 1 FROM employee_departments d WHERE d.owner_id=$1 AND d.department=r.department))`
 const sharedSQL=`SELECT r.shared_name AS name,r.revision,v.title,v.description,v.content,true AS enabled,
+  r.department AS category,
   'team' AS source,r.id AS publication FROM skill_reviews r JOIN skill_versions v USING(owner_id,name,revision)
-  WHERE r.state='approved' AND (r.audience IS NULL OR $1::uuid=ANY(r.audience))`
+  WHERE `+visiblePublication
 
 export async function library(pool,row,history) {
   if(history!==null && history!==undefined) {
@@ -31,7 +35,7 @@ export async function library(pool,row,history) {
 
 export async function modifySkill(pool,row,input) {
   const {action}=input
-  check(!['owner','owner_id','workspace','audience','state','source','shared_name','publication'].some(k=>Object.hasOwn(input,k)),
+  check(!['owner','owner_id','workspace','audience','department','state','source','shared_name','publication'].some(k=>Object.hasOwn(input,k)),
     '技能归属由登录身份确定。')
   check(['save','toggle','delete','restore','share','cancel'].includes(action),'不支持的技能操作。')
   const data=action==='save' && input.markdown!==undefined ? parseSkill(input.markdown):input
@@ -106,7 +110,7 @@ export async function agentSkills(pool,row,name) {
     UNION ALL
     SELECT r.shared_name,v.description,r.revision,'team',r.id FROM skill_reviews r
       JOIN skill_versions v USING(owner_id,name,revision)
-      WHERE r.state='approved' AND (r.audience IS NULL OR $1::uuid=ANY(r.audience))
+      WHERE `+visiblePublication+`
   ) AS catalog ORDER BY name`,[row.owner_id])
   const data=await availableData(pool,row)
   return {skills:rows,data:data.map(view=>view.name+'@'+view.revision)}

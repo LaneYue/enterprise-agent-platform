@@ -20,11 +20,12 @@ const line=(...children)=>{
 }
 const time=value=>new Date(value).toLocaleString('zh-CN',{dateStyle:'short',timeStyle:'short'})
 function state(item) {
+  if(item.source==='team') return (item.category?'团队 · '+item.category:'团队共享')+' · 第 '+item.revision+' 版'
   if(item.source!=='personal') return item.category??sources[item.source]
-  const values=['第 '+item.revision+' 版']
+  const values=['我的','第 '+item.revision+' 版']
   if(!item.enabled) values.push('已停用')
-  if(item.pending) values.push('第 '+item.pending+' 版待审核')
-  if(item.published) values.push('第 '+item.published+' 版已发布')
+  if(item.pending) values.push(item.pending===item.revision?'待审核':'第 '+item.pending+' 版待审核')
+  if(item.published) values.push(item.published===item.revision?'已发布':'第 '+item.published+' 版已发布')
   if(item.review==='rejected') values.push('已退回')
   if(item.review==='revoked') values.push('已下架')
   return values.join(' · ')
@@ -107,12 +108,13 @@ export function openLibrary(insert) {
     else list()
     notice.textContent=message
   })
+  const label=item=>item.title+(['team','personal'].includes(item.source)?' · '+sources[item.source]+' /'+item.name:'')
   const use=item=>{
     const action=button('使用',()=>{
       try {insert(item.source==='dataset'?{...item,name:'wt-analysis'}:item);close()} catch(error) {notice.textContent=error.message}
     },'wt-use')
     action.disabled=!item.enabled
-    action.setAttribute('aria-label','使用 '+item.title)
+    action.setAttribute('aria-label','使用 '+label(item))
     action.title='插入到对话框，发送前可继续编辑'
     return action
   }
@@ -132,7 +134,7 @@ export function openLibrary(insert) {
       for (const item of options) {
         const li=create('li')
         const open=button('',()=>detail(item),'wt-summary')
-        open.setAttribute('aria-label','查看 '+item.title)
+        open.setAttribute('aria-label','查看 '+label(item))
         open.append(line(create('b',item.title),create('small',state(item))),
           create('span',item.description))
         li.append(open,use(item))

@@ -20,6 +20,7 @@ const eventNames={admin_login:'管理员登录',admin_logout:'管理员退出',i
   skill_save:'保存个人技能',skill_restore:'恢复技能版本',skill_toggle:'更新技能状态',skill_delete:'删除个人技能',
   skill_share:'申请共享技能',skill_cancel:'撤回共享申请',skill_approved:'发布团队技能',skill_revoked:'下架团队技能',skill_rejected:'退回共享申请',
   scheduled_wake:'定时任务唤醒工作区',
+  department_changed:'调整员工部门',
   data_published:'登记数据表',data_granted:'授予数据访问',data_revoked:'撤销数据访问',
   data_read:'读取企业数据',data_denied:'数据访问被拒绝',
   disabled:'停用账号',budget_changed:'调整模型预算或范围',policy_changed:'调整运行策略',wake_requested:'请求进入工作区',
@@ -148,6 +149,20 @@ function invite(login='') {
   const name=field('员工账号',login,'text',{maxLength:32,required:true,readOnly:!!login,placeholder:'例如 zhangsan'})
   el('fields').append(paragraph(login?'生成后原邀请将失效。':'使用小写字母、数字、下划线或连字符，开头须为字母或数字。'))
   name.focus()
+}
+const departments=()=>[...new Set(data.employees.filter(s=>s.enabled&&s.department).map(s=>s.department))].sort()
+function changeDepartment(row) {
+  dialog('所属部门 · '+row.login,'保存部门',async()=>{
+    await request('department',{login:row.login,previous:row.department,department:value.value.trim()})
+    return '所属部门已更新。'
+  })
+  const value=field('所属部门',row.department??'','text',{maxLength:48,placeholder:'例如 销售部'})
+  const suggestions=create('datalist')
+  suggestions.id='departments'
+  value.setAttribute('list',suggestions.id)
+  for(const name of departments()) suggestions.append(new Option(name,name))
+  el('fields').append(suggestions,paragraph('可选已有部门或填写新名称。清空可移出部门。按部门发布的技能随成员调整，单独授予的技能和数据表权限保持不变。'))
+  value.focus()
 }
 function account(row) {
   const action=row.enabled?'停用账号':'恢复账号'
@@ -312,8 +327,9 @@ async function review(row,decision) {
   const choices=[]
   let scope
   dialog(snapshot.title,action,async()=>{
-    const audience=scope?.value==='all'?'all':choices.filter(c=>c.checked).map(c=>c.value)
-    if(decision==='approve' && !audience.length) throw Error('请先选择至少一位员工。')
+    const audience=scope?.value==='all'?'all':scope?.value.startsWith('department/')?
+      {department:scope.value.slice('department/'.length)}:choices.filter(c=>c.checked).map(c=>c.value)
+    if(decision==='approve' && Array.isArray(audience) && !audience.length) throw Error('请先选择至少一位员工。')
     await request('review',{id,decision,audience})
     return {approve:'已发布 /'+command,reject:'申请已退回。',revoke:'团队技能已下架。'}[decision]
   },decision!=='approve')
@@ -322,7 +338,8 @@ async function review(row,decision) {
     create('div',snapshot.description),create('pre',snapshot.content,'skill-content'))
   if(decision==='approve') {
     fields.append(paragraph('请核对内容与适用范围。新版本会替换此前发布的版本，员工的工具和文件权限保持不变。'))
-    scope=select('可用范围',{selected:'指定员工',all:'全体员工（含以后新增的账号）'},'selected')
+    const groups=Object.fromEntries(departments().map(name=>['department/'+name,'部门 · '+name+'（随成员变更）']))
+    scope=select('可用范围',{selected:'指定员工',...groups,all:'全体员工（含以后新增的账号）'},'selected')
     const list=create('div',null,'audience')
     for (const {login,enabled} of data.employees) if(enabled) {
       const label=create('label',null,'check'),input=create('input')
@@ -332,7 +349,7 @@ async function review(row,decision) {
       label.append(input,document.createTextNode(login))
       list.append(label)
     }
-    scope.onchange=()=>{list.hidden=scope.value==='all'}
+    scope.onchange=()=>{list.hidden=scope.value!=='selected'}
     fields.append(list)
   } else fields.append(paragraph(decision==='reject'?'退回后，员工仍可使用自己的技能并重新提交。':
     '下架后将停止提供此版本，已进入对话的内容和历史成果仍会保留。'))
@@ -343,7 +360,7 @@ function skillRow(row) {
   const actions=create('div',null,'actions')
   if(pending) actions.append(button('审核发布',()=>review(row,'approve')),button('退回',()=>review(row,'reject')))
   else actions.append(button('查看与下架',()=>review(row,'revoke')))
-  const scope=stack(pending?'待选择':row.audience?row.audience.length+' 人':'全体员工')
+  const scope=stack(pending?'待选择':row.department?'部门 · '+row.department:row.audience?row.audience.length+' 人':'全体员工')
   if(row.audience) scope.title=row.audience.join('、')
   const name=stack(row.title,'/'+row.command+' · 第 '+row.revision+' 版')
   name.className='skill-name'
@@ -369,7 +386,16 @@ function stack(top,bottom) {
 }
 function rowFor(row) {
   const person=create('div',null,'user')
-  person.append(create('span',row.login.slice(0,1),'initial'),create('b',row.login))
+  const identity=create('div')
+  identity.append(create('b',row.login))
+  if(view==='people'&&row.state!=='waiting') {
+    const edit=button(row.department||'设置部门',()=>changeDepartment(row))
+    edit.className='department'
+    edit.setAttribute('aria-label','设置部门 '+row.login)
+    edit.title=row.department?'调整部门 · '+row.department:'设置所属部门'
+    identity.append(edit)
+  }
+  person.append(create('span',row.login.slice(0,1),'initial'),identity)
   const state=status(row)
   const tag=create('span',state==='ready'&&row.draining?'即将休眠':stateNames[state]||state,'tag '+state)
   const actions=create('div',null,'actions')
@@ -443,7 +469,7 @@ function render() {
   el('search').placeholder=isSkill?'搜索技能或账号':'搜索账号'
   el('search').setAttribute('aria-label',el('search').placeholder)
   const items=isSkill?data.reviews:view==='events'?data.events:view==='people'?[...people,...data.pending.map(r=>({...r,state:'waiting'}))]:people
-  const rows=items.filter(r=>(isSkill?[r.login,r.title,r.command].join(' '):r.login||'平台').toLowerCase().includes(el('search').value.trim().toLowerCase()) &&
+  const rows=items.filter(r=>(isSkill?[r.login,r.title,r.command,r.department].join(' '):[r.login||'平台',r.department].join(' ')).toLowerCase().includes(el('search').value.trim().toLowerCase()) &&
     (view!=='people'||!el('filter').value||el('filter').value===status(r)))
   el('rows').replaceChildren(...rows.map(r=>isSkill?skillRow(r):view==='events'?cells([
     new Date(r.occurred_at).toLocaleString('zh-CN'),r.login||'平台',stack(eventNames[r.kind]||r.kind,r.resource)]):rowFor(r)))

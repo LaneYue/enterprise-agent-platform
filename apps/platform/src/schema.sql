@@ -40,6 +40,14 @@ CREATE TABLE IF NOT EXISTS login_sessions (
 );
 CREATE INDEX IF NOT EXISTS active_sessions_by_owner ON login_sessions(owner_id) WHERE revoked_at IS NULL;
 
+-- Assigned only by the operator. The public service can check membership
+-- on each read but may not insert or update an employee's department.
+CREATE TABLE IF NOT EXISTS employee_departments (
+  owner_id uuid PRIMARY KEY REFERENCES employees(id),
+  department text NOT NULL CHECK(length(department) BETWEEN 1 AND 48)
+);
+CREATE INDEX IF NOT EXISTS department_members ON employee_departments(department,owner_id);
+
 CREATE TABLE IF NOT EXISTS invitations (
   login text PRIMARY KEY CHECK (login ~ '^[a-z0-9][a-z0-9_-]{0,31}$'),
   token_hash text UNIQUE NOT NULL,
@@ -188,6 +196,8 @@ CREATE TABLE IF NOT EXISTS skill_reviews (
 CREATE UNIQUE INDEX IF NOT EXISTS unique_pending_skill ON skill_reviews(owner_id,name) WHERE state='pending';
 CREATE UNIQUE INDEX IF NOT EXISTS unique_shared_skill ON skill_reviews(shared_name) WHERE state='approved';
 CREATE UNIQUE INDEX IF NOT EXISTS active_publication ON skill_reviews(owner_id,name) WHERE state='approved';
+ALTER TABLE skill_reviews ADD COLUMN IF NOT EXISTS department text
+  CHECK (department IS NULL OR (length(department) BETWEEN 1 AND 48 AND audience IS NOT NULL AND cardinality(audience)=0));
 
 -- The public service may withdraw an undecided submission. It cannot
 -- approve it, change the audience or edit a published revision.
@@ -226,6 +236,7 @@ ALTER TABLE activity ADD COLUMN IF NOT EXISTS resource text;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO wt_web;
 GRANT SELECT, INSERT ON employees TO wt_web;
+GRANT SELECT ON employee_departments TO wt_web;
 GRANT SELECT, INSERT (owner_id), UPDATE (state, generation, operation_id, updated_at, failure) ON workspaces TO wt_web;
 GRANT SELECT, INSERT, UPDATE ON login_sessions TO wt_web;
 GRANT SELECT, DELETE ON invitations TO wt_web;

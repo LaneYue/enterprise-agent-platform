@@ -9,7 +9,7 @@ import { configureModel, restartConfiguredWorkspace } from '../../scheduler/src/
 import { adminOrigin, dashboard, changePolicy, metrics } from './operations.mjs'
 import { root } from '../../scheduler/src/deployment.mjs'
 import { HttpError as PublicError } from '../../platform/src/store.mjs'
-import { review } from './publications.mjs'
+import { review,setDepartment } from './publications.mjs'
 import { importData,setDataAccess } from './data.mjs'
 
 function check(ok,status=400,message='请检查提交的内容。') {
@@ -93,6 +93,7 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
     }
     const body=await input(req,origin)
     if(path==='/api/review') return send(res,200,await review(pool,body))
+    if(path==='/api/department') return send(res,200,await setDepartment(pool,body))
     if(path==='/api/data') return send(res,200,await setDataAccess(pool,body))
     if(path==='/api/logout') {
       sessions.delete(digest(session))
