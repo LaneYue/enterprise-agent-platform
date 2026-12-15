@@ -1,3 +1,15 @@
+// DSH records the original attempt and runs its native recovery policy first.
+// The chat UI always labels AUTH as an invalid personal key. In a managed
+// route only the operator can change that key, or re-enable the service.
+const managedRoute=id=>/^wt-[a-f0-9-]{36}$/.test(id)
+export async function explainModelError({provider,failure,signal},next) {
+  const action=await next()
+  if(action||signal?.aborted||!managedRoute(provider))return action
+  if(failure.status===402)throw new Error('当前模型预算或服务余额不足，请联系管理员核对。')
+  if(failure.code==='AUTH')
+    throw new Error('当前模型不可用或授权已变化。请重新选择已授权的模型，或联系管理员检查连接。')
+}
+
 // Keep the standard SuperDoc profile, including Linux containers, free of
 // native editor routes and model tools. Only an explicit pilot opts in.
 export function apply(ctx) {
@@ -5,8 +17,9 @@ export function apply(ctx) {
     // Conversations remember the model they used. Never implicitly forward
     // the history of a retired workthink route to the new default provider.
     ctx.inject(['llm'],fork=>{
+      fork.on('agent/request-error',explainModelError,{prepend:true})
       fork.on('agent/pre-step',async({modelSelection:{provider,model}},next)=>{
-        if(/^wt-[a-f0-9-]{36}$/.test(provider)&&!await fork.llm.isModelInCatalog(provider,model))
+        if(managedRoute(provider)&&!await fork.llm.isModelInCatalog(provider,model))
           throw new Error('原模型已不可用。请重新选择已获授权的模型，或新建会话。')
         return next()
       })

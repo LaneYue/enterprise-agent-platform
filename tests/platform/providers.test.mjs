@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { explainModelError } from '../../plugins/office-ui/index.js'
 import { test } from 'node:test'
 import { Readable } from 'node:stream'
 import { token } from '../../apps/platform/src/shared.mjs'
@@ -117,4 +118,19 @@ test('provider JSON and SSE errors, split secrets and auxiliary headers stay out
   await assert.rejects(collect('data: {"choices":[]}\n\ndata: {"error":"oops"}\n\n'),/异常响应/)
   assert.equal(await collect('id: '+key+'\n: auxiliary '+key+'\n\ndata: {"text":"市区合计"}\n\ndata: [DONE]\n\n'),
     'data: {"text":"市区合计"}\n\ndata: [DONE]\n\n')
+})
+
+test('managed model hints respect native retries, classification, cancellation and non-managed providers',async()=>{
+  const managed='wt-00000000-0000-0000-0000-000000000000'
+  const failure=Object.freeze({code:'AUTH',status:403,message:'opaque'})
+  const retry={kind:'retry'}
+  const send=(overrides={},action)=>explainModelError({provider:managed,failure,...overrides},async()=>action)
+  await assert.rejects(send(),/当前模型不可用/)
+  await assert.rejects(send({failure:{status:402}}),/余额不足/)
+  assert.equal(await send({},retry),retry)
+  assert.equal(await send({provider:'deepseek'}),undefined)
+  assert.equal(await send({signal:AbortSignal.abort()}),undefined)
+  assert.equal(await send({failure:{code:'RATE_LIMIT',status:429}}),undefined)
+  assert.equal(failure.code,'AUTH')
+  assert.equal(failure.message,'opaque')
 })

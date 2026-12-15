@@ -1,7 +1,8 @@
 // Two loopback-only providers with the same model ID. Exercise native DSH
 // transports, including a real tool turn, without a cloud credential.
 import assert from 'node:assert/strict'
-import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { readFile,writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import { digest,token } from '../../apps/platform/src/shared.mjs'
 import { manageProvider,providerList,selectionFor } from '../../apps/scheduler/src/providers.mjs'
@@ -9,7 +10,6 @@ import { configureModel,restartConfiguredWorkspace } from '../../apps/scheduler/
 import { authorizeModel,grantFile,relayPort,reserveRelayPort } from '../../apps/scheduler/src/model-relay.mjs'
 import { employee } from './employee.mjs'
 import { withLab,until } from './platform-lab.mjs'
-
 import { mock } from './model-service.mjs'
 
 const id='same-id'
@@ -74,6 +74,45 @@ await withLab(async lab=>{
       await until(async()=>!(await row(user.name)).runtime_busy,'Workspace still busy')
       console.log(label,'native stream + Bash result, route, key rotation and price snapshot passed')
     }
+    // Keep two grants at once. The first provider is the explicit default
+    // even though the previous conversation was using the other one.
+    const [primary,alternate]=mocks
+    const models=mocks.map(m=>m.provider.binding+'/'+id)
+    const both=await configureModel(cfg,pool,user.name,'managed',{models,preferred:models[0]})
+    await restartConfiguredWorkspace(cfg,pool,both)
+    const chat=await user.open()
+    await chat.getByRole('button',{name:'新建会话',exact:true}).first().click()
+    await chat.locator('[data-workthink-starters]:visible').first().waitFor()
+    const ask=async text=>{
+      await chat.locator('[data-composer-input]:visible').click()
+      await chat.keyboard.insertText(text)
+      await chat.getByRole('button',{name:'发送消息',exact:true}).click()
+    }
+    const runs=primary.state.completed,other=alternate.state.turns
+    await ask('两家均已授权，请使用默认模型执行合成核算。')
+    await chat.getByText('模拟甲 已核实 34。',{exact:true}).first().waitFor({timeout:25000})
+    assert(primary.state.completed>runs)
+    assert.equal(alternate.state.turns,other)
+    await send({id:primary.provider.id,action:'disable',revision:2})
+    const count=primary.state.turns
+    await ask('默认服务停用后不要发送给其他服务。')
+    await chat.getByText(/当前模型不可用或授权已变化/).first().waitFor({timeout:20000}).catch(async e=>{
+      const text=await chat.locator('body').innerText()
+      console.log('Reported status',text.match(/AUTH|NO_ADAPTER|HTTP \d{3}|403|处理失败|访问被拒绝|未获授权|不可用/g))
+      throw e
+    })
+    assert.equal(primary.state.turns,count)
+    assert.equal(alternate.state.turns,other)
+    await send({id:primary.provider.id,action:'enable',revision:3})
+    await chat.close()
+    await until(async()=>!(await row(user.name)).runtime_busy,'Workspace still busy')
+    const receipts=JSON.stringify((await pool.query('SELECT kind,source,resource FROM activity')).rows)
+    const log=await readFile(join(cfg.state,'scheduler.log'),'utf8')
+    const grant=await readFile(grantFile(cfg,both.id),'utf8')
+    for(const m of mocks)for(const secret of [m.state.key,m.profile.key]) {
+      assert(!receipts.includes(secret)&&!log.includes(secret)&&!grant.includes(secret))
+    }
+    console.log('Two authorized routes, explicit default, no automatic fallback and secret-free host records passed')
     // Replace only this lab's synthetic bearer with a known, throwaway one.
     // Never read credentials out of a workspace. Now exercise the real relay
     // as a stale client, including a request queued behind a budget lock.
