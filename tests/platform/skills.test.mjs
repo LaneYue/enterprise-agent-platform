@@ -35,6 +35,19 @@ test('all bundled definitions are available offline with a local resource base',
   }
 })
 
+test('cold steps wait for the authenticated catalog and honor employee cancellation',async t=>{
+  const abort=new AbortController()
+  t.after(()=>abort.abort())
+  let attempts=0
+  const skills=provider({signal:abort.signal,invalidate(){}},async()=>{
+    if(++attempts===1) throw Error('starting')
+    return {skills:[]}
+  })
+  await skills.beforeStep(abort.signal)
+  assert.equal(attempts,2)
+  await assert.rejects(skills.beforeStep(AbortSignal.abort()),{name:'AbortError'})
+})
+
 test('a cached candidate cannot load a disabled, newer or reassigned team definition',async t=>{
   const abort=new AbortController()
   t.after(()=>abort.abort())

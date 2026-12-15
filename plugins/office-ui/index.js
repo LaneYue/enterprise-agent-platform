@@ -11,8 +11,8 @@ export function apply(ctx) {
       fork.skills.registerProvider(control=>{
         const sync=registerDataBridge(fork,control.signal)
         const registry=provider(control,requestSkills,()=>fork.emit('plugin-manager/changed',{reason:'plugin'}),sync)
-        fork.on('agent/pre-step',async(_,next)=>{
-          await registry.list()
+        fork.on('agent/pre-step',async({signal},next)=>{
+          await registry.beforeStep(signal)
           return next()
         })
         return registry

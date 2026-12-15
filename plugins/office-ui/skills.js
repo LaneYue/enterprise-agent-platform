@@ -1,6 +1,7 @@
 // DSH owns slash completion, context selection and invocation. Only the
 // trusted, image-bundled skills have a directory for additional resources.
 import { fileURLToPath } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
 import { builtins } from '../../skills/definitions.mjs'
 
 const bundled=new Map(builtins.map(item=>[item.name,item]))
@@ -16,13 +17,14 @@ function candidate(item) {
 
 export function provider(control,request,notify=()=>{},syncData=async()=>{}) {
   const stable=builtins.map(candidate)
-  let changed, pending
+  let changed, pending, initialized=false
   async function discover() {
     let entries=[],complete=false
     try {
       const {skills,data=[]}=await request('catalog','',control.signal)
       entries=skills.map(candidate)
       complete=true
+      initialized=true
       await syncData(data).catch(()=>{}) // A disconnected app must not block unrelated skills.
     } catch { /* Bootstrap and reconnect can precede the first valid generation. */ }
     const signature=JSON.stringify(entries)
@@ -45,6 +47,19 @@ export function provider(control,request,notify=()=>{},syncData=async()=>{}) {
   return {
     name:'workthink',
     list,
+    // A cold DSH can resume an overdue turn before bootstrap writes the
+    // intake file. A successful catalog proves the gateway accepted this
+    // home, address and generation in ready state. Never relax relay auth.
+    async beforeStep(signal) {
+      const stop=AbortSignal.any([control.signal,signal,AbortSignal.timeout(95000)])
+      do {
+        stop.throwIfAborted()
+        await list()
+        stop.throwIfAborted()
+        if(initialized) return
+        await delay(250,undefined,{signal:stop})
+      } while(true)
+    },
     async get({locator:version,rank,...summary},options={}) {
       const item=bundled.get(summary.name)
       if (item) return {...summary,content:item.content}

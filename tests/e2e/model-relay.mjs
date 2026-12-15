@@ -9,13 +9,14 @@ import { configureModel, restartConfiguredWorkspace } from '../../apps/scheduler
 import { authorizeModel, modelRelay, relayLive, relayPort } from '../../apps/scheduler/src/model-relay.mjs'
 import { until, withLab } from './platform-lab.mjs'
 import { post } from './platform-access.mjs'
+import { overdue } from './overdue.mjs'
 
-function stream(model) {
+function stream(model,late) {
   const events = [
     {type:'message_start',message:{id:'msg_local',type:'message',role:'assistant',model,
       content:[],stop_reason:null,stop_sequence:null,usage:{input_tokens:14,output_tokens:0}}},
     {type:'content_block_start',index:0,content_block:{type:'text',text:''}},
-    {type:'content_block_delta',index:0,delta:{type:'text_delta',text:'离线模型已连接。'}},
+    {type:'content_block_delta',index:0,delta:{type:'text_delta',text:late?'逾期核对结果为 34.19 元。':'离线模型已连接。'}},
     {type:'content_block_stop',index:0},
     {type:'message_delta',delta:{stop_reason:'end_turn',stop_sequence:null},usage:{output_tokens:8}},
     {type:'message_stop'},
@@ -40,11 +41,15 @@ await withLab(async ({cfg,pool,row})=>{
     const record=await configureModel(cfg,pool,name,'platform')
     console.log('Applied scoped model configuration')
     // Only a synthetic provider, bound to this lab. Never contact a cloud service.
+    const observed=[]
     relay = modelRelay(async access=>{
       received++
       assert(access && access!==key)
       lastAccess=access
-      return authorizeModel(cfg,pool,access)
+      const state=(await row(name)).state
+      const authorized=await authorizeModel(cfg,pool,access)
+      observed.push({state,allowed:!!authorized})
+      return authorized
     },async (url,options)=>{
       assert.equal(url,'https://api.deepseek.com/anthropic/v1/messages')
       assert(options.headers['x-api-key']===key)
@@ -54,7 +59,7 @@ await withLab(async ({cfg,pool,row})=>{
       assert(payload.messages.length>0)
       assert(!JSON.stringify(payload).includes(key))
       forwarded++
-      return stream(payload.model)
+      return stream(payload.model,JSON.stringify(payload.messages).includes('CHECK-LATE-WAKE'))
     })
     relay.listen(await relayPort(cfg),'127.0.0.1')
     await once(relay,'listening')
@@ -79,6 +84,7 @@ await withLab(async ({cfg,pool,row})=>{
     assert(forwarded>0)
     assert(await authorizeModel(cfg,pool,lastAccess)===key)
     console.log('DSH native adapter, isolated container, relay and streamed answer passed')
+    await overdue({cfg,pool,row,name,page,user,observed})
     const previous=await configureModel(cfg,pool,name,'off')
     assert.equal(await authorizeModel(cfg,pool,lastAccess),undefined)
     await restartConfiguredWorkspace(cfg,pool,previous)
