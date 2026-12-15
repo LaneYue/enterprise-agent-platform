@@ -25,9 +25,9 @@ enterprise-agent-platform/
 ├── package.json                     npm workspaces 与统一命令
 ├── package-lock.json                固定运行时和测试依赖
 ├── apps/
-│   ├── admin/                       管理后台、员工与部门、模型预算、技能发布、数据表和资源策略
-│   ├── platform/                    统一登录、会话、工作区元数据及网关
-│   └── scheduler/                   本机运维命令、容器生命周期与启动检查
+│   ├── admin/                       管理站点、账号与组、模型、授权、报表与备份设置
+│   ├── platform/                    统一登录、会话、工作区元数据、授权视图与网关
+│   └── scheduler/                   本机运维、个人容器生命周期、模型中继和备份恢复
 ├── dsh/
 │   ├── package.json                 DSH 与办公插件版本
 │   ├── branding/                    登录页介绍和网页图标
@@ -36,7 +36,7 @@ enterprise-agent-platform/
 │   └── scripts/                     初始化、检查、品牌适配、启动
 ├── plugins/office-ui/               品牌、办公草稿、交付下载与可选的原生编辑器
 ├── skills/                          内置办公技能、销售月报口径和公共 Python 工具
-├── mcp/                             私有 MCP 网关与按员工授权的只读数据表
+├── mcp/                             私有 MCP 网关、企业只读服务和本地表格快照
 ├── templates/reports/               可校验的公司报表模板参数
 ├── infra/docker/                    网关、数据库、个人镜像、权限预设及 Compose
 ├── tests/
@@ -48,7 +48,7 @@ enterprise-agent-platform/
 └── docs/development/                维护和依赖说明
 ```
 
-当前工程采用单套 npm 工作区和锁文件。用 `npm ci` 安装所有模块，避免在独立 profile 中再次安装 DSH。DSH 自身使用的 Web profile 仍按上游清单格式加载。升级 npm 依赖后需重新运行 `npm run setup`。办公技能、模板、个人版本与发布流程见[第三阶段开发与验收](phase-3.md)。
+当前工程采用单套 npm 工作区和锁文件。用 `npm ci` 安装所有模块，避免在独立 profile 中再次安装 DSH。DSH 自身使用的 Web profile 仍按上游清单格式加载。升级 npm 依赖后需重新运行 `npm run setup`。办公技能、模板、个人版本与发布流程见[第三阶段开发与验收](phase-3.md)。多供应商、分组授权、审计和恢复见[第四阶段管理后台](phase-4.md)。
 
 ### 规划中的目录
 
@@ -56,8 +56,8 @@ enterprise-agent-platform/
 
 | 计划路径 | 责任范围 |
 |---|---|
-| `apps/admin/` 后续扩展 | 企业目录同步、外部应用授权、审计导出 |
-| `mcp/` 后续扩展 | 接入经授权的公司在线系统 |
+| `apps/admin/` 后续扩展 | 企业目录同步与企业身份对接 |
+| `mcp/` 后续扩展 | 经评估后接入正式业务系统与写操作 |
 | `config/` | 平台策略和不含密钥的示例配置 |
 
 ## 个人 Docker 环境

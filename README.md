@@ -23,15 +23,15 @@ npm run platform -- invite demo
 打开最后一条命令给出的本地 HTML 文件，点击「设置密码并进入个人工作区」。启用链接在 24 小时内可用一次。以后从 [workthink 统一入口](http://127.0.0.1:3090/) 登录，平台会启动或恢复本人的 DSH。每位员工使用独立账号，登录后浏览器会转到该员工专属的 `*.localhost` 地址。
 
 - `npm run platform -- status` 查看调度器和个人环境状态。
-- `npm run platform -- admin` 生成本机管理员一次性入口。打开输出的 HTML 文件，可邀请员工、管理模型与预算、查看资源、审核技能和调整空闲策略。
-- 员工从左下角「技能库」使用[办公技能和报表模板](docs/development/phase-3.md)，也可在对话中输入 `/wt-monthly` 等原生命令。管理员可将员工提交的具体版本发布给指定员工、部门或全员。
-- 管理员可[导入企业数据表](docs/development/phase-3.md#企业数据表与-mcp)并逐人授权。员工在「技能库 → 企业数据」选表，Agent 通过只读 MCP 接口取得副本并分析。试点使用合成数据。
+- `npm run platform -- admin` 生成本机管理员一次性入口。打开输出的 HTML 文件，进入[第四阶段管理后台](docs/development/phase-4.md)。可批量邀请员工、分组下发资源、配置模型与预算、查看费用和审计记录、管理备份与独立恢复。
+- 员工从左下角「技能库」使用[办公技能和报表模板](docs/development/phase-3.md)，也可在对话中输入 `/wt-monthly` 等原生命令。管理员可将员工提交的具体版本发布给指定员工、部门、跨部门用户组或全员。
+- 管理员可[导入企业数据表](docs/development/phase-3.md#企业数据表与-mcp)，或登记企业只读 MCP，按个人、部门、组或全员分别授权。员工在「技能库 → 企业数据」选表，Agent 通过只读 MCP 接口取得副本并分析。试点使用合成数据。
 - 员工从左下角「文件记录」查看上传原件和交付历史。重名成果保留不同版本。
 - 使用「自动化任务」安排定时报表。平台在线时会提前唤醒休眠的个人容器。执行仍使用本人的模型授权、预算和文件权限。
 - `npm run platform -- stop` 停止这套服务及其个人容器，保留数据库和个人卷。用 `npm run platform -- up --no-build` 恢复已有镜像。
 - 请妥善保管 `.local/platform/` 中的本机密钥和启用文件。不要提交或公开分享。
 
-默认不会沿用 3080 的模型授权。首次使用对话前，由管理员为指定员工[启用模型代理](docs/development/platform.md#为个人工作区启用模型)。未授权时会显示「暂无可用模型」或 `MISSING_CREDENTIAL`。已有部署升级前请阅读[停机备份与升级](docs/development/platform.md#停机备份与升级)。[第二阶段验收](docs/development/phase-2.md) 记录真实模型月报、20 人压力测试、升级回退与适用范围。
+默认不会沿用 3080 的模型授权。可在后台[配置多家模型供应商](docs/development/phase-4.md#配置和切换模型)，也可以保留 DeepSeek Flash 和 Pro。首次使用对话前，由管理员为指定员工[启用模型代理](docs/development/platform.md#为个人工作区启用模型)。未授权时会显示「暂无可用模型」或 `MISSING_CREDENTIAL`。已有部署升级前请阅读[停机备份与升级](docs/development/platform.md#停机备份与升级)。[第二阶段验收](docs/development/phase-2.md) 记录真实模型月报、20 人压力测试、升级回退与适用范围。
 
 ## 单独运行个人 Docker
 
@@ -96,7 +96,7 @@ npm start
 
 ## 验证
 
-统一入口的测试使用单独的随机端口和临时数据库。
+统一入口的测试使用单独的随机端口和临时数据库。完整清单和验收口径见[第四阶段回归命令](docs/development/phase-4.md#回归命令)。
 
 ```sh
 npm run test:platform
@@ -104,6 +104,14 @@ npm run platform -- build
 npm run test:platform:web
 npm run test:platform:model
 npm run test:platform:admin
+npm run test:platform:providers
+npm run test:platform:console
+npm run test:platform:grants
+npm run test:platform:groups
+npm run test:platform:mcp
+npm run test:platform:maintenance
+npm run test:platform:maintenance:failure
+npm run test:platform:migration
 npm run test:platform:recovery
 npm run test:platform:upgrade
 ```
