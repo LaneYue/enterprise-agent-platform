@@ -39,9 +39,11 @@ export async function withLab(scenario,{beforeUp,recoverFrom}={}) {
   assert.equal(await inspect('volume', project + '_metadata'),null)
   assert.equal(await inspect('network', project + '_default'),null)
   const port=await unusedPort()
-  const cfg = recoverFrom ? await restore(recoverFrom.cfg,recoverFrom.id,stack,port)
+  const cfg = recoverFrom ? await (recoverFrom.restore??restore)(recoverFrom.cfg,recoverFrom.id,stack,port)
     : deployment({WORKTHINK_STACK:stack,WORKTHINK_PLATFORM_PORT:port},true)
   assert.equal(cfg.state,state)
+  assert.equal(cfg.project,project)
+  assert.equal(cfg.port,port)
   let pool
   try {
     await beforeUp?.(cfg)

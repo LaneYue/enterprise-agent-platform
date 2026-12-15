@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { derive } from '../../platform/src/shared.mjs'
+import { internalPassword } from '../../platform/src/internal-login.mjs'
 import { compose, docker, managedImage } from './deployment.mjs'
 
 const bootstrapSource = readFileSync(new URL('./bootstrap.mjs', import.meta.url), 'utf8')
@@ -180,9 +181,9 @@ export class RuntimeHost {
     const data = {
       intake:{host:this.cfg.project+'-gateway-1',id:row.id,generation:row.generation,
         key:derive(this.cfg.userKey,'ingest',row.id+':'+row.generation)},
-      first, employee:{username:row.login, password:derive(this.cfg.userKey, 'employee', row.id)},
+      first, employee:{username:row.login, password:internalPassword(this.cfg.userKey,row)},
       ...(first && {admin:{username:'sys_' + row.id.replaceAll('-', '').slice(0,24),
-        password:derive(this.cfg.adminKey, 'setup', row.id)}}),
+        password:internalPassword(this.cfg.adminKey,row,true)}}),
     }
     try {
       const reply = await docker(['exec','-i',current.Id,'/usr/local/bin/node','--input-type=module','-e',bootstrapSource],

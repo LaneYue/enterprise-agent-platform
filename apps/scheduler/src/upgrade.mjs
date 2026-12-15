@@ -7,6 +7,7 @@ import { inspect,resources,verifyContainer,RuntimeHost } from './docker.mjs'
 import { onlyRuntime } from './idle.mjs'
 import { backup,verifyBackup } from './recovery.mjs'
 import { stopStack,up } from './cli.mjs'
+import { withDeploymentLock } from './deployment-lock.mjs'
 
 function requireState(condition,message) {
   if (!condition) throw Error(message)
@@ -77,7 +78,11 @@ async function halt(cfg) {
   await compose(cfg,['stop'])
 }
 
-export async function upgrade(cfg) {
+export function upgrade(cfg) {
+  return withDeploymentLock(cfg,()=>upgradeLocked(cfg))
+}
+
+async function upgradeLocked(cfg) {
   const plan=await preflightUpgrade(cfg)
   await halt(cfg)
   const {id,homes}=await backup(cfg)
@@ -96,7 +101,11 @@ export async function upgrade(cfg) {
   return id
 }
 
-export async function rollback(cfg,id) {
+export function rollback(cfg,id) {
+  return withDeploymentLock(cfg,()=>rollbackLocked(cfg,id))
+}
+
+async function rollbackLocked(cfg,id) {
   await verifyBackup(cfg,id)
   const path=join(cfg.state,'backups',id,'upgrade.json')
   requireState(existsSync(path),'缺少原版本记录。')

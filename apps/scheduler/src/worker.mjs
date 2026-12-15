@@ -4,6 +4,7 @@ import { transaction, event } from '../../platform/src/shared.mjs'
 import { database, deployment } from './deployment.mjs'
 import { RuntimeHost, resources, inspect, verifyContainer } from './docker.mjs'
 import { startRelay, reserveRelayPort } from './model-relay.mjs'
+import { startMaintenance,pauseForMaintenance } from '../../admin/src/maintenance.mjs'
 import { startAdmin } from '../../admin/src/server.mjs'
 import { memoryAvailable, reclaim } from './idle.mjs'
 import { wakeScheduled } from './automation.mjs'
@@ -44,7 +45,7 @@ async function startOne(pool, host, row) {
     })
     const published = await transaction(pool, async db => {
       const result = await db.query(`UPDATE workspaces SET state='ready', address=$3, container_id=$4, started_at=$5,
-        provisioned=true, lease_until=NULL, updated_at=now(),last_active_at=now(),pulse_at=NULL,
+        provisioned=true, dsh_setup=NULL, lease_until=NULL, updated_at=now(),last_active_at=now(),pulse_at=NULL,
         runtime_busy=true,pending_at=NULL,sleep_until=NULL WHERE ` + owned +
         ' AND EXISTS (SELECT 1 FROM employees e WHERE e.id=owner_id AND e.enabled)',
       [...identity, ready.address, ready.container, ready.started])
@@ -125,6 +126,7 @@ async function serve() {
   const instance = randomUUID()
   let relay
   let admin
+  let stopMaintenance
   let startingRelay
   const ensureRelay=async()=>{
     if(relay?.listening) return
@@ -146,6 +148,7 @@ async function serve() {
       console.error('Model relay unavailable:',error.code ?? 'configuration_error')
     })
     admin=await startAdmin(cfg,pool,host,ensureRelay)
+    stopMaintenance=startMaintenance(cfg,pool)
     let lastCheck = 0
     let lastCleanup = 0
     let lastPolicy = 0
@@ -158,6 +161,7 @@ async function serve() {
       const tick = await lock.query(`UPDATE scheduler_state SET instance=$1,heartbeat_at=now()
         WHERE singleton AND requested RETURNING requested`, [instance])
       if (!tick.rowCount) break
+      if(await pauseForMaintenance(pool,!checking&&!jobs.size)){await delay(500);continue}
       if (Date.now()-lastPolicy>=3000) {
         policy=(await pool.query('SELECT * FROM runtime_policy')).rows[0]
         lastPolicy=Date.now()
@@ -193,6 +197,7 @@ async function serve() {
     }
     await checking
   } finally {
+    stopMaintenance?.()
     admin?.close()
     admin?.closeAllConnections()
     relay?.close()

@@ -133,8 +133,10 @@ export function platform(pool, {port,key}) {
     const path = url.pathname
     const method = req.method
     if (path === '/healthz' && method === 'GET') {
-      await pool.query('SELECT singleton FROM scheduler_state')
-      return send(res,200,{ok:true})
+      const {rows:[state]}=await pool.query('SELECT maintenance_id IS NOT NULL AS paused FROM scheduler_state')
+      // A healthy gateway can still have live proxied sessions. Confirm
+      // their drain only while the employee ingress gate is closed.
+      return send(res,200,state?.paused?{ok:true,paused:gateway.entries.size===0}:{ok:true})
     }
     if (req.headers.host === 'localhost:' + port && method === 'GET') return redirect(res,origin + '/')
     const {portal,workspace} = destination(req.headers.host,port)

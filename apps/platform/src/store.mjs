@@ -11,6 +11,15 @@ export class HttpError extends Error {
 const expired = () => new HttpError(401, '登录已过期，请重新登录。')
 const invalid = () => new HttpError(401, '账号或密码不正确，或账号已停用。')
 const invalidInvite = () => new HttpError(400, '启用链接无效或已过期，请联系管理员。')
+const paused=()=>new HttpError(503,'平台正在备份。请稍后再试，原有账号和文件会保留。')
+
+// Serialize the start of a maintenance window with the last login,
+// activation or wake. Keep the scheduler table read-only to the gateway.
+async function checkAdmission(db) {
+  // Read the gate in a fresh statement after taking the shared lock.
+  if(!(await db.query('SELECT pg_try_advisory_xact_lock_shared(803412) AS ok')).rows[0].ok||
+     !(await db.query('SELECT 1 FROM scheduler_state WHERE maintenance_id IS NULL')).rowCount) throw paused()
+}
 
 async function createSession(db, owner, previous) {
   if (previous && validToken(previous)) {
@@ -26,15 +35,24 @@ export async function activate(pool, invitation, password, previous) {
   if (!validToken(invitation)) throw invalidInvite()
   if (!validPassword(password)) throw new HttpError(400, '密码需为 12 至 256 个字符。')
   return transaction(pool, async db => {
+    await checkAdmission(db)
     const { rows:[invite] } = await db.query(
-      'DELETE FROM invitations WHERE token_hash=$1 AND expires_at>now() RETURNING login', [digest(invitation)])
+      'SELECT login FROM invitations WHERE token_hash=$1 AND expires_at>now()', [digest(invitation)])
     if (!invite) throw invalidInvite()
     const hash = await hashPassword(password)
+    await lockLogin(db,invite.login)
     const { rows:[employee] } = await db.query(
       'INSERT INTO employees(login,password_hash) VALUES ($1,$2) ON CONFLICT DO NOTHING RETURNING id', [invite.login, hash])
     if (!employee) throw invalidInvite()
+    // Keep the invitation visible to the department assignment trigger.
+    // The same transaction must consume exactly the ticket we verified.
+    const consumed=await db.query('DELETE FROM invitations WHERE token_hash=$1 AND login=$2 AND expires_at>now()',
+      [digest(invitation),invite.login])
+    if(!consumed.rowCount) throw invalidInvite()
     await db.query('INSERT INTO workspaces(owner_id) VALUES ($1)', [employee.id])
-    await event(db, employee.id, 'activated')
+    await db.query(`INSERT INTO activity(owner_id,kind,actor,source,outcome)
+      VALUES($1,'activated',$2,(SELECT department FROM employee_departments WHERE owner_id=$1),'success')`,
+    [employee.id,invite.login])
     return createSession(db, employee.id, previous)
   })
 }
@@ -44,6 +62,7 @@ export async function login(pool, name, password, previous) {
   const { rows:[user] } = await pool.query('SELECT id,password_hash FROM employees WHERE login=$1 AND enabled', [name])
   if (!await verifyPassword(password, user?.password_hash) || !user) throw invalid()
   return transaction(pool, async db => {
+    await checkAdmission(db)
     await lockLogin(db,name)
     const check = await db.query('SELECT id FROM employees WHERE id=$1 AND enabled AND password_hash=$2',
       [user.id, user.password_hash])
@@ -54,7 +73,8 @@ export async function login(pool, name, password, previous) {
 
 const selection = `SELECT s.id AS sid, s.owner_id, s.expires_at, s.generation AS login_generation,
   e.login, w.id, w.state, w.generation, w.operation_id, w.failure, host(w.address) AS address,
-  w.archive_pending,w.archive_error,w.pending_at,w.pulse_at
+  w.archive_pending,w.archive_error,w.pending_at,w.pulse_at,w.dsh_login,
+  (SELECT maintenance_id IS NOT NULL FROM scheduler_state) AS maintenance
   FROM login_sessions s JOIN employees e ON e.id=s.owner_id JOIN workspaces w ON w.owner_id=e.id
   WHERE e.enabled AND s.expires_at>now() AND s.revoked_at IS NULL`
 
@@ -64,6 +84,7 @@ export async function session(db, value, workspaceId, allowStopped = false) {
     ? await db.query(selection + ' AND s.workspace_hash=$1 AND w.id=$2' +
       (allowStopped ? '' : " AND s.generation=w.generation AND w.state='ready'"), [digest(value), workspaceId])
     : await db.query(selection + ' AND s.token_hash=$1', [digest(value)])
+  if(result.rows[0]?.maintenance) throw paused()
   return result.rows[0] ?? null
 }
 
@@ -82,6 +103,7 @@ export function status(row) {
 // Serialize only state transitions. Docker calls happen outside PostgreSQL locks.
 export async function ensure(pool, current) {
   return transaction(pool, async db => {
+    await checkAdmission(db)
     const { rows:[row] } = await db.query(selection + ' AND s.id=$1 FOR UPDATE OF w', [current.sid])
     if (!row) throw expired()
     const online = await db.query(`SELECT 1 FROM scheduler_state WHERE requested AND instance IS NOT NULL
@@ -105,7 +127,8 @@ export async function issueTicket(db, current) {
   const result = await db.query(`INSERT INTO handoffs(token_hash,session_id,generation)
     SELECT $1,s.id,w.generation FROM login_sessions s JOIN employees e ON e.id=s.owner_id
     JOIN workspaces w ON w.owner_id=e.id WHERE s.id=$2 AND s.revoked_at IS NULL AND e.enabled
-    AND s.expires_at>now() AND w.state='ready' AND w.generation=$3`, [digest(value), current.sid, current.generation])
+    AND s.expires_at>now() AND w.state='ready' AND w.generation=$3
+    AND (SELECT maintenance_id IS NULL FROM scheduler_state)`, [digest(value), current.sid, current.generation])
   if (!result.rowCount) throw new HttpError(409, '工作区状态已更新，请重新进入。')
   return value
 }
@@ -113,13 +136,19 @@ export async function issueTicket(db, current) {
 export async function redeem(pool, ticket, workspaceId, key) {
   if (!validToken(ticket)) throw expired()
   return transaction(pool, async db => {
+    await checkAdmission(db)
     const { rows:[claim] } = await db.query(
-      'DELETE FROM handoffs WHERE token_hash=$1 AND expires_at>now() RETURNING session_id,generation', [digest(ticket)])
+      'SELECT session_id,generation FROM handoffs WHERE token_hash=$1 AND expires_at>now()', [digest(ticket)])
     if (!claim) throw expired()
     const { rows:[row] } = await db.query(selection +
       " AND s.id=$1 AND w.id=$2 AND w.generation=$3 AND w.state='ready' FOR UPDATE OF s,w",
     [claim.session_id, workspaceId, claim.generation])
     if (!row) throw expired()
+    // Lock the login session before consuming the one-use handoff, in
+    // the same order as a simultaneous password reset. Only one caller wins.
+    const consumed=await db.query(`DELETE FROM handoffs WHERE token_hash=$1 AND session_id=$2 AND generation=$3
+      AND expires_at>clock_timestamp()`,[digest(ticket),row.sid,row.generation])
+    if(!consumed.rowCount)throw expired()
     const value = derive(key, 'workspace-session', row.sid + ':' + row.generation)
     await db.query('UPDATE login_sessions SET workspace_hash=$1,generation=$2 WHERE id=$3',
       [digest(value), row.generation, row.sid])
@@ -130,6 +159,7 @@ export async function redeem(pool, ticket, workspaceId, key) {
 export async function activeSessions(db, ids) {
   if (!ids.length) return []
   const { rows } = await db.query(selection +
-    " AND s.id=ANY($1::uuid[]) AND s.generation=w.generation AND w.state='ready'", [ids])
+    " AND s.id=ANY($1::uuid[]) AND s.generation=w.generation AND w.state='ready'"+
+    " AND (SELECT maintenance_id IS NULL FROM scheduler_state)", [ids])
   return rows
 }
