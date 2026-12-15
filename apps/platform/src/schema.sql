@@ -201,15 +201,16 @@ ALTER TABLE skill_reviews ADD COLUMN IF NOT EXISTS department text
 
 -- The public service may withdraw an undecided submission. It cannot
 -- approve it, change the audience or edit a published revision.
-CREATE OR REPLACE FUNCTION public.withdraw_skill_request(person uuid, skill text)
+DROP FUNCTION IF EXISTS public.withdraw_skill_request(uuid,text);
+CREATE OR REPLACE FUNCTION public.withdraw_skill_request(person uuid, skill text, request_id uuid)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 BEGIN
   UPDATE public.skill_reviews SET state='cancelled',decided_at=now()
-    WHERE owner_id=person AND name=skill AND state='pending';
+    WHERE id=request_id AND owner_id=person AND name=skill AND state='pending';
   RETURN FOUND;
 END $$;
-REVOKE ALL ON FUNCTION public.withdraw_skill_request(uuid,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.withdraw_skill_request(uuid,text) TO wt_web;
+REVOKE ALL ON FUNCTION public.withdraw_skill_request(uuid,text,uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.withdraw_skill_request(uuid,text,uuid) TO wt_web;
 
 -- Operator-published read-only snapshots. A grant refers to one revision.
 -- No database credentials or arbitrary SQL are passed to an employee.

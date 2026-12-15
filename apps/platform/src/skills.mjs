@@ -6,11 +6,12 @@ import { HttpError } from './store.mjs'
 const check=(value,message,status=400)=>{ if (!value) throw new HttpError(status,message) }
 
 const ownSQL=`SELECT v.name,v.revision,v.title,v.description,v.content,p.enabled,p.updated_at,'personal' AS source,
-  (SELECT revision FROM skill_reviews sr WHERE sr.owner_id=p.owner_id AND sr.name=p.name AND sr.state='pending') AS pending,
+  pending.revision AS pending,pending.id AS "requestId",
   (SELECT revision FROM skill_reviews sr WHERE sr.owner_id=p.owner_id AND sr.name=p.name AND sr.state='approved') AS published,
   (SELECT state FROM skill_reviews sr WHERE sr.owner_id=p.owner_id AND sr.name=p.name AND sr.revision=p.revision
    ORDER BY sr.created_at DESC LIMIT 1) AS review
   FROM personal_skills p JOIN skill_versions v USING(owner_id,name,revision)
+  LEFT JOIN skill_reviews pending ON pending.owner_id=p.owner_id AND pending.name=p.name AND pending.state='pending'
   WHERE p.owner_id=$1 AND NOT p.deleted`
 const visiblePublication=`r.state='approved' AND (
   (r.department IS NULL AND (r.audience IS NULL OR $1::uuid=ANY(r.audience))) OR
@@ -79,14 +80,22 @@ export async function modifySkill(pool,row,input) {
         SELECT $1::uuid,$2::text,$3::integer WHERE NOT EXISTS(SELECT 1 FROM skill_reviews WHERE owner_id=$1 AND name=$2
           AND revision=$3 AND state='approved') ON CONFLICT DO NOTHING`,[owner,name,revision])
       check(added.rowCount,'已有待审核申请或当前版本已发布。',409)
-    } else if (action==='cancel') {
-      const result=await db.query('SELECT withdraw_skill_request($1,$2) AS changed',[owner,name])
-      check(result.rows[0].changed,'当前没有待审核申请。',409)
     } else {
-      check(action==='delete'||typeof input.enabled==='boolean','请选择启用状态。')
-      await db.query(`UPDATE personal_skills SET deleted=$3,enabled=$4,updated_at=now()
-        WHERE owner_id=$1 AND name=$2`,[owner,name,action==='delete',action==='toggle' && input.enabled])
-      if(action==='delete') await db.query('SELECT withdraw_skill_request($1,$2)',[owner,name])
+      const stale='审核申请已变化，请刷新后重试。'
+      if(action==='cancel'||(action==='delete' && input.requestId!=null)) {
+        const id=input.requestId
+        check(typeof id==='string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id),stale,409)
+        const result=await db.query('SELECT withdraw_skill_request($1,$2,$3) AS changed',[owner,name,id])
+        check(result.rows[0].changed,stale,409)
+      } else if(action==='delete') {
+        const pending=await db.query("SELECT 1 FROM skill_reviews WHERE owner_id=$1 AND name=$2 AND state='pending'",[owner,name])
+        check(!pending.rowCount,stale,409)
+      }
+      if(action!=='cancel') {
+        check(action==='delete'||typeof input.enabled==='boolean','请选择启用状态。')
+        await db.query(`UPDATE personal_skills SET deleted=$3,enabled=$4,updated_at=now()
+          WHERE owner_id=$1 AND name=$2`,[owner,name,action==='delete',action==='toggle' && input.enabled])
+      }
     }
     await event(db,owner,'skill_'+action,row.generation)
   })

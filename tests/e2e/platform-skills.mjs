@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
 import { issueAdminFile } from '../../apps/admin/src/operations.mjs'
 import { agentSkills } from '../../apps/platform/src/skills.mjs'
+import { migrate } from '../../apps/scheduler/src/deployment.mjs'
 import { employee } from './employee.mjs'
 import { code,spaceCookie } from './platform-access.mjs'
 import { until,withLab } from './platform-lab.mjs'
@@ -86,6 +87,15 @@ async function scenario(lab,browser) {
     await click(d,'申请共享')
     await click(d,'确认申请')
     await button(d,'撤回申请').waitFor({timeout:5000})
+    // Simulate the prior web role's function signature, with an existing
+    // submission in place when the current migration is applied again.
+    const pending=(await list(a)).find(s=>s.name===sample.name).requestId
+    await pool.query(`CREATE FUNCTION public.withdraw_skill_request(uuid,text) RETURNS boolean
+      LANGUAGE sql AS $$ SELECT false $$;
+      GRANT EXECUTE ON FUNCTION public.withdraw_skill_request(uuid,text) TO wt_web`)
+    await migrate(pool,cfg)
+    assert.equal((await pool.query("SELECT to_regprocedure('public.withdraw_skill_request(uuid,text)') AS old")).rows[0].old,null)
+    assert.equal((await list(a)).find(s=>s.name===sample.name).requestId,pending)
     await click(d,'编辑')
     await d.getByLabel('技能内容').fill('仅本人可见的第二版')
     await click(d,'保存')
@@ -106,6 +116,7 @@ async function scenario(lab,browser) {
     assert.equal((await list(b)).find(s=>s.name===sample.name).content,'乙的私人复核版')
     assert.equal((await list(a)).find(s=>s.name===sample.name).content,'仅本人可见的第二版')
     await nativeMenu(a,'my-check',sample.description)
+    await staleWithdrawal(a)
     console.log('Ownership, reserved commands, cross-origin checks, simultaneous names and revision conflicts passed')
     await publication(lab,browser,a,b,sample)
     await history(a)
@@ -116,6 +127,42 @@ async function scenario(lab,browser) {
     await snap(a,'failure').catch(()=>{})
     throw error
   }
+}
+
+async function staleWithdrawal(page) {
+  const name='my-repeat'
+  const save={action:'save',name,title:'核对申请',description:'重复提交',content:'测试'}
+  const share=revision=>settings(page,{action:'share',name,revision})
+  const own=async()=>(await list(page)).find(s=>s.name===name)
+  const cancel=requestId=>({action:'cancel',name,requestId,revision:2})
+  await settings(page,save)
+  await share(1)
+  await settings(page,{...save,revision:1,content:'第二版'})
+  const first=await own()
+  assert.equal(first.pending,1)
+  assert.equal(first.revision,2)
+  await settings(page,cancel(first.requestId))
+  await share(2)
+  const second=await own()
+  await settings(page,cancel(first.requestId),409)
+  await settings(page,cancel(undefined),409)
+  assert.equal((await own()).requestId,second.requestId)
+  const d=modal(page)
+  await click(page,'技能库')
+  await click(d,'查看 核对申请 · 我的技能 /my-repeat')
+  await button(d,'撤回申请').waitFor()
+  await settings(page,cancel(second.requestId))
+  await share(2)
+  const latest=await own()
+  assert.notEqual(second.requestId,latest.requestId)
+  await click(d,'撤回申请')
+  await d.getByText('审核申请已变化',{exact:false}).waitFor()
+  await click(d,'关闭技能库')
+  await settings(page,{...cancel(second.requestId),action:'delete'},409)
+  assert.equal((await own()).requestId,latest.requestId)
+  await settings(page,{...cancel(latest.requestId),action:'delete'})
+  assert(!await own())
+  console.log('Stale withdrawals and deletes cannot affect a different or resubmitted revision.')
 }
 
 async function publication(lab,browser,a,b,sample) {
@@ -133,6 +180,7 @@ async function publication(lab,browser,a,b,sample) {
     assert.equal(result.reviews.length,1)
     assert(!JSON.stringify(result).includes('仅本人可见'))
     const id=result.reviews[0].id
+    assert.equal((await list(a)).find(s=>s.name===sample.name).requestId,id)
     await settings(page,{id,decision:'approve',audience:[]},400,'/api/review')
     await click(page,'审核发布')
     await dialog.getByText(sample.content).waitFor()
@@ -141,6 +189,7 @@ async function publication(lab,browser,a,b,sample) {
     await snap(page,'review')
     await click(dialog,'确认发布')
     await button(page,'查看与下架').waitFor()
+    await settings(a,{action:'cancel',name:sample.name,revision:2,requestId:id},409)
     const command='team-check'
     assert(!(await list(a)).some(s=>s.name===command))
     assert.equal((await list(b)).find(s=>s.name===command).content,sample.content)
@@ -148,6 +197,16 @@ async function publication(lab,browser,a,b,sample) {
     const user=await row('sales-bb')
     assert.equal((await agentSkills(pool,user,command)).skill.content,sample.content)
     await nativeMenu(b,command,sample.description)
+    const d=modal(b)
+    const entry=sample.title+' · 团队共享 /'+command
+    const changed=async()=>{
+      await d.getByText('可用范围或版本已变更',{exact:false}).waitFor()
+      assert.equal((await draft(b).innerText()).trim(),'保留已有草稿')
+      assert.equal(await d.locator('pre').count(),0)
+    }
+    await type(b,'保留已有草稿')
+    await click(b,'技能库')
+    await button(d,'查看 '+entry).waitFor()
     await page.setViewportSize({width:375,height:812})
     await snap(page,'mobile-admin')
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
@@ -156,8 +215,12 @@ async function publication(lab,browser,a,b,sample) {
     await dialog.waitFor({state:'hidden'})
     assert(!(await list(b)).some(s=>s.name===command))
     await assert.rejects(agentSkills(pool,user,command),{status:404})
+    await click(d,'查看 '+entry)
+    await changed()
+    await click(d,'关闭技能库')
     await settings(a,{action:'share',name:sample.name,revision:2})
-    await settings(a,{action:'cancel',name:sample.name,revision:2})
+    const requestId=(await list(a)).find(s=>s.name===sample.name).requestId
+    await settings(a,{action:'cancel',name:sample.name,revision:2,requestId})
     assert.equal((await page.evaluate(async()=>(await (await fetch('/api/overview')).json()).reviews)).length,0)
     console.log('An explicitly selected employee received only the submitted revision. Withdrawal and unpublish passed')
     await page.setViewportSize({width:1440,height:900})
@@ -181,10 +244,26 @@ async function publication(lab,browser,a,b,sample) {
     await click(dialog,'确认发布')
     await button(page,'查看与下架').waitFor()
     assert.equal((await agentSkills(pool,user,command)).skill.content,'仅本人可见的第二版')
+    await click(b,'技能库')
+    await click(d,'查看 '+entry)
+    await d.getByText('仅本人可见的第二版',{exact:true}).waitFor()
+    // Even an identical command and revision must not reuse a different publication.
+    const publication=(await list(b)).find(s=>s.name===command).publication
+    await settings(page,{id:publication,decision:'revoke'},200,'/api/review')
+    await settings(a,{action:'share',name:sample.name,revision:2})
+    const replacement=(await list(a)).find(s=>s.name===sample.name).requestId
+    await settings(page,{id:replacement,decision:'approve',audience:{department:'销售部'}},200,'/api/review')
+    await click(d,'使用 '+entry)
+    await changed()
+    await click(d,'查看 '+entry)
+    await d.getByText('仅本人可见的第二版',{exact:true}).waitFor()
     assert(!(await list(a)).some(s=>s.name===command))
     await assign('sales-aa','销售部')
     assert((await list(a)).some(s=>s.name===command))
     await assign('sales-bb','运营部')
+    await click(d,'使用 '+entry)
+    await changed()
+    await click(d,'关闭技能库')
     await assert.rejects(agentSkills(pool,user,command),{status:404})
     assert(!(await list(b)).some(s=>s.name===command))
     assert(!(await agentSkills(pool,user)).skills.some(s=>s.name===command))

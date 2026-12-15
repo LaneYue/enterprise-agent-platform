@@ -77,7 +77,7 @@ export function openLibrary(insert) {
   async function catalog() {
     const {skills,sources}=await request()
     const tables=sources.map(source=>({
-      name:source.name,title:source.title,source:'dataset',enabled:true,
+      name:source.name,title:source.title,source:'dataset',enabled:true,revision:source.revision,
       category:'只读 · 第 '+source.revision+' 版 · '+source.count+' 行',description:source.description,
       content:'可用字段\n'+source.fields.join('、')+'\n\n使用后，Agent 会在当前工作区生成 Excel 副本，原表保持不变。',
       prefix:'请使用企业数据表「'+source.title+'」（'+source.name+' 第 '+source.revision+' 版），',
@@ -109,10 +109,22 @@ export function openLibrary(insert) {
     notice.textContent=message
   })
   const label=item=>item.title+(['team','personal'].includes(item.source)?' · '+sources[item.source]+' /'+item.name:'')
+  const current=(item,run)=>act(async()=>{
+    data=await catalog()
+    const fresh=data.find(entry=>entry.source===item.source && entry.name===item.name)
+    if(!fresh || fresh.enabled!==item.enabled || fresh.revision!==item.revision || fresh.publication!==item.publication) {
+      if(tab==='dataset' && !data.some(entry=>entry.source==='dataset')) tab='all'
+      list()
+      notice.textContent='可用范围或版本已变更，列表已刷新。请重新选择，原草稿已保留。'
+      return
+    }
+    run(fresh)
+  })
   const use=item=>{
-    const action=button('使用',()=>{
-      try {insert(item.source==='dataset'?{...item,name:'wt-analysis'}:item);close()} catch(error) {notice.textContent=error.message}
-    },'wt-use')
+    const action=button('使用',()=>current(item,fresh=>{
+      insert(fresh.source==='dataset'?{...fresh,name:'wt-analysis'}:fresh)
+      dialog.close()
+    }),'wt-use')
     action.disabled=!item.enabled
     action.setAttribute('aria-label','使用 '+label(item))
     action.title='插入到对话框，发送前可继续编辑'
@@ -133,7 +145,7 @@ export function openLibrary(insert) {
         [item.title,item.name,item.category,item.description].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
       for (const item of options) {
         const li=create('li')
-        const open=button('',()=>detail(item),'wt-summary')
+        const open=button('',()=>current(item,detail),'wt-summary')
         open.setAttribute('aria-label','查看 '+label(item))
         open.append(line(create('b',item.title),create('small',state(item))),
           create('span',item.description))
@@ -167,7 +179,7 @@ export function openLibrary(insert) {
       actions.append(button('编辑',()=>edit(item)),button('版本记录',()=>versions(item)),
         button(item.enabled?'停用':'启用',()=>change({...identity(item),action:'toggle',enabled:!item.enabled},
           item.enabled?'个人技能已停用。':'个人技能已启用。')))
-      if(item.pending) actions.append(button('撤回申请',()=>change({...identity(item),action:'cancel'},'申请已撤回。')))
+      if(item.pending) actions.append(button('撤回申请',()=>change({...identity(item),action:'cancel',requestId:item.requestId},'申请已撤回。')))
       else if(item.enabled && item.published!==item.revision) actions.append(button('申请共享',()=>confirmAction(item,'share')))
       actions.append(button('删除',()=>confirmAction(item,'delete'),'wt-warn'))
     }
@@ -183,7 +195,7 @@ export function openLibrary(insert) {
       '管理员会看到这版技能的标题、说明和正文。发布后，获授权的同事可以阅读和调用。请先移除密码、客户信息和个人数据。':
       '删除会停用个人技能并撤回待审核申请。已发布的版本需由管理员下架。历史版本保留在本人账号中。'),
       line(button('取消',()=>detail(item)),button(action==='share'?'确认申请':'确认删除',()=>
-        change({...identity(item),action},action==='share'?'已提交共享申请。':'已删除个人技能。'),action==='share'?'wt-solid':'wt-warn')))
+        change({...identity(item),action,requestId:item.requestId},action==='share'?'已提交共享申请。':'已删除个人技能。'),action==='share'?'wt-solid':'wt-warn')))
   }
   function versions(item) {
     act(async()=>{
