@@ -91,7 +91,11 @@ export async function dataCatalog(pool) {
   const {rows}=await pool.query(`SELECT v.name,v.title,v.description,v.revision,v.fields,
     jsonb_array_length(v.records) AS count,
     ARRAY(SELECT e.login FROM data_grants g JOIN employees e ON e.id=g.owner_id
-      WHERE g.name=v.name AND g.revision=v.revision ORDER BY e.login) AS readers
+      WHERE g.name=v.name AND g.revision=v.revision ORDER BY e.login) AS readers,
+    ARRAY(SELECT jsonb_build_object('login',e.login,'source',g.source)
+      FROM effective_grants g JOIN employees e ON e.id=g.owner_id
+      WHERE g.kind='data' AND g.resource=v.name AND g.revision=v.revision AND g.scope_kind<>'person'
+      ORDER BY e.login,g.source) AS inherited
     FROM data_views v ORDER BY v.name`)
   return rows
 }
@@ -107,7 +111,8 @@ export function setDataAccess(pool,{login,name,revision,enabled}) {
     const result=enabled?
       await db.query('INSERT INTO data_grants(owner_id,name,revision) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING',[person.id,name,revision]):
       await db.query('DELETE FROM data_grants WHERE owner_id=$1 AND name=$2 AND revision=$3',[person.id,name,revision])
-    if(result.rowCount) await db.query('INSERT INTO activity(owner_id,kind,resource) VALUES($1,$2,$3)',
+    if(result.rowCount) await db.query(`INSERT INTO activity(owner_id,kind,resource,actor,source,outcome)
+      VALUES($1,$2,$3,'admin','个人直授','success')`,
       [person.id,enabled?'data_granted':'data_revoked',name+'@'+revision])
     return {ok:true}
   })

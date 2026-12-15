@@ -2,8 +2,17 @@
 // native editor routes and model tools. Only an explicit pilot opts in.
 export function apply(ctx) {
   if (process.platform === 'linux' && process.env.WORKTHINK_MANAGED === '1') {
+    // Conversations remember the model they used. Never implicitly forward
+    // the history of a retired workthink route to the new default provider.
+    ctx.inject(['llm'],fork=>{
+      fork.on('agent/pre-step',async({modelSelection:{provider,model}},next)=>{
+        if(/^wt-[a-f0-9-]{36}$/.test(provider)&&!await fork.llm.isModelInCatalog(provider,model))
+          throw new Error('原模型已不可用。请重新选择已获授权的模型，或新建会话。')
+        return next()
+      })
+    })
     ctx.inject(['skills','tools'],async fork=>{
-      const { provider }=await import('./skills.js')
+      const { provider,bindDiscovery }=await import('./skills.js')
       const { requestSkills }=await import('./runtime.js')
       const { registerDataBridge }=await import('./data.js')
       // DSH 0.3 caches slash completions per session. The plugin change
@@ -11,10 +20,7 @@ export function apply(ctx) {
       fork.skills.registerProvider(control=>{
         const sync=registerDataBridge(fork,control.signal)
         const registry=provider(control,requestSkills,()=>fork.emit('plugin-manager/changed',{reason:'plugin'}),sync)
-        fork.on('agent/pre-step',async({signal},next)=>{
-          await registry.beforeStep(signal)
-          return next()
-        })
+        bindDiscovery(fork,registry)
         return registry
       })
     })
