@@ -6,6 +6,8 @@ import { homedir } from 'node:os'
 import { pipeline } from 'node:stream/promises'
 import { digest } from '../../platform/src/shared.mjs'
 import { UsageTap, reserveUsage, finishUsage } from './usage.mjs'
+import { checkedReply } from './model-response.mjs'
+import { resolveManaged, providerHeaders } from './providers.mjs'
 
 const destination = 'https://api.deepseek.com/anthropic/v1/messages'
 const portFile = cfg => join(cfg.state,'model-port')
@@ -28,19 +30,32 @@ export async function readModelKey(cfg,source) {
 
 // The host holds the provider key. A personal container only receives a
 // revocable grant for its workspace, with no access to provider management.
-export async function authorizeModel(cfg,pool,access,withIdentity=false) {
+export async function authorizeModel(cfg,pool,access,withIdentity=false,request) {
   const match = /^wt_([a-f0-9-]{36})_([a-zA-Z0-9_-]{43})$/.exec(access ?? '')
   if (!match) return
   let grant
   try { grant = JSON.parse(await readFile(grantFile(cfg,match[1]),'utf8')) }
   catch { return }
   if (grant.hash !== digest(access)) return
+  const current=async()=>{
+    try {
+      const latest=JSON.parse(await readFile(grantFile(cfg,match[1]),'utf8'))
+      return latest.hash===grant.hash
+    } catch {return false}
+  }
   const {rowCount,rows} = await pool.query(`SELECT w.generation FROM workspaces w JOIN employees e ON e.id=w.owner_id
     WHERE w.id=$1 AND w.owner_id=$2 AND w.volume_id=$3 AND e.enabled AND w.state='ready'
     AND w.provisioned`,[match[1],grant.owner,grant.volume])
   if (!rowCount) return
+  if(grant.source==='managed') {
+    if(!withIdentity||!request?.binding)return
+    const route=await resolveManaged(cfg,pool,grant,request)
+    if(!route)return
+    return {...route,current,owner:grant.owner,workspace:match[1],generation:rows[0].generation}
+  }
+  if(request?.binding)return
   const key=await readModelKey(cfg,grant.source)
-  return withIdentity ? {key,owner:grant.owner,workspace:match[1],generation:rows[0].generation} : key
+  return withIdentity ? {key,current,owner:grant.owner,workspace:match[1],generation:rows[0].generation} : key
 }
 
 function reject(res,status,message) {
@@ -59,14 +74,20 @@ export function modelRelay(authorize,send=fetch,pool) {
         res.writeHead(200,{'content-type':'text/plain','cache-control':'no-store'})
         return res.end('workthink-model-relay')
       }
-      if (req.method!=='POST' || req.url!=='/anthropic/v1/messages' || req.headers.origin ||
+      // The native pi-ai Messages transport appends its beta marker. Only
+      // accept that fixed suffix; never proxy arbitrary request parameters.
+      const custom=/^\/provider\/([a-f0-9-]{36})\/v1\/(messages(?:\?beta=true)?|chat\/completions)$/.exec(req.url)
+      const openai=custom?.[2]==='chat/completions'
+      const protocol=openai?'openai-completions':'anthropic-messages'
+      if (req.method!=='POST' || (req.url!=='/anthropic/v1/messages'&&!(pool&&custom)) || req.headers.origin ||
           req.headers['content-type']?.split(';')[0] !== 'application/json') {
         return reject(res,404,'此入口只接受工作区的模型对话请求。')
       }
       let body=req
       let payload
+      const access=openai?req.headers.authorization?.match(/^Bearer (\S+)$/i)?.[1]:req.headers['x-api-key']
       if (pool) {
-        if (!/^wt_[a-f0-9-]{36}_[a-zA-Z0-9_-]{43}$/.test(req.headers['x-api-key']??'')) {
+        if (!/^wt_[a-f0-9-]{36}_[a-zA-Z0-9_-]{43}$/.test(access??'')) {
           return reject(res,403,'当前工作区未获模型访问授权。')
         }
         const chunks=[]
@@ -79,20 +100,34 @@ export function modelRelay(authorize,send=fetch,pool) {
         body=Buffer.concat(chunks)
         try { payload=JSON.parse(body.toString('utf8')) }
         catch { return reject(res,400,'模型请求格式错误。') }
+        if(typeof payload?.model!=='string'||!Array.isArray(payload.messages))
+          return reject(res,400,'请提供模型和对话内容。')
       }
-      const identity = await authorize(req.headers['x-api-key'])
-      if (!identity) return reject(res,403,'当前工作区未获模型访问授权。')
+      const identity = await authorize(access,{binding:custom?.[1],model:payload?.model,protocol})
+      if (!identity || (custom&&!identity.provider)) return reject(res,403,'当前模型不可用或授权已变化，请联系管理员。')
       const key=pool ? identity.key : identity
       if (pool) {
+        if(!openai&&payload.max_completion_tokens!==undefined) return reject(res,400,'输出上限字段无效。')
+        if(custom) {
+          const max=identity.profile.maxTokens
+          if(payload.max_tokens===undefined&&payload.max_completion_tokens===undefined) payload.max_tokens=max
+          if(openai&&payload.stream===true) payload.stream_options={include_usage:true}
+        }
+        // Validate and forward the same parsed object, including its model ID.
+        body=Buffer.from(JSON.stringify(payload))
         usage=await reserveUsage(pool,identity,payload)
         if (usage.denied) return reject(res,usage.denied,usage.message)
+        // The employee budget lock can queue us behind another request.
+        // A revoked or replaced grant must not survive that wait.
+        if (identity.current&&!await identity.current()){
+          status=403
+          return reject(res,status,'模型授权已撤销或更换，请重新选择模型。')
+        }
+        if(controller.signal.aborted){status=499;return}
       }
-      const headers = {
-        'content-type':'application/json',accept:'text/event-stream',
-        'anthropic-version':'2023-06-01','x-api-key':key,
-      }
-      if (req.headers['anthropic-beta']) headers['anthropic-beta']=req.headers['anthropic-beta']
-      const upstream = await send(destination,{
+      const headers=providerHeaders(protocol,key,payload?.stream!==false)
+      if (!openai&&req.headers['anthropic-beta']) headers['anthropic-beta']=req.headers['anthropic-beta']
+      const upstream = await send(identity.url??destination,{
         method:'POST',headers,body,duplex:'half',redirect:'error',
         signal:AbortSignal.any([controller.signal,AbortSignal.timeout(600000)]),
       })
@@ -104,12 +139,21 @@ export function modelRelay(authorize,send=fetch,pool) {
         const messages = {400:'请求参数有误',401:'密钥未通过验证',402:'账户余额不足',
           403:'模型访问被拒绝',429:'请求频率超限'}
         return reject(res,upstream.ok ? 502 : upstream.status,
-          'DeepSeek ' + (messages[upstream.status] ?? '请求失败') + ' (HTTP ' + upstream.status + ')')
+          '模型服务' + (messages[upstream.status] ?? '请求失败') + ' (HTTP ' + upstream.status + ')')
       }
-      res.writeHead(200,{'content-type':upstream.headers.get('content-type') ?? 'text/event-stream',
-        'cache-control':'no-store'})
-      tap=new UsageTap(upstream.headers.get('content-type')?.includes('text/event-stream') ?? true)
-      await pipeline(upstream.body,tap,res,{signal:controller.signal})
+      const streaming=upstream.headers.get('content-type')?.toLowerCase().includes('text/event-stream')??payload?.stream!==false
+      const source=pool?checkedReply(upstream.body,streaming,key):upstream.body
+      tap=new UsageTap(streaming,protocol)
+      // Write headers lazily, so even a provider error wrapped in HTTP 200
+      // can be reported without forwarding an untrusted body.
+      res.setHeader('content-type',streaming?'text/event-stream':'application/json')
+      res.setHeader('cache-control','no-store')
+      if(pool) {
+        const first=await source.next()
+        if(first.done)return reject(res,502,'模型服务未返回有效内容。')
+        tap.write(first.value)
+      }
+      await pipeline(source,tap,res,{signal:controller.signal})
     } catch { reject(res,502,'模型服务连接失败，请检查本机代理与宿主凭据。') }
     finally {
       if (usage?.id) await finishUsage(pool,usage,status,tap?.totals()).catch(()=>console.error('Usage settlement failed',usage.id))
@@ -145,7 +189,7 @@ export async function reserveRelayPort(cfg) {
 export async function startRelay(cfg,pool) {
   const port=await relayPort(cfg)
   if (!port) return
-  const server = modelRelay(access=>authorizeModel(cfg,pool,access,true),fetch,pool)
+  const server = modelRelay((access,request)=>authorizeModel(cfg,pool,access,true,request),fetch,pool)
   server.listen(port,'127.0.0.1')
   await once(server,'listening')
   return server

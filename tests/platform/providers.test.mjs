@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { Readable } from 'node:stream'
+import { token } from '../../apps/platform/src/shared.mjs'
+import { openSecret,seal } from '../../apps/platform/src/vault.mjs'
+import { UsageTap,reserveUsage } from '../../apps/scheduler/src/usage.mjs'
+import { checkedReply } from '../../apps/scheduler/src/model-response.mjs'
+import { validateProvider,probeProvider,upstreamURL,selectionFor } from '../../apps/scheduler/src/providers.mjs'
+
+const profile={label:'模拟模型',protocol:'openai-completions',endpoint:'https://example.invalid/v1/',
+  defaultModel:'report/v2',models:[{id:'report/v2',name:'报表',contextWindow:65536,maxTokens:4096,prices:[10,100,300]}]}
+const validate=overrides=>validateProvider({...profile,...overrides})
+const model=overrides=>({models:[{...profile.models[0],...overrides}]})
+
+test('managed model configuration separates identifiers, destination, protocol and price',async()=>{
+  const url=upstreamURL(validate())
+  assert.equal(url,'https://example.invalid/v1/chat/completions')
+  assert.equal(upstreamURL(validate({protocol:'anthropic-messages'})),'https://example.invalid/v1/messages')
+  assert.equal(upstreamURL(validate({endpoint:'http://127.0.0.1:8082',protocol:'anthropic-messages'})),'http://127.0.0.1:8082/v1/messages')
+  for(const endpoint of ['https://user@example.invalid','https://example.invalid?token=x','https://example.invalid/#x',
+    'http://example.invalid/v1','file:///etc','http://127.0.0.1:81','https://example.invalid/v1/messages',
+    'https://example.invalid/chat/completions','https://example.invalid/\\evil','https://example.invalid/other target'])
+    assert.throws(()=>validate({endpoint}),{status:400})
+  for(const item of [{defaultModel:'missing'},{models:[...profile.models,...profile.models]},model({contextWindow:512}),
+    model({prices:[0.1,1,2]}),model({prices:[1,2,-3]}),model({id:'unexpected\n'}),{protocol:'other'},model({maxTokens:0})])
+    assert.throws(()=>validate(item),{status:400})
+  const key=token()
+  const fail=async()=>new Response(JSON.stringify({error:{message:key}}),{status:200})
+  await assert.rejects(probeProvider(validate(),key,fail),err=>err.status===502&&!err.message.includes(key))
+  const post=async(target,options)=>{
+    assert.equal(target,url)
+    assert.equal(options.redirect,'error')
+    assert.equal(options.headers.authorization,'Bearer '+key)
+    const input=JSON.parse(options.body)
+    assert.equal(input.model,profile.defaultModel)
+    assert.equal(input.stream,false)
+    assert(!options.body.includes(key))
+    return new Response(JSON.stringify({choices:[{message:{role:'assistant',content:'OK'}}]}))
+  }
+  await probeProvider(validate(),key,post)
+})
+
+test('an employee default must be explicitly granted, available and unique',async()=>{
+  const options=['a','b'].map(binding=>({...profile,binding,enabled:true,configured:true}))
+  const catalog={query:async()=>({rows:options})}
+  const a='a/report/v2',b='b/report/v2'
+  const receive=(models,preferred)=>selectionFor(catalog,{models,preferred})
+  await assert.rejects(receive([a],b),{status:400})
+  await assert.rejects(receive([a,a],a),{status:409})
+  const result=await receive([b,a],b)
+  assert.equal(result.preferred,b)
+  assert.equal(result.routes.length,2)
+  assert(!JSON.stringify(result).includes('example.invalid'))
+  options[1].enabled=false
+  await assert.rejects(receive([b,a],b),{status:409})
+  options[0].configured=false
+  await assert.rejects(receive([a],a),{status:409})
+})
+
+test('sealed secrets are bound to deployment, integration type and identity',()=>{
+  const key=token(),secret=token()
+  const encrypted=seal(key,'model:a',secret)
+  assert(!encrypted.includes(secret))
+  assert.notEqual(seal(key,'model:a',secret),encrypted)
+  assert.equal(openSecret(key,'model:a',encrypted),secret)
+  assert.throws(()=>openSecret(key,'model:b',encrypted))
+  assert.throws(()=>openSecret(key,'mcp:a',encrypted))
+  assert.throws(()=>openSecret(token(),'model:a',encrypted))
+  assert.throws(()=>openSecret(key,'model:a',encrypted.slice(2)))
+})
+
+async function charge(body,protocol='openai-completions',streaming=true) {
+  const tap=new UsageTap(streaming,protocol)
+  for await(const part of Readable.from(body).pipe(tap))assert(part)
+  return tap.totals()
+}
+const split=raw=>Array.from(Buffer.from(raw),n=>Buffer.from([n]))
+const frames=items=>split(items.map(item=>'data: '+(typeof item==='string'?item:JSON.stringify(item))+'\r\n\r\n').join(''))
+test('Chat Completions streaming charges only final totals and leaves missing or partial usage unresolved',async()=>{
+  const usage={prompt_tokens:42,completion_tokens:7,prompt_tokens_details:{cached_tokens:11}}
+  const data={choices:[],usage}
+  const answer={input:31,cached:11,output:7}
+  assert.deepEqual(await charge(frames([data,data,'[DONE]'])),answer)
+  assert.deepEqual(await charge(split(JSON.stringify(data)),'openai-completions',false),answer)
+  for(const list of [[data],[{choices:[]},'[DONE]'],[{usage:{...usage,prompt_tokens:10}},'[DONE]'],
+    [{usage:{prompt_tokens:77}},'[DONE]'],[data,{error:{message:'on hold'}},'[DONE]']])
+    assert.equal(await charge(frames(list)),undefined)
+  const args={model:'deepseek-flash',max_tokens:4}
+  for(const values of [{max_tokens:null},{max_tokens:-1},{max_tokens:1.5},{max_tokens:99999999},{n:2},{max_completion_tokens:4}])
+    assert.equal((await reserveUsage(null,{}, {...args,...values})).denied,400)
+})
+test('Messages initial output zero cannot settle a response missing final output usage',async()=>{
+  const start={type:'message_start',message:{usage:{input_tokens:13,output_tokens:0}}}
+  const delta={type:'content_block_delta',delta:{text:'已计算'}}
+  const stop={type:'message_stop'}
+  const usage={type:'message_delta',usage:{output_tokens:4}}
+  const cost=items=>charge(frames(items),'anthropic-messages')
+  assert.equal(await cost([start,delta,stop]),undefined)
+  assert.equal(await cost([start,delta,usage]),undefined)
+  assert.deepEqual(await cost([start,delta,usage,stop]),{input:13,output:4,cached:0})
+})
+
+test('provider JSON and SSE errors, split secrets and auxiliary headers stay outside employee responses',async()=>{
+  const key='sk-'+token()
+  const collect=async(text,streaming=true)=>{
+    const chunks=[]
+    try {
+      for await(const b of checkedReply(split(text),streaming,key))chunks.push(b)
+      return Buffer.concat(chunks).toString()
+    } finally {assert(!Buffer.concat(chunks).toString().includes(key))}
+  }
+  const raw=JSON.stringify({error:{message:'failed: '+key}})
+  await assert.rejects(collect(raw,false),/异常响应/)
+  await assert.rejects(collect('data: '+raw+'\n\n'),/异常响应/)
+  await assert.rejects(collect('event: error\ndata: {"message":"private"}\r\n\r\n'),/异常响应/)
+  await assert.rejects(collect(JSON.stringify({choices:[{text:key}]}).replace('sk-','\\u0073k-'),false),/异常响应/)
+  await assert.rejects(collect('data: {"choices":[]}\n\ndata: {"error":"oops"}\n\n'),/异常响应/)
+  assert.equal(await collect('id: '+key+'\n: auxiliary '+key+'\n\ndata: {"text":"市区合计"}\n\ndata: [DONE]\n\n'),
+    'data: {"text":"市区合计"}\n\ndata: [DONE]\n\n')
+})
