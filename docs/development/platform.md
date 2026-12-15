@@ -54,7 +54,7 @@ npm run platform -- model demo local-dsh --restart
 
 | 命令 | 效果 |
 |---|---|
-| `npm run platform -- build` | 构建 `workthink-managed:stage2` 和 `workthink-control:stage2`，不替换正在使用的个人容器 |
+| `npm run platform -- build` | 构建 `workthink-managed:stage2.1` 和 `workthink-control:stage2.1`，不替换正在使用的个人容器 |
 | `npm run platform -- up` | 构建镜像，启动数据库，初始化或复核表结构，启动网关，检查本机可达性并启动调度器 |
 | `npm run platform -- up --no-build` | 使用已构建的镜像启动或恢复。调度器已在线时复用它 |
 | `npm run platform -- restart-scheduler` | 更新宿主调度器代码后，只重启调度器。现有容器、网关、数据库和登录保持运行 |
@@ -87,13 +87,14 @@ npm run platform -- invite trial-01
 | [宿主调度器](../../apps/scheduler/src/worker.mjs) | 后台 Node 进程持有部署级 PostgreSQL 锁。它通过本机 Docker CLI 启停个人环境。只有调度器能登记卷并发布实例地址 |
 | [个人环境](../../apps/scheduler/src/docker.mjs) | 每人一个专属桥接网络、一个容器和一个命名卷。普通用户运行，根文件系统只读，默认 2 个 CPU、2 GiB 内存、512 个进程，不向宿主发布个人端口 |
 | [原生工作台](../../plugins/office-ui/client.js) | 沿用 DSH 原生页面、办公示例和侧栏。托管环境通过原生扩展位增加退出、重连及交付卡片下载 |
-| [文件存档](../../apps/platform/src/files.mjs) | PostgreSQL 保存原件和每次交付时的不可变副本。按归属及版本核验下载。旧版交付卡片没有快照时仍按原会话检查当前文件 |
+| [文件存档](../../apps/platform/src/files.mjs) | PostgreSQL 保存原件和每次交付时的不可变副本。按归属和完整批次下载。同名交付按采集顺序重试。无快照的旧卡片请核对工作文件后重新发布 |
 | [管理后台](../../apps/admin/src/server.mjs) | 由宿主调度器启动的独立回环站点，管理身份和员工会话分开 |
 
 `.local/platform/<stack>/deployment.json` 包含本次部署的数据库及内部账号派生密钥。密钥、PostgreSQL 元数据卷和各员工的个人卷需要一并保护和备份。个人卷挂在 `/home/workthink`，包含 DSH 数据、个人文件、默认虚拟环境和安装的命令行工具。不要向个人容器挂载宿主目录、公司共享凭据或 Docker 套接字。容器里的第三方包能读写本人的可访问资料。
 
 ## 登录与恢复
 
+- 如果 Docker 巡检暂时失败，平台撤下路由并保留运行名额。后续巡检核对原容器、启动时间、卷和私网后恢复路由。停用账号后即使马上恢复，也会先完成原进程的停止。
 - 登录凭据由平台核验，浏览器持有 `HttpOnly`、`SameSite=Strict` 的主机专用 Cookie。平台会话最长 12 小时。平台密码不进入 DSH。调度器在第一次创建个人环境时完成内部管理员初始化，以普通员工身份核验会话列表。
 - `POST /platform/workspace/ensure` 只接受空对象，从登录会话定位工作区。并发进入通过数据库行锁合并为一次启动。`GET /platform/workspace` 仅读取状态。调度器最多并行启动三个个人环境，启动期间续租，进程重启可接手到期的启动请求。
 - 工作区就绪后，浏览器用 45 秒内有效的一次性表单凭据完成跨来源切换。网关按登录会话、工作区和启动代次维护内部 Cookie。它验证 HTTP 与 WebSocket 的来源及登录状态，重新建立上游身份，拒绝外部建号、内部管理和配对入口。禁用、过期或代次变化会使旧连接失效。
@@ -128,6 +129,8 @@ npm run platform -- upgrade
 ```
 
 若需回到旧容器和网关镜像，先保存并结束任务，再执行 `npm run platform -- rollback <升级备份编号>`。回退保留升级后新增的文件和数据库记录，宿主调度器仍使用当前源码。保留旧镜像、旧容器和对应的备份目录。若需要恢复到备份时点，另用新部署执行 `restore`，不要覆盖原卷。
+
+升级改名或回退中断时，可以用同一备份编号继续回退。命令根据原容器 ID 识别尚未改名、已改名和已恢复的工作区，核对元数据卷后按需启动数据库。若归属不符，请保留现场并核对部署。运行 `node tests/e2e/platform-interruption.mjs` 可在独立测试项目复测巡检超时、停用后快速恢复、两次改名间的中断和数据库停机。
 
 ## 故障处理
 

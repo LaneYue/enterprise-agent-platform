@@ -109,7 +109,7 @@ export async function setEnabled(pool, login, enabled) {
     if (!enabled) {
       await db.query('UPDATE login_sessions SET revoked_at=now() WHERE owner_id=$1 AND revoked_at IS NULL', [user.id])
       await db.query(`UPDATE workspaces SET address=NULL, state='failed', failure='disabled', lease_until=NULL,
-        updated_at=now() WHERE owner_id=$1 AND state NOT IN ('new','stopped')`, [user.id])
+        updated_at=now() WHERE owner_id=$1 AND (volume_registered OR state IN ('queued','starting'))`, [user.id])
     }
     await event(db,user.id,enabled ? 'enabled':'disabled')
   })
@@ -133,8 +133,8 @@ export async function stopStack(cfg, pool) {
   const host = new RuntimeHost(cfg)
   const {rows} = await pool.query('SELECT * FROM workspaces WHERE volume_registered')
   for (const row of rows) await host.stop(row)
-  await pool.query(`UPDATE workspaces SET state='stopped',address=NULL,lease_until=NULL,updated_at=now()
-    WHERE state IN ('queued','starting','ready')`)
+  await pool.query(`UPDATE workspaces SET state='stopped',address=NULL,lease_until=NULL,failure=NULL,updated_at=now()
+    WHERE state IN ('queued','starting','ready') OR failure IN ('runtime_check','disabled')`)
 }
 
 async function main([action, arg, source, option]) {
