@@ -3,7 +3,7 @@ import json
 from io import BytesIO
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
@@ -48,6 +48,94 @@ class BusinessTest(unittest.TestCase):
         book=load_workbook(path,data_only=False)
         self.addCleanup(book.close)
         return book
+
+    def source_book(self, rows):
+        path=self.home/"原件.xlsx"
+        book=Workbook()
+        for row in rows:
+            book.active.append(row)
+        book.save(path)
+        return path
+
+    def test_validate_identifiers_before_period_filter_and_deduplication(self):
+        rows=[["流水","日期","地区","金额"],["=ROW()","2026-10","南",80],
+              ["=ROW()","2026-11","南",100],[4,"2026-11","北",50]]
+        path=self.source_book(rows)
+        first=("--id","流水","--duplicates","first")
+        args=("report",path,"--period","2026-11",*first)
+        self.assertEqual(self.problem("REVIEW",*args)["review"]["formula"]["rows"],[2,3])
+        self.problem("REVIEW","clean",path,"--duplicates","exact")
+        other=self.file("流水,日期,地区,金额\n5,2026-11,东,40\n")
+        merged=self.problem("REVIEW","merge",other,path,*first)["review"]["formula"]
+        self.assertEqual([(s[1],s[3]) for s in merged["sources"]],[(path.name,2),(path.name,3)])
+        rows[1][0]="#DIV/0!"
+        rows[2][0]=3
+        self.assertEqual(self.problem("REVIEW","clean",self.source_book(rows),*first)["review"]["formula"]["rows"],[2])
+        self.assertFalse(self.out.exists())
+        rows[1][0]=2
+        self.source_book(rows)
+        result=self.execute(*args)
+        self.assertEqual(result["total"],"150.00")
+        self.assertEqual([v[0] for v in list(self.book(result)["计入明细"].values)[1:]],[3,4])
+        _,doc,slides=[entry["path"] for entry in result["files"]]
+        self.assertEqual(Document(doc).tables[0].rows[-1].cells[-1].text,"150.00")
+        self.assertIn("150.00",[s.text for s in Presentation(slides).slides[0].shapes if s.has_text_frame])
+
+    def test_a_refund_alone_cannot_assign_an_income_month(self):
+        header="地区,类型,金额,退款日期\n"
+        refund="南,退款,10,2026-11-01\n"
+        src=self.file(header+"南,收入,100,\n"+refund)
+        args=("report",src,"--refund-period","settled")
+        for flags in [(),("--all-periods",)]:
+            self.assertEqual(self.problem("PERIOD",*args,*flags)["rows"],[2])
+        self.assertEqual(self.problem("REVIEW",*args,"--period","2026-11")["review"]["invalid"]["rows"],[2])
+        self.file(header+refund)
+        result=self.execute(*args,"--formats","xlsx")
+        self.assertEqual((result["period"],result["total"]),("2026-11","-10.00"))
+        self.assertEqual(self.execute(*args,"--period","2026-11","--formats","xlsx")["total"],"-10.00")
+        self.file(header+"南,收入,100,\n")
+        self.assertEqual(self.execute(*args,"--formats","xlsx")["period"],"全部记录")
+
+    def test_ambiguous_positive_refunds_need_a_decision(self):
+        src=self.file("地区,类型,日期,金额,退款日期\n南,收入,2026-11,100,\n南,,2026-11,30,2026-12\n")
+        args=("analyze",src,"--kind","类型","--refund-period","settled","--period","2026-11")
+        self.assertEqual(self.problem("REVIEW",*args)["review"]["transactionKind"]["rows"],[3])
+        result=self.execute(*args,"--invalid","exclude")
+        self.assertEqual((result["total"],result["excluded"]),("100.00",1))
+        self.assertIn("交易类型不明",str(list(self.book(result)["核对清单"].values)))
+
+    def test_currency_sign_is_checked_against_template_and_column(self):
+        template=self.file(json.dumps(dict(organization="测试",title="核算",unit="USD",accent="193052")),"unit.json")
+        for content in ["地区,金额\n南,￥100\n北,10\n","地区,金额,币种\n南,¥100,USD\n北,10,USD\n"]:
+            self.assertEqual(self.problem("CURRENCY","report",self.file(content),"--template",template)["rows"],[2])
+        self.problem("CURRENCY","report",self.file("地区,金额\n南,¥100\n"))
+        src=self.file("地区,金额,币种\n南,￥100,CNY\n北,10,人民币\n")
+        self.assertEqual(self.execute("analyze",src)["total"],"110.00")
+
+    def test_fractional_second_snapshot_preserves_original_month_and_total(self):
+        src=self.source_book([["地区","日期","金额"],["北",datetime(2026,11,3,9,0,1,120000),100],
+                              ["南",datetime(2026,11,4,9,0,1),30]])
+        copy=self.home/"副本.xlsx"
+        materialize(json.loads(convert(BytesIO(src.read_bytes()),"xlsx")),copy)
+        for path in (src,copy):
+            self.assertEqual(self.execute("analyze",path,"--period","2026-11")["total"],"130.00")
+        for fraction in ["1","123","123456"]:
+            self.assertEqual(month("2026-11-30T23:59:59."+fraction),"2026-11")
+        for value in ["24:00:00","23:60:00.3","00:01:60","00:01:02.","23:59:59.1234567"]:
+            self.assertIsNone(month("2026-11-30T"+value))
+
+    def test_text_matches_with_different_types_require_review(self):
+        path=self.source_book([["地区","金额"],["北",100],["北","100"],["北","100"]])
+        summary=self.execute("inspect",path)["input"]
+        self.assertEqual((summary["repeatedRows"],summary["suspectedRows"]),(1,1))
+        self.assertEqual(self.problem("REVIEW","report",path)["review"]["duplicates"]["rows"],[3,4])
+        for cmd in ["clean","analyze"]:
+            result=self.execute(cmd,path,"--duplicates","exact")
+            self.assertEqual(result["excluded"],1)
+            self.assertIn("疑似重复",str(list(self.book(result)["核对清单"].values)))
+        other=self.file("金额,地区\n100,北\n")
+        merged=self.execute("merge",path,other,"--duplicates","exact")
+        self.assertEqual((merged["kept"],merged["excluded"],merged["input"]["suspectedRows"]),(2,2,1))
 
     def test_monthly_review_recovery_and_three_editable_files(self):
         src=self.file("流水,区域,订单日期,退款日期,交易类型,金额\n"

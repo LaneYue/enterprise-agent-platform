@@ -8,6 +8,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+from functools import cached_property
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -39,6 +40,15 @@ def key(value):
     return re.sub(r"\s+", "", text(value)).casefold()
 
 
+def currency_code(value):
+    code = key(value)
+    if code in ("人民币", "元", "rmb"):
+        return "cny"
+    if code in ("日元", "日圆"):
+        return "jpy"
+    return code
+
+
 def number(raw):
     s = text(raw)
     if not re.fullmatch(r"(?:[+-]?[¥￥]?|[¥￥][+-])(?:\d{1,3}(?:[,，]\d{3})+|\d+)(?:\.\d+)?", s):
@@ -58,11 +68,13 @@ def month(value):
     if isinstance(value, (date, datetime)):
         return value.strftime("%Y-%m")
     value = text(value)
-    m = re.fullmatch(r"(\d{4})[-/年](\d{1,2})(?:[-/月](\d{1,2})日?|月)?(?:[ T]\d{2}:\d{2}(?::\d{2})?)?", value)
+    m = re.fullmatch(r"(\d{4})[-/年](\d{1,2})(?:[-/月](\d{1,2})日?|月)?"
+                     r"(?:[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,6})?)?)?", value)
     if not m:
         return None
     try:
-        return date(int(m[1]), int(m[2]), int(m[3] or 1)).strftime("%Y-%m")
+        return datetime(int(m[1]), int(m[2]), int(m[3] or 1),
+                        int(m[4] or 0), int(m[5] or 0), int(m[6] or 0)).strftime("%Y-%m")
     except ValueError:
         return None
 
@@ -88,6 +100,21 @@ class Table:
             raise Issue("COLUMN", "请根据表头明确所用列。", requested=explicit or list(aliases), columns=self.header)
         return None
 
+    @cached_property
+    def duplicates(self):
+        # A text match alone is a reason to review, never to drop a row.
+        seen, typed, matches = {}, {}, {}
+        for n, values in self.rows:
+            label = tuple(map(text, values))
+            exact = (label, tuple(map(type, values)))
+            if exact in typed:
+                matches[n] = ("exact", typed[exact])
+            elif label in seen:
+                matches[n] = ("suspect", seen[label])
+            typed.setdefault(exact, n)
+            seen.setdefault(label, n)
+        return matches
+
     def describe(self):
         source = {"files":[{"file":p.name,"sha256":d,"sheet":s} for p,d,s in self.sources]} if self.sources else {
             "file": self.path.name, "sha256": self.digest, "sheet": self.sheet}
@@ -97,7 +124,8 @@ class Table:
             "columns": [{"name": field, "missing": sum(not text(row[i]) for _, row in self.rows),
                          "formulas": sum((n, i) in self.formulas for n, _ in self.rows)}
                         for i, field in enumerate(self.header)],
-            "repeatedRows": len(self.rows) - len({tuple(text(v) for v in row) for _, row in self.rows}),
+            "repeatedRows": sum(kind == "exact" for kind, _ in self.duplicates.values()),
+            "suspectedRows": sum(kind == "suspect" for kind, _ in self.duplicates.values()),
         }
 
 

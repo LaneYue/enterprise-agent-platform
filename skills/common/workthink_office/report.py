@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .source import Issue, key
+from .source import Issue
 from .analysis import summarize
 
 
@@ -54,15 +54,12 @@ def brief_label(label,n=18):
 class Report:
     def __init__(self,table,options,brand):
         self.brand=brand
-        self.records,self.groups,self.total,self.rules=summarize(table,options)
-        currency=table.column(None, ["币种", "货币", "货币种类", "currency"])
-        if currency is not None:
-            unit = key(brand.unit)
-            code = next(key(r.values[currency]) for r in self.records if r.action=="计入")
-            yuan={"cny", "人民币", "元", "rmb", "¥", "￥"}
-            if unit!=code and not {unit,code}<=yuan:
-                raise Issue("CURRENCY","请使用对应币种的模板单位，不进行自动换汇。",currency=code,unit=unit)
+        self.records,self.groups,self.total,self.rules=summarize(table,options,brand.unit)
         periods=sorted({r.period for r in self.records if r.action=="计入" and r.period})
+        undated=[r.line for r in self.records if r.action=="计入" and not r.period]
+        if periods and undated:
+            raise Issue("PERIOD","部分计入行缺少归属月份，请补齐日期后重新核算。",
+                        periods=periods[:24],count=len(undated),rows=undated[:15])
         self.period=options.period or ("全部记录" if not periods else
             periods[0] if len(periods)==1 else periods[0]+" 至 "+periods[-1])
         if options.command=="report" and len(periods)>1 and not options.all_periods:
