@@ -7,11 +7,17 @@ const create=(tag,value,cls)=>{
   return element
 }
 const pages={
+  home:['管理首页','查看工作区运行情况与本月模型消耗。','员工列表','导入数据表'],
+  providers:['模型供应商','管理接口、模型、密钥与计价方式。'],
+  ledger:['费用明细','按请求核对模型用量、计价和待核对金额。'],
+  groups:['用户组与授权','跨部门管理成员，分配技能、工具与数据表。'],
+  mcp:['MCP 服务','登记企业只读工具，按需向员工开放。'],
+  maintenance:['系统设置','查看平台配置，管理加密备份和独立恢复。'],
   people:['员工与工作区','员工首次进入时，平台会自动创建独立的工作区。','员工列表','导入数据表'],
-  models:['模型用量','按员工管理模型授权和每月预算。','本月明细',''],
+  models:['模型用量','按员工管理模型授权和每月预算。','本月明细','费用明细'],
   resources:['运行资源','按需启动个人容器，空闲时释放计算资源。','个人容器','调整资源策略'],
   publishing:['技能发布','查看员工提交的版本，选择可使用该技能的同事。','团队技能',''],
-  events:['操作记录','按时间查看账号、授权和工作区的最近 100 条记录。','近期操作',''],
+  events:['操作记录','查看登录、管理变更和工具调用记录。'],
 }
 const stateNames={new:'未进入',starting:'启动中',queued:'等待中',ready:'运行中',failed:'异常',stopped:'已停止',
   disabled:'已停用',waiting:'待启用'}
@@ -20,6 +26,13 @@ const eventNames={admin_login:'管理员登录',admin_logout:'管理员退出',i
   skill_save:'保存个人技能',skill_restore:'恢复技能版本',skill_toggle:'更新技能状态',skill_delete:'删除个人技能',
   skill_share:'申请共享技能',skill_cancel:'撤回共享申请',skill_approved:'发布团队技能',skill_revoked:'下架团队技能',skill_rejected:'退回共享申请',
   scheduled_wake:'定时任务唤醒工作区',
+  group_created:'创建用户组',group_dissolved:'解散用户组',group_joined:'加入用户组',group_left:'离开用户组',group_renamed:'用户组改名',
+  password_reset:'重置密码',department_maintained:'维护部门',resource_granted:'分配权限',resource_revoked:'撤销权限',
+  mcp_registered:'登记 MCP 服务',mcp_updated:'更新 MCP 服务',mcp_checked:'测试 MCP 服务',mcp_enabled:'启用 MCP 服务',
+  mcp_disabled:'停用 MCP 服务',mcp_call:'调用 MCP 工具',mcp_denied:'MCP 访问被拒绝',
+  provider_save:'保存供应商',provider_delete:'删除供应商',provider_enable:'启用供应商',provider_disable:'停用供应商',
+  maintenance_schedule:'设置备份计划',maintenance_queued:'提交维护操作',maintenance_success:'维护完成',maintenance_failed:'维护失败',
+  maintenance_deferred:'维护延后',maintenance_repair:'等待修复',
   department_changed:'调整员工部门',
   data_published:'登记数据表',data_granted:'授予数据访问',data_revoked:'撤销数据访问',
   data_read:'读取企业数据',data_denied:'数据访问被拒绝',
@@ -27,15 +40,18 @@ const eventNames={admin_login:'管理员登录',admin_logout:'管理员退出',i
   starting:'启动容器',ready:'工作区就绪',stopped:'容器已停止',sleeping:'准备休眠',idle_stopped:'空闲休眠',
   sleep_failed:'休眠未完成',archived_result:'保存交付版本',archived_original:'保存上传原件',volume_missing:'未找到个人卷',
   account_check:'账号检查未通过',startup_timeout:'容器启动超时',docker_failed:'容器操作失败',image_changed:'镜像不匹配'}
-const sources={off:'未授权',platform:'平台专用', 'local-dsh':'宿主 DSH'}
+const sources={off:'未授权',platform:'平台专用', 'local-dsh':'宿主 DSH',managed:'已登记供应商'}
 const families={all:'Flash 和 Pro',flash:'仅 Flash',pro:'仅 Pro'}
 const status=row=>row.enabled===false?'disabled':row.state
-const amount=value=>'¥'+Number(value).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:4})
+const amount=value=>'¥'+Number(value).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:8})
 const fmt=n=>Number(n).toLocaleString('zh-CN')
 const date=s=>s?new Date(s).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'—'
 const size=bytes=>bytes>1073741824?(bytes/1073741824).toFixed(2)+' GiB':(bytes/1048576).toFixed(1)+' MiB'
-let view='people',data=null,loading=false,submit,toast
+let view='home',data=null,loading=false,submit,toast
 let session=new AbortController()
+let section=new AbortController()
+const extensions={providers:renderProviders,events:reportPage(false),ledger:reportPage(true),
+  groups:renderGroups,mcp:renderMcp,maintenance:renderMaintenance}
 const scheme=matchMedia('(prefers-color-scheme: dark)')
 const modes=['跟随系统','浅色','深色']
 let appearance=Number(localStorage.getItem('workthink-admin-theme'))||0
@@ -77,11 +93,15 @@ const message=text=>{
   toast=setTimeout(()=>el('toast').hidden=true,3500)
 }
 function lock(text) {
+  section.abort()
+  el('extension').replaceChildren()
+  delete reportFilters.usage
+  delete reportFilters.audit
   session.abort()
   session=new AbortController()
   loading=false
   el('refresh').disabled=false
-  el('apply').disabled=false
+  busyDialog(false)
   el('toast').hidden=true
   el('search').value=''
   data=null
@@ -96,8 +116,9 @@ async function request(path,body) {
   const {signal}=session
   const response=await fetch('/api/'+path,{method:body?'POST':'GET',
     headers:body?{'content-type':'application/json'}:{},body:body?JSON.stringify(body):undefined,
-    cache:'no-store',signal:AbortSignal.any([signal,AbortSignal.timeout(path==='model'?140000:path==='import'?45000:18000)])})
+    cache:'no-store',signal:AbortSignal.any([signal,AbortSignal.timeout(path==='model'||path==='report'?140000:['provider','mcp','import'].includes(path)?45000:18000)])})
     .catch(()=>{throw Error('管理服务连接中断，请检查调度器。')})
+  if(response.ok&&path==='report'&&body.export)return response.blob()
   const result=await response.json()
   signal.throwIfAborted()
   if(response.status===401) lock(result.error)
@@ -135,13 +156,16 @@ function dialog(title,action,fn,danger=false) {
   el('problem').textContent=''
   el('apply').textContent=action
   el('apply').classList.toggle('danger',danger)
+  el('cancel').hidden=false
   el('cancel').textContent='取消'
   submit=fn
   if(!el('modal').open) el('modal').showModal()
 }
-function invite(login='') {
+function invite(previous) {
+  const login=previous?.login??''
   dialog(login?'重新邀请':'邀请员工','生成启用链接',async()=>{
-    const {url}=await request('invite',{login:name.value.trim().toLowerCase()})
+    const {url}=await request('invite',{login:name.value.trim().toLowerCase(),
+      previous:previous&&{department:previous.department,expires_at:previous.expires_at}})
     dialog('启用链接已生成','复制链接',async()=>{
       try {await navigator.clipboard.writeText(url)} catch {
         address.focus();address.select();throw Error('请按 Ctrl+C 复制选中的链接。')
@@ -158,10 +182,12 @@ function invite(login='') {
     return false
   })
   const name=field('员工账号',login,'text',{maxLength:32,required:true,readOnly:!!login,placeholder:'例如 zhangsan'})
-  el('fields').append(paragraph(login?'生成后原邀请将失效。':'使用小写字母、数字、下划线或连字符，开头须为字母或数字。'))
+  el('fields').append(paragraph(login?'生成后原邀请将失效。'+(previous.department?
+    '新链接将保留部门「'+previous.department+'」及其权限。':'此邀请未设置部门。'):
+    '使用小写字母、数字、下划线或连字符，开头须为字母或数字。'))
   name.focus()
 }
-const departments=()=>[...new Set(data.employees.filter(s=>s.enabled&&s.department).map(s=>s.department))].sort()
+const departments=()=>data.departments
 function changeDepartment(row) {
   dialog('所属部门 · '+row.login,'保存部门',async()=>{
     await request('department',{login:row.login,previous:row.department,department:value.value.trim()})
@@ -190,22 +216,10 @@ function budget(row) {
     return '模型预算和范围已更新。'
   })
   const family=select('允许的模型',families,row.models)
+  family.parentElement.hidden=row.source==='managed'
   const limit=field('每月预算（元）',row.monthlyFen==null?'':row.monthlyFen/100,'number',
     {min:0,max:1000000,step:'0.01',placeholder:'不设上限'})
   el('fields').append(paragraph('留空表示不设上限，填 0 暂停新请求。按北京时间自然月累计。请求开始前按最大上下文和输出上限预留，余额不足时不会发给模型。'))
-}
-function grant(row) {
-  dialog('模型授权 · '+row.login,'确认变更',async()=>{
-    await request('model',{login:row.login,source:source.value,restart:restart.checked})
-    return source.value==='off'?'授权已撤销。':restart.checked?'授权已更新，工作区已恢复。':'授权已更新，下次启动工作区时生效。'
-  })
-  const source=select('宿主凭据来源',sources,row.source)
-  const label=create('label',null,'check'),restart=create('input')
-  restart.type='checkbox'
-  restart.disabled=row.state!=='ready'
-  label.append(restart,document.createTextNode('已确认员工保存编辑，立即重启个人容器'))
-  el('fields').append(paragraph('启用后员工请求会通过所选凭据发往 DeepSeek，可能产生费用。请先确认数据范围和付费授权。'),label,
-    paragraph('工作区在线时可启用。撤销会立即拒绝后续请求。正在工作时请勿重启。'))
 }
 function importTable() {
   const records=new Map(data.datasets.map(d=>[d.name,d]))
@@ -291,19 +305,20 @@ function dataAccess(row) {
     const item=entries.get(view.value)
     const enabled=!allowed(item)
     await request('data',{login:row.login,name:item.name,revision:item.revision,enabled})
-    return enabled?'已授予该版本的读取权限。':'已撤销该版本的读取权限。'
+    return enabled?'已授予个人读取权限。':'已撤销个人直授，其他授权来源不变。'
   })
-  const view=select('数据表',Object.fromEntries(data.datasets.map(d=>[d.name,d.title+' · '+d.name+' · '+(allowed(d)?'已授权':'未授权')])),
+  const view=select('数据表',Object.fromEntries(data.datasets.map(d=>[d.name,d.title+' · '+d.name+' · '+(allowed(d)?'已个人直授':'未个人直授')])),
     data.datasets[0].name)
   const description=paragraph(''),summary=paragraph(''),warning=paragraph('')
   el('fields').append(description,summary,warning)
   const renderScope=()=>{
     const item=entries.get(view.value)
     const granted=allowed(item)
-    description.textContent=item.description
+    const inherited=item.inherited.filter(g=>g.login===row.login).map(g=>g.source)
+    description.textContent=item.description+(inherited.length?' 当前另有可用来源。'+inherited.join('、'):'')
     summary.textContent='第 '+item.revision+' 版 · '+item.count+' 行 · '+item.fields.join('、')
-    warning.textContent=granted?'撤销会阻止后续读取。已导入个人工作区的副本仍会保留。':
-      '授权后该员工和本人的 Agent 可以读取整张表并生成个人副本。请先核对数据范围。'
+    warning.textContent=granted?'撤销这项个人授权，保留其他来源的权限和已导出的个人副本。可在「用户组与授权」核对全部来源。':
+      '个人直授允许该员工和本人的 Agent 读取整张表并生成个人副本。调岗或退出用户组后，个人直授仍有效。'
     el('apply').textContent=granted?'确认撤销':'确认授权'
     el('apply').classList.toggle('danger',granted)
   }
@@ -331,15 +346,19 @@ function resources() {
 }
 async function review(row,decision) {
   const {id,command,revision,login}=row
+  const groupChoices=data.userGroups,departmentIds=data.departmentIds
   const action={approve:'确认发布',reject:'退回申请',revoke:'确认下架'}[decision]
+  const {signal}=section
   let snapshot
   try { snapshot=await request('review',{id,decision:'preview'}) }
   catch(error){message(error.message);return}
+  if(signal.aborted||el('modal').open)return
   const choices=[]
   let scope
   dialog(snapshot.title,action,async()=>{
-    const audience=scope?.value==='all'?'all':scope?.value.startsWith('department/')?
-      {department:scope.value.slice('department/'.length)}:choices.filter(c=>c.checked).map(c=>c.value)
+    const group=groupChoices.find(g=>'group/'+g.id===scope?.value)
+    const audience=group?{groupId:group.id,groupRevision:group.revision,groupProof:group.proof}:scope?.value==='all'?'all':scope?.value.startsWith('department/')?
+      {department:scope.value.slice('department/'.length),departmentIdentity:departmentIds[scope.value.slice('department/'.length)]}:choices.filter(c=>c.checked).map(c=>c.value)
     if(decision==='approve' && Array.isArray(audience) && !audience.length) throw Error('请先选择至少一位员工。')
     await request('review',{id,decision,audience})
     return {approve:'已发布 /'+command,reject:'申请已退回。',revoke:'团队技能已下架。'}[decision]
@@ -350,6 +369,7 @@ async function review(row,decision) {
   if(decision==='approve') {
     fields.append(paragraph('请核对内容与适用范围。新版本会替换此前发布的版本，员工的工具和文件权限保持不变。'))
     const groups=Object.fromEntries(departments().map(name=>['department/'+name,'部门 · '+name+'（随成员变更）']))
+    for(const g of groupChoices) groups['group/'+g.id]='用户组 · '+g.name+'（'+g.count+' 人）'
     scope=select('可用范围',{selected:'指定员工',...groups,all:'全体员工（含以后新增的账号）'},'selected')
     const list=create('div',null,'audience')
     for (const {login,enabled} of data.employees) if(enabled) {
@@ -360,8 +380,15 @@ async function review(row,decision) {
       label.append(input,document.createTextNode(login))
       list.append(label)
     }
-    scope.onchange=()=>{list.hidden=scope.value!=='selected'}
-    fields.append(list)
+    const members=paragraph('')
+    scope.onchange=()=>{
+      list.hidden=scope.value!=='selected'
+      const group=groupChoices.find(g=>'group/'+g.id===scope.value)
+      members.hidden=!group
+      members.textContent=group?'随用户组成员变化。当前启用 '+group.members.length+' 人。'+group.members.join('、'):''
+    }
+    scope.onchange()
+    fields.append(list,members)
   } else fields.append(paragraph(decision==='reject'?'退回后，员工仍可使用自己的技能并重新提交。':
     '下架后将停止提供此版本，已进入对话的内容和历史成果仍会保留。'))
 }
@@ -371,7 +398,8 @@ function skillRow(row) {
   const actions=create('div',null,'actions')
   if(pending) actions.append(button('审核发布',()=>review(row,'approve')),button('退回',()=>review(row,'reject')))
   else actions.append(button('查看与下架',()=>review(row,'revoke')))
-  const scope=stack(pending?'待选择':row.department?'部门 · '+row.department:row.audience?row.audience.length+' 人':'全体员工')
+  const scope=stack(pending?'待选择':row.scopeLabel,pending?'':'当前生效 '+row.enabledCount+' 人')
+  scope.className='skill-name'
   if(row.audience) scope.title=row.audience.join('、')
   const name=stack(row.title,'/'+row.command+' · 第 '+row.revision+' 版')
   name.className='skill-name'
@@ -399,100 +427,164 @@ function rowFor(row) {
   const person=create('div',null,'user')
   const identity=create('div')
   identity.append(create('b',row.login))
-  if(view==='people'&&row.state!=='waiting') {
+  if(tableView()&&row.state!=='waiting') {
     const edit=button(row.department||'设置部门',()=>changeDepartment(row))
     edit.className='department'
     edit.setAttribute('aria-label','设置部门 '+row.login)
     edit.title=row.department?'调整部门 · '+row.department:'设置所属部门'
     identity.append(edit)
   }
+  if(row.state==='waiting'&&row.department)identity.append(create('small',row.department))
   person.append(create('span',row.login.slice(0,1),'initial'),identity)
   const state=status(row)
   const tag=create('span',state==='ready'&&row.draining?'即将休眠':stateNames[state]||state,'tag '+state)
   const actions=create('div',null,'actions')
-  if(state==='waiting') return cells([person,tag,'—',num('—'),'有效至 '+date(row.expires_at),num(button('重新邀请',()=>invite(row.login)))])
-  if(view==='people') {
+  if(state==='waiting') return cells([person,tag,'—',num('—'),'有效至 '+date(row.expires_at),num(button('重新邀请',()=>invite(row)))])
+  const model=stack(modelDescription(row),row.reload?'待重启生效':row.source==='managed'?'已选 '+row.selection.models.length+' 个模型':null)
+  model.className='model-name'
+  if(tableView()) {
     actions.append(button('模型授权',()=>grant(row)))
     if(data.datasets.length) actions.append(button('数据授权',()=>dataAccess(row)))
-    actions.append(button(row.enabled?'停用':'恢复',()=>account(row)))
-    return cells([person,tag,sources[row.source],num(stack(amount(row.amount),row.monthlyFen==null?'不限额':'上限 '+amount(row.monthlyFen/100))),
+    actions.append(button('重置密码',()=>resetEmployee(row)),button(row.enabled?'停用':'恢复',()=>account(row)))
+    const stateCell=create('div')
+    stateCell.append(tag)
+    if(row.archiveError)stateCell.append(create('small','归档异常','danger-text'))
+    return cells([person,stateCell,model,num(stack(amount(row.amount),row.monthlyFen==null?'不限额':'上限 '+amount(row.monthlyFen/100))),
       date(row.lastActive),num(actions)])
   }
   if(view==='models') {
     actions.append(button('授权',()=>grant(row)),button('预算',()=>budget(row)))
-    return cells([person,stack(sources[row.source],families[row.models]),num(stack(fmt(row.requests),'受限 '+fmt(row.limited))),
+    return cells([person,row.source==='managed'?model:stack(sources[row.source],families[row.models]),num(stack(fmt(row.requests),'受限 '+fmt(row.limited))),
       num(stack(fmt(row.tokens),'已缓存 '+fmt(row.cached))),num(stack(amount(row.amount),'预留 '+amount(row.held))),
       num(row.monthlyFen==null?'不限额':amount(row.monthlyFen/100)),num(actions)])
   }
   const monitor=state==='ready'?(!row.fresh?'等待上报':row.busy?'任务中':'空闲'):row.failure
-  return cells([person,tag,row.nextRun?stack(monitor||'待唤醒','下一次 '+date(row.nextRun)):monitor,num(row.metrics?.cpu),num(row.metrics?.mem),num(row.metrics?.pids),
+  return cells([person,tag,row.nextRun?stack(monitor||'待唤醒','下一次 '+date(row.nextRun)):monitor,num(row.metrics?.cpu??'不可用'),num(row.metrics?.mem??'不可用'),num(row.metrics?.pids??'不可用'),
+    num(row.metrics?.diskBytes==null?'不可用':stack(size(row.metrics.diskBytes),date(row.metrics.diskSampledAt))),
     num(stack(size(row.bytes),row.archiveError?'归档异常':row.pending?'待存 '+row.pending:row.files+' 份'))])
 }
+const tableView=()=>view==='people'||view==='home'
+const fault=r=>r.enabled&&(r.state==='failed'||r.archiveError)
+const rate=p=>p==null?'不可用':p.toFixed(1)+'%'
+const capacity=(used,total)=>used==null||!total?'不可用':size(used)+' / '+size(total)
+
+function metric(label,value,note,go) {
+  const card=create(go?'button':'div')
+  if(go){card.type='button';card.onclick=go}
+  card.append(create('span',label),create('strong',value),create('small',note))
+  return card
+}
+
+function showUsage() {
+  delete reportFilters.usage
+  navigate('ledger')
+}
+
+function renderMetrics(people) {
+  const p=data.policy,m=data.machine
+  const running=people.filter(r=>r.state==='ready').length
+  const waiting=people.filter(r=>r.state==='queued').length
+  const sum=key=>people.reduce((a,r)=>a+r[key],0)
+  const cards=view==='resources'?[
+    ['主机 CPU',rate(m.cpuPercent),m.logicalCores?m.logicalCores+' 个逻辑核心':'采集不可用'],
+    ['主机内存',rate(m.memoryUsedBytes!=null&&m.memoryTotalBytes?100*m.memoryUsedBytes/m.memoryTotalBytes:null),capacity(m.memoryUsedBytes,m.memoryTotalBytes)],
+    ['主机磁盘',rate(m.diskUsedBytes!=null&&m.diskTotalBytes?100*m.diskUsedBytes/m.diskTotalBytes:null),capacity(m.diskUsedBytes,m.diskTotalBytes)+' · 部署分区'],
+    ['运行实例',running+' / '+p.max_running,'等待启动 '+waiting+' 人'],
+  ]:[
+    ['员工账号',people.length,'已启用 '+people.filter(r=>r.enabled).length+' 人 · 待启用 '+data.pending.length+' 人',()=>navigate('people','registered')],
+    ['运行中工作区',running+' / '+p.max_running,'同时启动上限 '+p.max_starting,()=>navigate('people','ready')],
+    ['本月 Token',fmt(sum('tokens')),'共 '+fmt(sum('requests'))+' 次请求',showUsage],
+    ['本月估算费用',amount(sum('amount')),'另有 '+amount(sum('held'))+' 预留',showUsage],
+  ]
+  el('metrics').hidden=!['home','models','resources'].includes(view)
+  el('metrics').replaceChildren(...cards.map(fields=>metric(...fields)))
+  const states=el('states')
+  states.hidden=!['home','resources'].includes(view)
+  const shortcuts=[['queued','等待启动',waiting],['starting','启动中',people.filter(r=>r.state==='starting').length],
+    ['problem','工作区或归档异常',people.filter(fault).length]]
+  states.replaceChildren(...shortcuts.map(([filter,label,n])=>{
+    const item=button(label+' '+n,()=>navigate('people',filter))
+    if(filter==='problem'&&n)item.classList.add('danger-text')
+    return item
+  }))
+  if(view==='resources') {
+    const vm=data.availableMiB==null?'不可用':(data.availableMiB/1024).toFixed(1)+' GiB'
+    states.append(create('small','Docker 可用内存 '+vm+' · '+(p.auto_sleep?'工作时段空闲 '+p.idle_minutes+' 分钟后休眠':'自动休眠已关闭')+
+      ' · '+(m.collecting?'采集中…':m.sampledAt?'采样于 '+date(m.sampledAt):'暂无采样')))
+    const {signal}=section
+    if(m.collecting)setTimeout(()=>{if(!signal.aborted&&!el('modal').open&&!document.hidden)void load()},3000)
+  }
+}
+
+function renderTable(){
+  const people=data.employees
+  const isSkill=view==='publishing'
+  const columns={
+    people:['账号','工作区','模型授权',num('本月费用'),'最近活动',num('操作')],
+    models:['账号','模型来源',num('本月请求'),num('Token'),num('估算费用'),num('月预算'),num('操作')],
+    resources:['账号','工作区','任务状态',num('CPU'),num('内存'),num('进程数'),num('个人卷'),num('文件存档')],
+    publishing:['技能与版本','提交人','状态','可用范围','提交时间',num('操作')],
+  }
+  el('head').replaceChildren(cells(columns[tableView()?'people':view],true))
+  el('search').placeholder=isSkill?'搜索技能或账号':'搜索账号或部门'
+  el('search').setAttribute('aria-label',el('search').placeholder)
+  const items=isSkill?data.reviews:tableView()?[...people,...data.pending.map(r=>({...r,state:'waiting'}))]:people
+  const term=el('search').value.trim().toLowerCase(),filter=el('filter').value
+  const rows=items.filter(r=>{
+    if(!(isSkill?[r.login,r.title,r.command,r.scopeLabel]:[r.login,r.department]).join(' ').toLowerCase().includes(term))return false
+    if(!tableView()||!filter)return true
+    if(filter==='registered')return r.state!=='waiting'
+    if(filter==='problem')return fault(r)
+    return filter===status(r)
+  })
+  el('rows').replaceChildren(...rows.map(r=>isSkill?skillRow(r):rowFor(r)))
+  for (const row of el('rows').rows) for (const cell of row.cells) {
+    cell.dataset.label=el('head').rows[0].cells[cell.cellIndex].textContent
+  }
+  el('count').textContent='共 '+rows.length+(isSkill?' 项':' 人')
+  el('time').textContent='更新于 '+new Date().toLocaleTimeString('zh-CN',{hour12:false})
+  el('empty').hidden=!!rows.length
+  el('empty').textContent=items.length?'没有匹配的记录。':isSkill?'员工在技能库申请共享后，可在这里审核并发布。':tableView()?'还没有员工。点击「邀请员工」生成第一个启用链接。':'暂无记录'
+  el('note').textContent=view==='models'?'用量按北京时间自然月汇总。费用按模型返回的 Token 估算，未结算的请求会保留预留金额。实际费用以服务商账单为准。':
+    view==='resources'?'每个工作区最多使用 2 个 CPU、2 GiB 内存和 512 个进程。个人卷用量定期采样，文件存档单独计量。降低运行上限不会打断正在执行的任务。':''
+}
+
 function render() {
-  if(!data) return
+  if(!data)return
   const [title,desc,list,action]=pages[view]
   document.title=title+' · workthink'
-  for(const id of Object.keys(pages)) {
-    if(view===id) el(id).setAttribute('aria-current','page')
-    else el(id).removeAttribute('aria-current')
+  for(const item of document.querySelectorAll('nav button')) {
+    if((view==='ledger'?'models':view)===item.id)item.setAttribute('aria-current','page')
+    else item.removeAttribute('aria-current')
   }
   el('heading').textContent=title
   el('description').textContent=desc
   el('primary').hidden=!action
-  el('primary').textContent=action
-  el('primary').onclick=view==='people'?importTable:resources
-  el('filter').hidden=view!=='people'
-  el('list-title').textContent=list
+  el('primary').textContent=action??''
+  el('primary').onclick=tableView()?importTable:view==='models'?showUsage:resources
+  el('filter').hidden=!tableView()
+  el('list-title').textContent=list??''
+  el('people-tools').hidden=!tableView()
   el('deployment').textContent=data.stack+' · 本机 '+new URL(data.origin).port
   el('health').textContent=data.online?'调度器在线':'调度器离线'
   el('health').classList.toggle('off',!data.online)
-  const people=data.employees
-  const running=people.filter(r=>r.state==='ready').length
-  const waiting=people.filter(r=>r.state==='queued').length
-  const sum=key=>people.reduce((a,r)=>a+r[key],0)
-  const p=data.policy
-  const cards=view==='resources'?[
-    ['运行实例',running+' / '+p.max_running,'等待启动 '+waiting+' 人'],
-    ['主机可用内存',data.availableMiB==null?'—':(data.availableMiB/1024).toFixed(1)+' GiB','Docker 所在 Linux 环境'],
-    ['工作时段休眠',p.auto_sleep?p.idle_minutes+' 分钟':'已关闭',p.auto_sleep?'其他时段 '+p.after_hours_minutes+' 分钟':'仅手动停止'],
-    ['已存档',size(sum('bytes')),sum('files')+' 份文件版本'],
-  ]:[
-    ['员工账号',people.length,'已启用 '+people.filter(r=>r.enabled).length+' 人 · 待启用 '+data.pending.length+' 人'],
-    ['运行中工作区',running+' / '+p.max_running,'等待启动 '+waiting+' 人'],
-    ['本月 Token',fmt(sum('tokens')),'共 '+fmt(sum('requests'))+' 次请求'],
-    ['本月估算费用',amount(sum('amount')),'另有 '+amount(sum('held'))+' 预留'],
-  ]
-  el('metrics').hidden=view==='events'||view==='publishing'
-  el('metrics').replaceChildren(...cards.map(([label,value,sub])=>{
-    const card=create('div')
-    card.append(create('span',label),create('strong',value),create('small',sub))
-    return card
-  }))
-  const columns={
-    people:['账号','工作区','模型授权',num('本月费用'),'最近活动',num('操作')],
-    models:['账号','模型来源',num('本月请求'),num('Token'),num('估算费用'),num('月预算'),num('操作')],
-    resources:['账号','工作区','任务状态',num('CPU'),num('内存'),num('进程数'),num('文件存档')],
-    publishing:['技能与版本','提交人','状态','可用范围','提交时间',num('操作')],
-    events:['时间','关联账号','操作'],
+  section.abort()
+  section=new AbortController()
+  const {signal}=section
+  const extension=extensions[view],root=el('extension')
+  root.replaceChildren()
+  root.hidden=!extension
+  document.querySelector('.sheet').hidden=!!extension
+  if(extension) {
+    el('metrics').hidden=el('states').hidden=true
+    el('note').textContent=''
+    Promise.resolve(extension(root,data,signal)).catch(error=>{
+      if(!signal.aborted) root.replaceChildren(paragraph(error.message))
+    })
+    return
   }
-  el('head').replaceChildren(cells(columns[view],true))
-  const isSkill=view==='publishing'
-  el('search').placeholder=isSkill?'搜索技能或账号':'搜索账号'
-  el('search').setAttribute('aria-label',el('search').placeholder)
-  const items=isSkill?data.reviews:view==='events'?data.events:view==='people'?[...people,...data.pending.map(r=>({...r,state:'waiting'}))]:people
-  const rows=items.filter(r=>(isSkill?[r.login,r.title,r.command,r.department].join(' '):[r.login||'平台',r.department].join(' ')).toLowerCase().includes(el('search').value.trim().toLowerCase()) &&
-    (view!=='people'||!el('filter').value||el('filter').value===status(r)))
-  el('rows').replaceChildren(...rows.map(r=>isSkill?skillRow(r):view==='events'?cells([
-    new Date(r.occurred_at).toLocaleString('zh-CN'),r.login||'平台',stack(eventNames[r.kind]||r.kind,r.resource)]):rowFor(r)))
-  for (const row of el('rows').rows) for (const cell of row.cells) {
-    cell.dataset.label=el('head').rows[0].cells[cell.cellIndex].textContent
-  }
-  el('count').textContent='共 '+rows.length+(isSkill?' 项':view==='events'?' 条记录':' 人')
-  el('time').textContent='更新于 '+new Date().toLocaleTimeString('zh-CN',{hour12:false})
-  el('empty').hidden=!!rows.length
-  el('empty').textContent=items.length?'没有匹配的记录。':isSkill?'员工在技能库申请共享后，可在这里审核并发布。':view==='people'?'还没有员工。点击「邀请员工」生成第一个启用链接。':'暂无记录'
-  el('note').textContent=view==='models'?'用量按北京时间自然月汇总。费用按模型返回的 Token 估算，未结算的请求会保留预留金额。实际费用以服务商账单为准。':
-    view==='resources'?'每个工作区最多使用 2 个 CPU、2 GiB 内存和 512 个进程。降低运行上限不会打断正在执行的任务。':''
+  renderMetrics(data.employees)
+  renderTable()
 }
 async function load() {
   if (loading) return
@@ -513,13 +605,23 @@ async function load() {
     else { el('warning').hidden=false;el('warning').textContent=error.message }
   } finally {if(!signal.aborted) {loading=false;el('refresh').disabled=false}}
 }
-for (const id of Object.keys(pages)) el(id).onclick=()=>{
+function revealCurrentPage(){
+  document.querySelector('nav [aria-current]')?.scrollIntoView({block:'nearest',inline:'nearest'})
+}
+function navigate(id,filter=''){
   view=id
   el('search').value=''
-  el('filter').value=''
+  el('filter').value=filter
   render()
+  revealCurrentPage()
+  el('heading').focus({preventScroll:true})
+  document.querySelector('main').scrollTop=0
 }
-el('search').oninput=el('filter').onchange=render
+for (const item of document.querySelectorAll('nav button'))item.onclick=()=>navigate(item.id)
+window.addEventListener('resize',revealCurrentPage)
+el('bulk').onclick=bulkEmployees
+el('org').onclick=editDepartments
+el('search').oninput=el('filter').onchange=renderTable
 el('refresh').onclick=load
 el('logout').onclick=async()=>{
   const {signal}=session
@@ -529,20 +631,35 @@ el('logout').onclick=async()=>{
   } catch(error) {if(!signal.aborted) message(error.message)}
 }
 el('close').onclick=el('cancel').onclick=()=>el('modal').close()
-el('modal').onclose=()=>{el('fields').replaceChildren();submit=null}
+function busyDialog(active) {
+  el('fields').inert=active
+  el('modal').setAttribute('aria-busy',String(active))
+  for(const id of ['close','cancel','apply'])el(id).disabled=active
+}
+el('modal').oncancel=event=>{if(el('apply').disabled)event.preventDefault()}
+el('modal').onclose=()=>{
+  if(el('modal').open)return
+  el('fields').replaceChildren()
+  submit=null
+}
 el('form').onsubmit=async event=>{
   event.preventDefault()
   if (el('apply').disabled || !submit) return
   const {signal}=session
-  el('apply').disabled=true
+  const action=submit
+  busyDialog(true)
   el('problem').textContent=''
   try {
-    const result=await submit()
-    if(signal.aborted) return
-    if (result!==false) {el('modal').close();message(result)}
-    await load()
-  } catch(error) {if(!signal.aborted) el('problem').textContent=error.message}
-  finally {if(!signal.aborted) el('apply').disabled=false}
+    const result=await action()
+    if(signal.aborted||result===null)return
+    if(result!==false&&action===submit) {
+      el('modal').close()
+      message(result)
+      await load()
+    } else if(result===false&&!extensions[view])await load()
+  } catch(error) {
+    if(!signal.aborted&&action===submit)el('problem').textContent=error.message
+  } finally {if(!signal.aborted)busyDialog(false)}
 }
 async function init() {
   const ticket=new URLSearchParams(location.hash.slice(1)).get('ticket')
@@ -552,6 +669,6 @@ async function init() {
   }
   await load()
 }
-setInterval(()=>{if(data&&!document.hidden&&!el('modal').open) void load()},30000)
+setInterval(()=>{if(data&&!extensions[view]&&!document.hidden&&!el('modal').open) void load()},30000)
 window.addEventListener('pageshow',event=>{if(event.persisted) location.reload()})
 void init()

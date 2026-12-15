@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { parsePeople } from '../../apps/admin/src/accounts.mjs'
+import { csvRow,publicText,report } from '../../apps/admin/src/reports.mjs'
+import { token } from '../../apps/platform/src/shared.mjs'
+
+test('imports honor CSV quotes and record boundaries before validating names and duplicates',()=>{
+  const rows=parsePeople('\uFEFF员工账号,部门\r\namy,"销售,华东"\r\nbob,"综合""一部"\r\n' +
+    'jack,"市场部\nforged,财务部"\nAMY,其他部门\n\ncase-02,运营')
+  assert.equal(rows.length,5)
+  assert.equal(rows[0].department,'销售,华东')
+  assert.equal(rows[1].department,'综合"一部')
+  assert.match(rows[2].error,/无效字符/)
+  assert(!rows.some(r=>r.login==='forged'))
+  assert.match(rows[3].error,/重复/)
+  assert.equal(rows[4].line,8)
+  assert.equal(parsePeople('login\tdepartment\nemployee-2\t"销售,海外"')[0].department,'销售,海外')
+  assert.equal(parsePeople('alice,部门,第三列')[0].error,'只接受账号和部门两列')
+  assert.equal(parsePeople('bob')[0].department,'')
+  for(const text of ['amy,"部门\nuser2,销售','amy,"市场"部','amy,部门"隐含','',Array(502).fill('user').join('\n')])
+    assert.throws(()=>parsePeople(text),{status:400})
+})
+
+test('audit text preserves ordinary identifiers and CSV cells cannot become formulas',()=>{
+  const login='task-202612151234'
+  assert.equal(publicText(login),login)
+  for(const sample of ['sk-'+token(),'Bearer '+token(),'#activate='+token(),'api_key='+token(),
+    'wt_00000000-0000-0000-0000-000000000000_'+token()]) {
+    assert.equal(publicText('样例 '+sample),'样例 [已隐藏]')
+  }
+  assert.equal(csvRow(['=2+1',' -1','@A','\t+1','a,"b"']),'"\'=2+1","\' -1","\'@A","\'\t+1","a,""b"""\r\n')
+})
+
+test('invalid dates and malformed exact filters fail before touching the database',async()=>{
+  for(const item of [{from:'2027-02-29'},{to:'12/03/2026'},{to:'2026-12-02',from:'2026-12-03'},
+    {page:0},{page:1.01},{type:'raw'},{login:'test\n'},{model:[]},{kind:'x'.repeat(129)}])
+    await assert.rejects(report(null,{type:'audit',...item}),{status:400})
+})

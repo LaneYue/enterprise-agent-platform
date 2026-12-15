@@ -1,8 +1,9 @@
 import { readFile,writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { event,digest,token } from '../../platform/src/shared.mjs'
-import { docker } from '../../scheduler/src/deployment.mjs'
-import { memoryAvailable } from '../../scheduler/src/idle.mjs'
+import { providerList } from '../../scheduler/src/providers.mjs'
+import { groupOptions } from './groups.mjs'
+export { metrics } from './metrics.mjs'
 import { grantFile } from '../../scheduler/src/model-relay.mjs'
 import { monthStart, unitsPerYuan } from '../../scheduler/src/usage.mjs'
 import { publications } from './publications.mjs'
@@ -35,35 +36,14 @@ export async function changePolicy(pool,policy) {
   await event(pool,null,'policy_changed')
 }
 
-async function grantSource(cfg,row) {
+async function grantInfo(cfg,row) {
   try {
     const grant=JSON.parse(await readFile(grantFile(cfg,row.workspace),'utf8'))
-    return grant.owner===row.id && grant.volume===row.volume_id && ['local-dsh','platform'].includes(grant.source)
-      ? grant.source:'off'
-  } catch { return 'off' }
-}
-
-export function metrics(host) {
-  let last=0, reading
-  return rows=>{
-    if (reading && Date.now()-last<12000) return reading
-    last=Date.now()
-    reading=(async()=>{
-      const ids=rows.filter(r=>r.state==='ready' && /^[0-9a-f]{64}$/.test(r.container_id)).map(r=>r.container_id)
-      const availableMiB=await memoryAvailable(host.gateway)
-      const items={}
-      if (ids.length) {
-        const info=await docker(['stats','--no-stream','--no-trunc','--format',
-          '{{.ID}}|{{.CPUPerc}}|{{.MemUsage}}|{{.PIDs}}',...ids],{timeout:8000}).catch(()=>'')
-        for(const line of info.split('\n')) {
-          const [id,cpu,mem,pids]=line.split('|')
-          if(ids.includes(id)) items[id]={cpu,mem:mem.split('/')[0].trim(),pids}
-        }
-      }
-      return {availableMiB,items}
-    })()
-    return reading
-  }
+    if(grant.owner===row.id && grant.volume===row.volume_id && ['local-dsh','platform','managed'].includes(grant.source))
+      return {source:grant.source,selection:grant.source==='managed'?{models:grant.models,preferred:grant.preferred}:null,
+        reload:grant.generation===row.generation}
+  } catch { /* An unprovisioned workspace has no grant. */ }
+  return {source:'off'}
 }
 
 export async function dashboard(cfg,pool,readMetrics) {
@@ -81,15 +61,13 @@ export async function dashboard(cfg,pool,readMetrics) {
     LEFT JOIN employee_departments d ON d.owner_id=e.id
     LEFT JOIN model_policy p ON p.owner_id=e.id LEFT JOIN usage u ON u.owner_id=e.id
     LEFT JOIN versions v ON v.owner_id=e.id ORDER BY e.login`)
-  const [{rows:[policy]},{rows:[worker]},{rows:events},{rows:pending},samples,reviews,datasets]=await Promise.all([
+  const [{rows:[policy]},{rows:[worker]},{rows:pending},samples,reviews,datasets,userGroups,providers,{rows:departments}]=await Promise.all([
     pool.query('SELECT * FROM runtime_policy'),
     pool.query(`SELECT requested AND heartbeat_at>now()-interval '20 seconds' AS online FROM scheduler_state`),
-    pool.query(`SELECT kind,login,occurred_at,resource FROM activity a LEFT JOIN employees e ON e.id=a.owner_id
-      ORDER BY seq DESC LIMIT 100`),
-    pool.query('SELECT login,expires_at FROM invitations WHERE expires_at>now() ORDER BY login'),
+    pool.query('SELECT login,department,expires_at FROM invitations WHERE expires_at>now() ORDER BY login'),
     readMetrics(rows),
     publications(pool),
-    dataCatalog(pool),
+    dataCatalog(pool),groupOptions(pool),providerList(pool),pool.query('SELECT name,grant_identity FROM departments ORDER BY name'),
   ])
   const employees=await Promise.all(rows.map(async r=>({
     login:r.login,enabled:r.enabled,department:r.department,state:r.state,generation:r.generation,failure:r.failure,lastActive:r.last_active_at,
@@ -97,7 +75,9 @@ export async function dashboard(cfg,pool,readMetrics) {
     fresh:!!r.pulse_at && Date.now()-r.pulse_at.getTime()<10000,metrics:samples.items[r.container_id]??null,
     files:r.files??0,bytes:Number(r.bytes),requests:r.requests??0,limited:r.limited??0,tokens:Number(r.tokens),
     cached:Number(r.cached),amount:Number(r.amount)/unitsPerYuan,held:Number(r.held)/unitsPerYuan,
-    monthlyFen:r.monthly_fen,models:r.models,source:await grantSource(cfg,r),
+    monthlyFen:r.monthly_fen,models:r.models,...await grantInfo(cfg,r),
   })))
-  return {employees,events,policy,pending,reviews,datasets,online:!!worker.online,availableMiB:samples.availableMiB,origin:cfg.origin,stack:cfg.stack}
+  return {employees,policy,pending,reviews,datasets,userGroups,providers,departments:departments.map(d=>d.name),
+    departmentIds:Object.fromEntries(departments.map(d=>[d.name,d.grant_identity])),
+    machine:samples.machine,online:!!worker.online,availableMiB:samples.availableMiB,origin:cfg.origin,stack:cfg.stack}
 }

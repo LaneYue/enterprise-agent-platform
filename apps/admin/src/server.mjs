@@ -12,6 +12,13 @@ import { HttpError as PublicError } from '../../platform/src/store.mjs'
 import { review,setDepartment } from './publications.mjs'
 import { importData,setDataAccess } from './data.mjs'
 
+import { manageGroups } from './groups.mjs'
+import { manageMcp } from './mcp.mjs'
+import { manageMaintenance,checkMaintenance } from './maintenance.mjs'
+import { manageProvider } from '../../scheduler/src/providers.mjs'
+import { managePeople } from './accounts.mjs'
+import { report } from './reports.mjs'
+
 function check(ok,status=400,message='请检查提交的内容。') {
   if (!ok) throw new PublicError(status,message)
 }
@@ -44,7 +51,7 @@ function setCookie(res,value) {
 
 export async function startAdmin(cfg,pool,host,ensureRelay) {
   const sessions=new Map()
-  const reading=metrics(host)
+  const reading=metrics(host,{pool})
   const actions=new Set()
   const assets=new Map()
   // Read the installed, version-locked DSH tokens instead of maintaining a
@@ -54,8 +61,14 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
     readFile(join(theme,file),'utf8').catch(()=>'')))
   assets.set('/theme.css',[tokens.join('\n'),'text/css'])
   assets.set('/favicon.svg',[await readFile(join(root,'dsh','branding','mark.svg')),'image/svg+xml'])
-  for(const [path,file,type] of [['/','index.html','text/html'],['/admin.css','admin.css','text/css'],
-    ['/admin.js','admin.js','text/javascript']]) assets.set(path,[await readFile(new URL('../web/'+file,import.meta.url)),type])
+  assets.set('/',[await readFile(new URL('../web/index.html',import.meta.url)),'text/html'])
+  for(const module of ['admin','groups','mcp','maintenance','accounts','providers','reports']) {
+    for(const [ext,type] of [['css','text/css'],['js','text/javascript']]) {
+      if(ext==='css'&&['accounts','providers','reports'].includes(module))continue
+      const file=module+'.'+ext
+      assets.set('/'+file,[await readFile(new URL('../web/'+file,import.meta.url)),type])
+    }
+  }
   let origin
   async function handle(req,res) {
     res.setHeader('cache-control','no-store')
@@ -85,13 +98,28 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
     check(validToken(session) && sessions.has(digest(session)),401,'请使用本机管理员入口登录。')
     if (method==='GET' && path==='/api/overview') return send(res,200,await dashboard(cfg,pool,reading))
     check(method==='POST',404)
+    if(path==='/api/report') {
+      const result=await report(pool,await input(req,origin),res)
+      if(result)send(res,200,result)
+      return
+    }
+    if(path==='/api/maintenance') return send(res,200,await manageMaintenance(cfg,pool,await input(req,origin)))
+    const release=path==='/api/logout'?null:await checkMaintenance(pool)
+    try {return await write(req,res,path,session)}
+    finally {release?.()}
+  }
+  const write=async(req,res,path,session)=>{
     if(path==='/api/import') {
       check(!actions.has(':import'),409,'正在读取另一份表格，请稍后重试。')
       actions.add(':import')
       try {return send(res,200,await importData(pool,await input(req,origin,6*1024*1024)))}
       finally {actions.delete(':import')}
     }
-    const body=await input(req,origin)
+    const body=await input(req,origin,256*1024)
+    if(path==='/api/people') return send(res,200,await managePeople(cfg,pool,body))
+    if(path==='/api/groups') return send(res,200,await manageGroups(cfg,pool,body))
+    if(path==='/api/mcp') return send(res,200,await manageMcp(cfg,pool,body))
+    if(path==='/api/provider') return send(res,200,await manageProvider(cfg,pool,body))
     if(path==='/api/review') return send(res,200,await review(pool,body))
     if(path==='/api/department') return send(res,200,await setDepartment(pool,body))
     if(path==='/api/data') return send(res,200,await setDataAccess(pool,body))
@@ -112,8 +140,8 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
     try {
       if(path==='/api/invite') {
         let value
-        try {value=await invite(pool,login)} catch {throw new PublicError(409,'该账号已启用或无法创建。')}
-        await event(pool,null,'invitation_issued')
+        try {value=await invite(pool,login,body.previous)}
+        catch {throw new PublicError(409,'该账号已启用或邀请已变化，请在员工列表核对后重新邀请。')}
         return send(res,200,{url:cfg.origin+'/#activate='+value+'&user='+login})
       }
       if(path==='/api/enabled') {
@@ -123,7 +151,7 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
         try {await setBudget(pool,login,body.monthlyFen,body.models)}
         catch {throw new PublicError(400,'账号、模型范围或预算无效。')}
       } else if(path==='/api/model') {
-        check(['platform','local-dsh','off'].includes(body.source) && typeof body.restart==='boolean')
+        check(['platform','local-dsh','off','managed'].includes(body.source) && typeof body.restart==='boolean')
         const {rows:[workspace]}=await pool.query(`SELECT w.*,EXISTS (SELECT 1 FROM transfers WHERE workspace_id=w.id
           AND expires_at>now()) AS transferring FROM workspaces w JOIN employees e ON e.id=w.owner_id WHERE e.login=$1`,[login])
         check(workspace,404,'账号不存在。')
@@ -133,8 +161,10 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
         let record
         try {
           if (body.source!=='off') await ensureRelay()
-          record=await configureModel(cfg,pool,login,body.source)
-        } catch {throw new PublicError(409,'请确认员工工作区已启动、所选宿主凭据存在且可用。')}
+          record=await configureModel(cfg,pool,login,body.source,body.selection)
+        } catch(error) {
+          if(error instanceof PublicError) throw error
+          throw new PublicError(409,'请确认员工工作区已启动、所选宿主凭据存在且可用。')}
         if (body.restart && record) {
           try {await restartConfiguredWorkspace(cfg,pool,record)}
           catch {throw new PublicError(409,'授权已变更，工作区尚未重新就绪。请检查运行状态。')}
