@@ -94,12 +94,29 @@ window.__ModuleLoader__.load({
         (offset>0||data?.more) && h('footer',null,button('上一页',()=>setOffset(offset-50),!offset),
           button('下一页',()=>setOffset(offset+50),!data?.more)))
     }
+    const composers=new Map()
+    function insertSkill(item) {
+      const visible=[...composers.entries()].filter(([node])=>{
+        const pane=node.closest('[data-content-phase]')
+        return pane && pane.dataset.conversationVariant!=='embedded' && pane.getClientRects().length
+      })
+      if(visible.length!==1) throw Error('请先打开一个对话，再使用技能。')
+      visible[0][1](item)
+    }
     function PlatformAccount({ wide }) {
       const { useState, useEffect } = require('react')
       const [busy, setBusy] = useState(false)
       const [failed, setFailed] = useState(false)
       const [resume, setResume] = useState(false)
       const [history, showHistory] = useState(false)
+      const [libraryFailed, setLibraryFailed] = useState(false)
+      async function library() {
+        try {
+          const {openLibrary}=await import('/platform/skills.js')
+          openLibrary(insertSkill)
+          setLibraryFailed(false)
+        } catch {setLibraryFailed(true)}
+      }
       const [archiveError,setArchiveError] = useState(false)
       useEffect(() => {
         let pending = false
@@ -152,15 +169,34 @@ window.__ModuleLoader__.load({
       h('path',{ d:path })), wide && name)
       return h('div', null,
         resume && action('重新进入工作区','M20 7V3m0 4h-4m4 0a9 9 0 1 0 1 8',()=>location.replace('/')),
+        !resume && action(libraryFailed?'技能库加载失败，重试':'技能库',
+          'M3 4h6l3 2 3-2h6v15h-6l-3 2-3-2H3zM12 6v15M6 9h3m6 0h3',library),
         !resume && action(archiveError?'文件记录 · 归档异常':'文件记录',
           'M5 8v12h14V8M3 4h18v4H3zM10 12h4',()=>showHistory(true)),
         history && h(FileHistory,{close:()=>showHistory(false)}),
         action(failed ? '退出失败，点击重试' : '退出登录','M9 4H4v16h5M9 12h12m-5-5 5 5-5 5', signOut))
     }
     function Suggestions({ context, sessionId, inputActions, useInput }) {
-      const available = useInput(input => input.phase === 'plain' && input.draft.length === 0)
-      if (!available) return null
-      return h('div', { 'data-workthink-starters': '', role: 'group', 'aria-label': '办公示例' },
+      const {useEffect,useRef}=require('react')
+      const entry=useRef(null)
+      const state=useInput(input=>input.phase!=='plain'?'busy':!input.draft.length?'empty':
+        input.draft.trimStart().startsWith('/')?'slash':'draft')
+      useEffect(()=>{
+        const node=entry.current
+        composers.set(node,item=>{
+          const binding=context.sessions.binding(sessionId)
+          if(!binding || state==='busy') throw Error('请先回到可编辑的对话。')
+          if(state==='slash') throw Error('草稿里已有命令，请先确认原来的内容。')
+          const input=context.conversation.input.for(binding.ctx)
+          const prompt='/'+item.name+' '+(item.prefix??'')+(state==='empty'?item.prompt??'':'')
+          const span={...inputActions.captureInsertion(),start:0,end:0}
+          if(!inputActions.insertText(prompt,span)) throw Error('草稿已变化，请再试一次。')
+          requestAnimationFrame(()=>input.focus())
+        })
+        return ()=>{composers.delete(node)}
+      },[sessionId,context,inputActions,state])
+      if (state!=='empty') return h('span',{ref:entry,hidden:true})
+      return h('div', { ref:entry,'data-workthink-starters': '', role: 'group', 'aria-label': '办公示例' },
         ...starters.map(([name, prompt]) => h('button', {
           key: name, type: 'button', title: prompt,
           // Insert at the captured revision. Never submit, clear attachments,

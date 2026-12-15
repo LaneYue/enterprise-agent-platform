@@ -9,6 +9,7 @@ import { RuntimeHost } from './docker.mjs'
 import { configureModel, restartConfiguredWorkspace } from './model-access.mjs'
 import { relayLive } from './model-relay.mjs'
 import { issueAdminFile } from '../../admin/src/operations.mjs'
+import { publishTable } from '../../admin/src/data.mjs'
 import { setBudget } from './usage.mjs'
 
 export async function build() {
@@ -108,6 +109,7 @@ export async function setEnabled(pool, login, enabled) {
     if (!user) throw new Error('账号不存在。')
     if (!enabled) {
       await db.query('UPDATE login_sessions SET revoked_at=now() WHERE owner_id=$1 AND revoked_at IS NULL', [user.id])
+      await db.query('UPDATE workspaces SET automation_at=NULL,automation_key=NULL WHERE owner_id=$1',[user.id])
       await db.query(`UPDATE workspaces SET address=NULL, state='failed', failure='disabled', lease_until=NULL,
         updated_at=now() WHERE owner_id=$1 AND (volume_registered OR state IN ('queued','starting'))`, [user.id])
     }
@@ -163,7 +165,8 @@ async function main([action, arg, source, option]) {
     }
     return
   }
-  if (!['up','status','invite','disable','enable','restart-scheduler','model','stop','admin','budget'].includes(action)) {
+  if (!['up','status','invite','disable','enable','restart-scheduler','model','stop','admin','budget','publish-data'].includes(action)) {
+    console.log('npm run platform -- publish-data <JSON 文件> [要替换的当前版本号]')
     console.log('npm run platform -- admin | budget <账号> <每月元数|off> [all|flash|pro]')
     console.log('npm run platform -- backup | verify-backup <编号> | restore <编号> <新部署名> <端口>')
     console.log('npm run platform -- check-upgrade | upgrade | rollback <升级备份编号>')
@@ -174,6 +177,12 @@ async function main([action, arg, source, option]) {
   if (action === 'up') return up(cfg, arg !== '--no-build')
   const pool = await database(cfg)
   try {
+    if(action==='publish-data') {
+      if(!arg||option) throw Error('请指定 JSON 文件。替换时还需提供当前版本号。')
+      const saved=await publishTable(pool,arg,source)
+      console.log('已登记只读数据表',saved.name,'第',saved.revision,'版，记录数',saved.count,'请在管理后台分配访问权限。')
+      return
+    }
     if (action==='admin') {
       if (!await workerLive(pool)) throw Error('调度器不在线。')
       console.log('管理入口文件仅供本机管理员使用，15 分钟有效',await issueAdminFile(cfg,pool))

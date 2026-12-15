@@ -161,7 +161,8 @@ export async function restore(cfg,id,stack,port) {
     }
     await pool.query(`UPDATE workspaces SET state=CASE WHEN volume_registered THEN 'stopped' ELSE 'new' END,
       failure=NULL,container_id=NULL,address=NULL,started_at=NULL,lease_until=NULL,pending_at=NULL,
-      pulse_at=NULL,sleep_until=NULL,runtime_busy=true,generation=generation+1`)
+      pulse_at=NULL,sleep_until=NULL,automation_at=NULL,automation_key=NULL,last_wake_key=NULL,
+      runtime_busy=true,generation=generation+1`)
     await event(pool,null,'restored')
   })
   const {unlink}=await import('node:fs/promises')

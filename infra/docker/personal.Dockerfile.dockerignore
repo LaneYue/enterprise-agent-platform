@@ -23,6 +23,15 @@
 !plugins/office-ui/package.json
 !plugins/office-ui/cordis.patch.yml
 !plugins/office-ui/*.js
+!skills/
+!skills/**/SKILL.md
+!skills/**/references/*.md
+!skills/catalog.json
+!skills/definitions.mjs
+!skills/common/requirements.txt
+!skills/common/wt-office
+!skills/common/workthink_office/*.py
+!templates/reports/workthink.json
 !infra/
 !infra/docker/
 !infra/docker/entrypoint.sh

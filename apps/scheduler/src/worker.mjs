@@ -6,6 +6,7 @@ import { RuntimeHost, resources, inspect, verifyContainer } from './docker.mjs'
 import { startRelay, reserveRelayPort } from './model-relay.mjs'
 import { startAdmin } from '../../admin/src/server.mjs'
 import { memoryAvailable, reclaim } from './idle.mjs'
+import { wakeScheduled } from './automation.mjs'
 
 const failures = new Set(['volume_missing','identity_mismatch','volume_mismatch','image_changed','container_mismatch',
   'network_mismatch','account_check','start_failed','startup_timeout','docker_timeout','docker_failed',
@@ -165,6 +166,7 @@ async function serve() {
         lastCheck = Date.now()
         checking=(async()=>{
           await reconcile(pool,host)
+          await wakeScheduled(pool)
           const waiting=(await pool.query("SELECT 1 FROM workspaces WHERE state='queued' LIMIT 1")).rowCount
           await reclaim(pool,host,policy,!!waiting)
         })().catch(error=>console.error('Runtime check failed',error.code??'unavailable')).finally(()=>{checking=null})

@@ -2,6 +2,22 @@
 // native editor routes and model tools. Only an explicit pilot opts in.
 export function apply(ctx) {
   if (process.platform === 'linux' && process.env.WORKTHINK_MANAGED === '1') {
+    ctx.inject(['skills','tools'],async fork=>{
+      const { provider }=await import('./skills.js')
+      const { requestSkills }=await import('./runtime.js')
+      const { registerDataBridge }=await import('./data.js')
+      // DSH 0.3 caches slash completions per session. The plugin change
+      // event also clears the browser cache for already-open sessions.
+      fork.skills.registerProvider(control=>{
+        const sync=registerDataBridge(fork,control.signal)
+        const registry=provider(control,requestSkills,()=>fork.emit('plugin-manager/changed',{reason:'plugin'}),sync)
+        fork.on('agent/pre-step',async({signal},next)=>{
+          await registry.beforeStep(signal)
+          return next()
+        })
+        return registry
+      })
+    })
     ctx.inject(['webServer','workthinkOfficeLogin','dshLoginOwnership','sessions','sessionQuery'],async fork => {
       const { monitor } = await import('./runtime.js')
       monitor(fork)

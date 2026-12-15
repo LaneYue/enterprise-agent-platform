@@ -6,6 +6,7 @@ import { constants, closeSync, existsSync, fstatSync, mkdirSync, openSync, readF
 import { readFile, readdir } from 'node:fs/promises'
 import { drainSnapshots, nextSequence } from './outbox.js'
 import { basename, join, resolve, sep } from 'node:path'
+import { activeWork, automationStatus } from './automation.js'
 
 const home=process.env.WORKTHINK_HOME
 const outbox=join(home,'archive-outbox')
@@ -44,11 +45,18 @@ async function originals() {
   }
 }
 
-async function post(config,action,body,extra={}) {
+async function post(config,action,body,extra={},signal) {
   const url='http://'+config.host+':3091/internal/'+config.id+'/'+config.generation+'/'+action
+  const timeout=AbortSignal.timeout(action==='snapshot'?45000:3500)
   const result=await fetch(url,{method:'POST',headers:{authorization:'Bearer '+config.key,...extra},body,
-    redirect:'error',signal:AbortSignal.timeout(action==='pulse'?3500:45000)})
-  if (!result.ok) throw Error('archive unavailable')
+    redirect:'error',signal:signal?AbortSignal.any([timeout,signal]):timeout})
+  if (!result.ok) throw Error('platform unavailable')
+  return result
+}
+
+export async function requestSkills(action,name,signal) {
+  const config=JSON.parse(await readFile('/tmp/workthink-intake.json','utf8'))
+  return (await post(config,action,name,{},signal)).json()
 }
 
 export function monitor(ctx) {
@@ -56,6 +64,12 @@ export function monitor(ctx) {
   let running=false, sending=false, pending=0, retry=false, changed=true
   let lastScan=0
   const problem=join(outbox,'capture.error')
+  let schedule
+  ctx.inject(['schedule'],fork=>{
+    schedule=fork.schedule
+    fork.on('schedule/changed',()=>{changed=true;void tick()})
+    fork.effect(()=>()=>{schedule=undefined})
+  })
   ctx.on('session/event',(session,event)=>{
     changed=true
     if (event.type!=='deliverables/presented') return
@@ -100,12 +114,13 @@ export function monitor(ctx) {
       const files=(await readdir(outbox)).filter(file=>/^[0-9a-f]{64}\.queued$/.test(file))
       pending=files.length
       if (!sending && pending) void flush(config,files)
-      let busy=sending
+      const {running:executing,occurrence}=schedule?await automationStatus(schedule):{running:false,occurrence:null}
+      let busy=sending||executing
       for (const session of ctx.sessions.list()) {
         const activity=await ctx.waterfall('workspace/session-activity',{sessionId:session.id},()=>Promise.resolve([]))
-        if (activity.length) {busy=true;break}
+        if (activeWork(activity,occurrence)) {busy=true;break}
       }
-      const pulse={busy,pending,error:retry||scanFailed||existsSync(problem),changed}
+      const pulse={busy,pending,error:retry||scanFailed||existsSync(problem),changed,occurrence}
       changed=false
       await post(config,'pulse',JSON.stringify(pulse))
     } catch {

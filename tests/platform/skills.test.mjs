@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { builtins, InvalidSkill, parseSkill } from '../../skills/definitions.mjs'
+import { provider } from '../../plugins/office-ui/skills.js'
+import { modifySkill } from '../../apps/platform/src/skills.mjs'
+import { review } from '../../apps/admin/src/publications.mjs'
+
+test('skill files contain instructions only and cannot take a reserved name',()=>{
+  const text='\uFEFF---\r\nname: my-weekly\r\ntitle: 每周报告\r\ndescription: 每周例会\r\n---\r\n保留数据来源。'
+  assert.deepEqual(parseSkill(text),{name:'my-weekly',title:'每周报告',description:'每周例会',content:'保留数据来源。'})
+  for(const name of ['wt-monthly','team-monthly','my-','my-a--b','my-x/../y','my-x_1','my-'+ 'x'.repeat(57)])
+    assert.throws(()=>parseSkill(text.replace('my-weekly',name)),InvalidSkill)
+  for(const declaration of ['name: my-duplicate','description: duplicate','allowed-tools: Read',
+    'authorization: admin','metadata: { role: owner }','title: !local x','<<: *base','title: [abc]'])
+    assert.throws(()=>parseSkill(text.replace('title: 每周报告',declaration+'\ntitle: 每周报告')),InvalidSkill)
+  for(const value of ['',null,{},'no header',text+'\0',text+'字'.repeat(12000),text+'字'.repeat(17000)])
+    assert.throws(()=>parseSkill(value),InvalidSkill)
+})
+
+test('all bundled definitions are available offline with a local resource base',async t=>{
+  const abort=new AbortController()
+  t.after(()=>abort.abort())
+  const skills=provider({signal:abort.signal,invalidate(){}},async()=>{throw Error('offline')})
+  const {candidates,complete}=await skills.list()
+  assert.equal(complete,false)
+  assert.deepEqual(candidates.map(s=>s.name),['wt-analysis','wt-clean','wt-writing','wt-slides','wt-monthly'])
+  for(const entry of candidates) {
+    const full=await skills.get(entry)
+    assert.equal(full.content,builtins.find(s=>s.name===entry.name).content)
+    assert(full.invocation.modelInvocable && full.invocation.userInvocable)
+    assert(existsSync(join(full.resourceBase.path,'SKILL.md')))
+    assert(!('rank' in full || 'locator' in full))
+  }
+})
+
+test('cold steps wait for the authenticated catalog and honor employee cancellation',async t=>{
+  const abort=new AbortController()
+  t.after(()=>abort.abort())
+  let attempts=0
+  const skills=provider({signal:abort.signal,invalidate(){}},async()=>{
+    if(++attempts===1) throw Error('starting')
+    return {skills:[]}
+  })
+  await skills.beforeStep(abort.signal)
+  assert.equal(attempts,2)
+  await assert.rejects(skills.beforeStep(AbortSignal.abort()),{name:'AbortError'})
+})
+
+test('a cached candidate cannot load a disabled, newer or reassigned team definition',async t=>{
+  const abort=new AbortController()
+  t.after(()=>abort.abort())
+  let invalidated=0,notice=0
+  let item={name:'team-weekly',description:'周报',source:'team',publication:'first',revision:1,content:'初版'}
+  const skills=provider({signal:abort.signal,invalidate:()=>invalidated++},async(action,name)=>{
+    if(action==='catalog') return {skills:item?[item]:[]}
+    if(name!==item?.name) throw Error('unknown')
+    return {skill:item}
+  },()=>notice++)
+  const candidate=async()=>(await skills.list()).candidates.find(s=>s.name==='team-weekly')
+  const first=await candidate()
+  assert(!('content' in first || 'resourceBase' in first))
+  assert.equal((await skills.get(first)).content,'初版')
+  item={...item,revision:2,content:'次版'}
+  assert.equal(await skills.get(first),undefined)
+  const second=await candidate()
+  assert.equal((await skills.get(second)).content,'次版')
+  item={...item,publication:'different-origin'}
+  assert.equal(await skills.get(second),undefined)
+  const third=await candidate()
+  item=null
+  assert.equal(await skills.get(third),undefined)
+  assert.equal(await candidate(),undefined)
+  assert(invalidated>=3)
+  assert.equal(notice,3)
+})
+
+test('identity and publication scopes are refused before any database action',async()=>{
+  for(const input of [{action:'save',name:'my-x',owner_id:'other'},{action:'approve',name:'my-x'},
+    {action:'share',name:'my-x',audience:'all'},{action:'toggle',name:'my-x',revision:'1'}])
+    await assert.rejects(modifySkill(null,{},input),{status:400})
+  await assert.rejects(review(null,{decision:'approve',id:'invalid'}),{status:400})
+})

@@ -5,6 +5,8 @@ import pg from 'pg'
 import { activate, login, revoke, session, status, ensure, issueTicket, redeem, HttpError } from './store.mjs'
 import { Gateway, allowedPath } from './gateway.mjs'
 import { internalServer, listFiles, serveFile, touch, transfer } from './files.mjs'
+import { library, modifySkill } from './skills.mjs'
+import { InvalidSkill } from '../../../skills/definitions.mjs'
 
 const asset = file => readFileSync(new URL(file, import.meta.url), 'utf8')
 const html = asset('../web/login.html').replace('<!--brand-->', asset('../../../dsh/branding/login.html'))
@@ -12,6 +14,10 @@ const assets = new Map([
   ['/platform/ui.css', ['text/css',asset('../web/ui.css')]],
   ['/platform/ui.js', ['text/javascript',asset('../web/ui.js')]],
   ['/favicon.svg', ['image/svg+xml',asset('../../../dsh/branding/mark.svg')]],
+])
+const workspaceAssets = new Map([
+  ['/platform/skills.js', ['text/javascript',asset('../web/skills.js')]],
+  ['/platform/skills.css', ['text/css',asset('../web/skills.css')]],
 ])
 
 export function hostname(id, port) {
@@ -49,13 +55,13 @@ function setCookie(res, name, value) {
   res.setHeader('Set-Cookie', name + '=' + (value ?? '') + '; HttpOnly; Path=/; SameSite=Strict; Max-Age=' + (value ? 43200 : 0))
 }
 
-async function read(req, type = 'application/json') {
+async function read(req, type = 'application/json', limit = 8192) {
   if (req.headers['content-type']?.split(';')[0] !== type) throw new HttpError(415,'请求格式错误。')
   const chunks = []
   let size = 0
   for await (const chunk of req) {
     size += chunk.length
-    if (size > 8192) throw new HttpError(413,'请求内容过长。')
+    if (size > limit) throw new HttpError(413,'请求内容过长。')
     chunks.push(chunk)
   }
   const data = Buffer.concat(chunks).toString('utf8')
@@ -80,7 +86,8 @@ function redirect(res, location) {
 function jsonError(res,error) {
   if (res.destroyed) return
   if (res.headersSent) { res.destroy(); return }
-  if (error instanceof HttpError) send(res,error.status,{error:error.message})
+  if (error instanceof InvalidSkill) send(res,400,{error:error.message})
+  else if (error instanceof HttpError) send(res,error.status,{error:error.message})
   else {
     console.error('Platform request failed',error.code ?? error.name)
     send(res,503,{error:'服务暂时不可用，请稍后重试。'})
@@ -234,6 +241,10 @@ export function platform(pool, {port,key}) {
     if (req.headers['service-worker'] || (req.headers.origin && req.headers.origin !== local)) {
       throw new HttpError(403,'请从本人工作区访问。')
     }
+    if (method==='GET' && workspaceAssets.has(path)) {
+      const [type,data]=workspaceAssets.get(path)
+      return send(res,200,data,type)
+    }
     if (method==='POST' && path==='/platform/activity') {
       await touch(pool,current)
       res.writeHead(204).end()
@@ -243,6 +254,11 @@ export function platform(pool, {port,key}) {
       await touch(pool,current)
       return send(res,200,{...await listFiles(pool,current.owner_id,Number(url.searchParams.get('offset')||0)),
         pending:current.archive_pending,error:current.archive_error})
+    }
+    if (path==='/platform/skills' && (method==='GET' || method==='POST')) {
+      await touch(pool,current)
+      if (method==='GET') return send(res,200,await library(pool,current,url.searchParams.get('history')))
+      return send(res,200,await modifySkill(pool,current,await read(req,'application/json',65536)))
     }
     if (method==='GET' || method==='HEAD') {
       const download=/^\/platform\/files\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.exec(path)
