@@ -87,9 +87,11 @@ export async function exerciseOffice(a, b, id, other, screenshot) {
   assert.equal(saved.suggestedFilename(),'pilot-a-summary.csv')
   assert.equal((await readFile(await saved.path(),'utf8')).trim(),csv)
   const coordinates = await link.getAttribute('href')
-  assert.equal(await b.page.evaluate(async url=>(await fetch(url)).status,coordinates),404)
+  // Unknown and not-yet-committed cards are indistinguishable for this owner.
+  assert.equal(await b.page.evaluate(async url=>(await fetch(url)).status,coordinates),409)
   console.log('Employee browser downloaded the advertised CSV and verified its contents')
   assert(!b.traffic.frames.some(text=>/pilot-a-data|PILOT-A-EDIT|WT_TOTAL|personal_python_demo/.test(text)))
   assert(!a.traffic.frames.some(text=>text.includes('pilot-b')))
   console.log('Uploaded CSV aggregated to 87 in a verified result file and delivery card via autonomous pip and Python')
+  return coordinates
 }

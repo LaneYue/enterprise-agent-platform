@@ -20,7 +20,7 @@ export function allowedPath(url, upgrade = false) {
   if (upgrade) return path === '/api/remote.mux' || path.startsWith('/sidebar/ws/')
   if (/^\/api\/auth(?:\/|$)/i.test(path)) return ['/api/auth/me','/api/auth/capabilities'].includes(path)
   if (/^\/api\/(?:pair|connect|remote-ui|token)(\/|$)/i.test(path)) return false
-  return path === '/' || path === '/workthink/delivery' || path === '/open-in-app/apps' ||
+  return path === '/' || path === '/open-in-app/apps' ||
     /^\/(?:api|sidebar|assets|plugins|client|office|workthink-office)\//.test(path) ||
     /^\/(?:manifest\.webmanifest|favicon(?:-dark)?\.svg|favicon\.ico|apple-touch-icon\.png|icon-[\w-]+\.png)$/.test(path)
 }

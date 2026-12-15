@@ -254,18 +254,15 @@ export function platform(pool, {port,key}) {
         const source=['sessionId','seq','index'].map(k=>url.searchParams.get(k)).join(':')
         if (url.searchParams.size!==3 || !/^[\w-]{1,128}:\d+:\d+$/.test(source)) throw new HttpError(400,'交付记录无效。')
         if (await serveFile(pool,current,req,res,null,source)) return
-        // Legacy cards can still read the original working file. If any
-        // member of a new batch is known, never fall through to a newer file.
-        const batch=source.slice(0,source.lastIndexOf(':'))
-        const partial=await pool.query('SELECT 1 FROM file_versions WHERE owner_id=$1 AND batch=$2 LIMIT 1',[current.owner_id,batch])
-        if (current.archive_error || current.archive_pending || partial.rowCount)
-          throw new HttpError(409,'文件尚未完整归档，请稍后从文件记录下载。')
+        // The first heartbeat and the first part of a batch can both lag
+        // behind a visible card. Never substitute mutable workspace bytes.
+        throw new HttpError(409,'暂无完整的交付快照，请稍后从文件记录下载。旧交付请从工作区核对并重新发布。')
       }
     }
     if (!allowedPath(url) || !['GET','HEAD','POST','PUT','PATCH','DELETE'].includes(method)) {
       throw new HttpError(403,'当前工作区不提供该操作。')
     }
-    if (/^\/(?:workthink\/delivery|sidebar\/(?:file|superdoc\/save|archive)|api\/(?:attachment|session\/(?:send|submit|prompt)))/.test(path)
+    if (/^\/(?:sidebar\/(?:file|superdoc\/save|archive)|api\/(?:attachment|session\/(?:send|submit|prompt)))/.test(path)
         || Number(req.headers['content-length'])>65536) await transfer(pool,current,res)
     await gateway.forward(current,req,res)
   }
