@@ -136,6 +136,13 @@ async function scenario(lab) {
       const batch='demo-session:'+seq
       return archive(pool,a1,{kind:'result',name:'月报.csv',source:batch+':'+index,batch,size:n,sha256:digest(data)},data)
     }
+    const workspace=await a.open()
+    const card=seq=>workspace.evaluate(async seq=>{
+      const response=await fetch('/workthink/delivery?sessionId=demo-session&seq='+seq+'&index=0')
+      return response.ok?await response.text():response.status
+    },seq)
+    assert.equal(await card(1),409)
+    assert.equal(await card('1&path=other'),400)
     const first=Buffer.from('first version')
     const version=await add(1,0,1,first)
     assert.equal(await add(1,0,1,first),version)
@@ -143,7 +150,9 @@ async function scenario(lab) {
     assert.notEqual(current,version)
     await add(3,0,2,Buffer.from('partial'))
     await assert.rejects(add(3,1,2,Buffer.alloc(1024*1024)),{status:507})
-    const workspace=await a.open()
+    assert.equal(await card(1),'first version')
+    assert.equal(await card(2),'new version')
+    assert.equal(await card(3),409)
     const files=await workspace.evaluate(async()=>(await (await fetch('/platform/files')).json()).files)
     assert.deepEqual(files.map(file=>file.revision),[2,1])
     assert.equal(await workspace.evaluate(async id=>await(await fetch('/platform/files/'+id)).text(),version),'first version')
@@ -184,8 +193,24 @@ async function scenario(lab) {
     await button('刷新').click()
     await page.getByText('空闲休眠',{exact:true}).first().waitFor()
     await snap('activity')
+    // Hold an already-read overview past logout, even if fetch was aborted.
+    await page.evaluate(()=>{
+      const original=window.fetch
+      window.fetch=async(path,options)=>{
+        const response=await original(path,options)
+        if(path!=='/api/overview') return response
+        const body=await response.json()
+        window.fetch=original
+        return {ok:true,status:200,json:()=>new Promise(resolve=>{window.releaseOverview=()=>resolve(body)})}
+      }
+      window.slowRefresh=document.getElementById('refresh').onclick()
+    })
+    await page.waitForFunction(()=>!!window.releaseOverview)
     await button('退出管理').click()
     await page.locator('#how').waitFor()
+    await page.evaluate(async()=>{window.releaseOverview();await window.slowRefresh})
+    assert(await page.locator('#app').isHidden())
+    assert.equal(await page.locator('#rows tr').count(),0)
     assert.equal(await page.evaluate(async()=>(await fetch('/api/overview')).status),401)
     assert.equal(new URL(page.url()).origin,admin)
     assert.deepEqual(errors,[])
