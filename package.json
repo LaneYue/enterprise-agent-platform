@@ -20,6 +20,7 @@
     "test:platform:live": "node tests/e2e/platform-live.mjs",
     "test:platform:admin": "node tests/e2e/platform-admin.mjs",
     "test:platform:skills": "node tests/e2e/platform-skills.mjs",
+    "test:platform:packages": "node tests/e2e/platform-packages.mjs",
     "test:platform:monthly": "node tests/e2e/platform-monthly.mjs",
     "test:platform:automation": "node tests/e2e/platform-automation.mjs",
     "test:platform:data": "node tests/e2e/platform-data.mjs",

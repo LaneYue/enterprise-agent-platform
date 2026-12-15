@@ -7,6 +7,14 @@ const create=(tag,text,cls)=>{
   return element
 }
 const sources={company:'内置',team:'团队共享',personal:'我的技能',dataset:'企业数据'}
+const packLabel='个人技能包'
+const createPrompt='请把以下需求或本次对话中可复用的流程做成一个 DSH 个人技能包，保存在 $DSH_HOME/skills/<命令名>/。使用未占用的 my- 开头的命令名，写好 SKILL.md 的 name、description 和使用步骤，按需附上 scripts、references 和 assets。用合成数据验证，告诉我如何用 /命令 调用。保留已有技能和原始资料。\n'
+async function encoded(file) {
+  const bytes=new Uint8Array(await file.arrayBuffer())
+  let text=''
+  for(let i=0;i<bytes.length;i+=32768) text+=String.fromCharCode(...bytes.subarray(i,i+32768))
+  return btoa(text)
+}
 const button=(text,run,cls)=>{
   const node=create('button',text,cls)
   node.type='button'
@@ -20,6 +28,7 @@ const line=(...children)=>{
 }
 const time=value=>new Date(value).toLocaleString('zh-CN',{dateStyle:'short',timeStyle:'short'})
 function state(item) {
+  if(item.source==='package') return item.scope+'技能包'
   if(item.source==='team') return (item.category?'团队 · '+item.category:'团队共享')+' · 第 '+item.revision+' 版'
   if(item.source!=='personal') return item.category??sources[item.source]
   const values=['我的','第 '+item.revision+' 版']
@@ -31,7 +40,7 @@ function state(item) {
   return values.join(' · ')
 }
 
-export function openLibrary(insert) {
+export function openLibrary(insert,currentSession) {
   if (document.querySelector('dialog[data-workthink-skills]')) return
   if (!document.querySelector('link[data-workthink-skills]')) {
     const link=create('link')
@@ -46,7 +55,7 @@ export function openLibrary(insert) {
   const title=create('h2','技能库'),main=create('div',null,'wt-main'),notice=create('div',null,'wt-notice')
   notice.setAttribute('role','status')
   const controller=new AbortController()
-  let data=[],tab='all',query='',busy=false,dirty=false
+  let data=[],tab='all',query='',busy=false,dirty=false,packError=''
   const close=()=>{
     if(busy || (dirty && !window.confirm('放弃尚未保存的内容？'))) return
     dialog.close()
@@ -74,8 +83,29 @@ export function openLibrary(insert) {
     if(!res.ok) throw Error(result.error||'暂时无法访问技能库，请稍后重试。')
     return result
   }
+  async function packages(action,payload={}) {
+    const sessionId=currentSession()
+    const res=await fetch('/workthink/skill-packages',{method:'POST',cache:'no-store',
+      signal:AbortSignal.any([controller.signal,AbortSignal.timeout(25000)]),
+      headers:{'content-type':'application/json','x-workthink-package':'1'},
+      body:JSON.stringify({...payload,action,sessionId})})
+    if(sessionId!==currentSession()) throw Error('对话已切换，请重新打开技能库。')
+    if(res.ok && action==='export') return res.blob()
+    const result=await res.json()
+    if(!res.ok) throw Error(result.error||'请检查技能包后重试。')
+    return result
+  }
   async function catalog() {
-    const {skills,sources}=await request()
+    packError=''
+    const [{skills,sources},native]=await Promise.all([request(),packages('list').catch(async()=>{
+      // The new-conversation button can switch composers during a fetch.
+      await new Promise(resolve=>setTimeout(resolve,300))
+      return packages('list')
+    }).catch(()=>{
+      packError='个人技能包暂时不可用，请打开对话后刷新。'
+      return {packages:[]}
+    })])
+    const bundles=native.packages.map(item=>({...item,title:item.name,source:'package',enabled:true}))
     const tables=sources.map(source=>({
       name:source.name,title:source.title,source:'dataset',enabled:true,revision:source.revision,
       category:'只读 · 第 '+source.revision+' 版 · '+source.count+' 行',description:source.description,
@@ -83,7 +113,7 @@ export function openLibrary(insert) {
       prefix:'请使用企业数据表「'+source.title+'」（'+source.name+' 第 '+source.revision+' 版），',
       prompt:'核对明细并生成分析工作簿。',
     }))
-    return [...skills,...tables]
+    return [...skills,...bundles,...tables]
   }
   async function act(operation) {
     if (busy) return
@@ -103,13 +133,17 @@ export function openLibrary(insert) {
     const {name}=await request(payload)
     dirty=false
     data=await catalog()
-    const item=data.find(x=>x.name===name)
+    const item=data.find(x=>x.name===name && x.source==='personal')
     if(item) detail(item)
     else list()
     notice.textContent=message
   })
-  const label=item=>item.title+(['team','personal'].includes(item.source)?' · '+sources[item.source]+' /'+item.name:'')
-  const current=(item,run)=>act(async()=>{
+  const label=item=>item.source==='package'?packLabel+' /'+item.name:
+    item.title+(['team','personal'].includes(item.source)?' · '+sources[item.source]+' /'+item.name:'')
+  const compose=instruction=>{
+    try{insert({instruction});dialog.close()}catch(error){notice.textContent=error.message}
+  }
+  const current=(item,run,inspect=false)=>act(async()=>{
     data=await catalog()
     const fresh=data.find(entry=>entry.source===item.source && entry.name===item.name)
     if(!fresh || fresh.enabled!==item.enabled || fresh.revision!==item.revision || fresh.publication!==item.publication) {
@@ -117,6 +151,12 @@ export function openLibrary(insert) {
       list()
       notice.textContent='可用范围或版本已变更，列表已刷新。请重新选择，原草稿已保留。'
       return
+    }
+    if(item.source==='package' && fresh.enabled) {
+      if(item.scope!==fresh.scope) throw Error('技能包位置已变更，请重新选择。')
+      // A direct invocation uses the DSH catalog. Packaging limits apply
+      // only to reading the full tree for a preview or a transfer.
+      if(inspect||item.digest) Object.assign(fresh,await packages('detail',{name:item.name,digest:item.digest}))
     }
     run(fresh)
   })
@@ -132,6 +172,7 @@ export function openLibrary(insert) {
   }
   function list() {
     start('技能库')
+    if(packError) notice.textContent=packError
     const search=create('input')
     search.type='search'
     search.placeholder='搜索技能、命令或用途'
@@ -141,11 +182,11 @@ export function openLibrary(insert) {
     const tabs=line(),rows=create('ul')
     const display=()=>{
       rows.replaceChildren()
-      const options=data.filter(item=>(tab==='all'||item.source===tab) &&
+      const options=data.filter(item=>(tab==='all'||item.source===tab||(tab==='personal'&&item.source==='package')) &&
         [item.title,item.name,item.category,item.description].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
       for (const item of options) {
         const li=create('li')
-        const open=button('',()=>current(item,detail),'wt-summary')
+        const open=button('',()=>current(item,detail,true),'wt-summary')
         open.setAttribute('aria-label','查看 '+label(item))
         open.append(line(create('b',item.title),create('small',state(item))),
           create('span',item.description))
@@ -153,7 +194,7 @@ export function openLibrary(insert) {
         rows.append(li)
       }
       if(!options.length) rows.append(create('li',query?'没有匹配的技能。':tab==='personal'?
-        '可新建个人技能，也可导入已有的 SKILL.md。':'暂无共享技能。','wt-empty'))
+        '可在对话中创建技能包，也可导入技能包或 SKILL.md。':'暂无共享技能。','wt-empty'))
     }
     for (const [key,name] of Object.entries({all:'全部',...sources})) {
       if(key==='dataset'&&!data.some(item=>item.source==='dataset')) continue
@@ -167,11 +208,16 @@ export function openLibrary(insert) {
     }
     tabs.classList.add('wt-tabs')
     search.oninput=()=>{query=search.value;display()}
-    main.append(line(search,button('导入',()=>importFile()),button('新建',()=>edit(),'wt-solid')),tabs,rows)
+    const actions=line(search,button('导入',()=>importFile()),button('新建',()=>edit()),
+      button('对话创建',()=>compose(createPrompt),'wt-solid'))
+    actions.classList.add('wt-library-top')
+    main.append(actions,tabs,rows)
+    if(packError) main.append(button('刷新技能包',refresh))
     display()
   }
   function detail(item) {
     start(item.title)
+    if(item.source==='package') return packageDetail(item)
     const personal=item.source==='personal'
     const info=[sources[item.source],(item.source==='dataset'?'':'/')+item.name,state(item)]
     const actions=line(button('返回技能库',list))
@@ -186,6 +232,30 @@ export function openLibrary(insert) {
     actions.append(use(item))
     actions.classList.add('wt-actions')
     main.append(create('small',[...new Set(info)].join(' · ')),create('p',item.description),create('pre',item.content),actions)
+  }
+  function packageFiles(item) {
+    const summary=create('details')
+    summary.open=true
+    summary.append(create('summary','包内文件 · '+item.files.length+' 个 · '+Math.ceil(item.size/1024)+' KiB'))
+    for(const file of item.files)
+      summary.append(create('small',file.path+' · '+file.size+' 字节'+(file.executable?' · 可执行':'')))
+    return summary
+  }
+  function packageDetail(item) {
+    const actions=line(button('返回技能库',list))
+    actions.classList.add('wt-actions')
+    actions.append(
+      button('对话修改',()=>compose('请在原目录修改我现有的 DSH 技能包 /'+item.name+'，保留已有资源，完成后用合成数据验证。修改要求如下。\n')),
+      button('导出 ZIP',()=>act(async()=>{
+        const blob=await packages('export',{name:item.name,digest:item.digest})
+        const link=create('a')
+        link.download=item.name+'.zip'
+        link.href=URL.createObjectURL(blob)
+        link.click()
+        setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+      })),use(item))
+    main.append(create('small',state(item)+' · /'+item.name+(item.modelInvocable===false?' · 仅手动调用':'')),
+      create('p',item.description),create('pre',item.content),packageFiles(item),actions)
   }
   function identity(item) {return {name:item.name,revision:item.revision}}
   function confirmAction(item,action) {
@@ -244,13 +314,54 @@ export function openLibrary(insert) {
     start('导入个人技能')
     const file=create('input')
     file.type='file'
-    file.accept='.md,text/markdown'
+    file.accept='.md,.zip,.skill,text/markdown,application/zip'
     file.setAttribute('aria-label','选择 SKILL.md')
-    main.append(create('p','选择 UTF-8 编码的单个 SKILL.md，最大 48 KiB。请先检查内容，移除密钥和个人数据。'),file)
+    const directory=create('input')
+    directory.type='file'
+    directory.webkitdirectory=true
+    directory.hidden=true
+    directory.setAttribute('aria-label','选择技能包文件夹')
+    main.append(create('p','选择 SKILL.md、ZIP、.skill 或包含 SKILL.md 的文件夹。完整技能包可带脚本、模板和参考资料，展开后最多 8 MiB、256 个文件。'),
+      line(file,button('选择文件夹',()=>directory.click())),directory)
+    const preview=async payload=>{
+      const pack=await packages('preview',payload)
+      start('导入技能包')
+      main.append(create('b','/'+pack.name+' · '+pack.title),create('p',pack.description),create('pre',pack.content),
+        create('small',[pack.invocation.userInvocable?'可手动调用':'不显示在技能库和 / 菜单',
+          pack.invocation.modelInvocable?'允许 Agent 自动调用':'禁止 Agent 自动调用'].join(' · ')),
+        packageFiles(pack),create('p','仅导入可信来源。导入不会运行脚本，后续 Agent 可以在你的个人容器内使用这些文件。'),
+        line(button('取消',importFile),button('确认导入技能包',()=>act(async()=>{
+          await packages('install',{...payload,digest:pack.digest})
+          tab='personal'
+          query=''
+          for(let attempt=0;attempt<8;attempt++) {
+            data=await catalog()
+            if(!pack.invocation.userInvocable || data.some(item=>item.source==='package'&&item.name===pack.name)) break
+            await new Promise(resolve=>setTimeout(resolve,350))
+          }
+          list()
+          notice.textContent=pack.invocation.userInvocable?'已保存个人技能包 /'+pack.name+'。':
+            '已保存 '+pack.name+'。按该包设置，未列入手动调用菜单。'
+        }),'wt-solid')))
+    }
+    directory.onchange=()=>act(async()=>{
+      const entries=[...directory.files]
+      directory.value=''
+      if(!entries.length) return
+      if(entries.length>256 || entries.reduce((sum,f)=>sum+f.size,0)>8*1024*1024) throw Error('技能包过大，请核对文件。')
+      const files=[]
+      for(const entry of entries) files.push({path:entry.webkitRelativePath.split('/').slice(1).join('/'),data:await encoded(entry)})
+      await preview({files})
+    })
     const input=field('文件内容','---\nname: my-weekly\ntitle: 客户周报\ndescription: 每周汇总客户反馈\n---\n编写步骤…','',49152,11)
     file.onchange=()=>act(async()=>{
       const entry=file.files[0]
       if(!entry) return
+      if(/\.(zip|skill)$/i.test(entry.name)) {
+        if(entry.size>9*1024*1024) throw Error('压缩文件过大，请核对文件。')
+        await preview({zip:await encoded(entry)})
+        return
+      }
       if(!/\.md$/i.test(entry.name)||entry.size>49152) throw Error('请选择 48 KiB 以内的 Markdown 文件。')
       try {input.value=new TextDecoder('utf-8',{fatal:true}).decode(await entry.arrayBuffer())}
       catch {throw Error('请使用 UTF-8 编码。')}

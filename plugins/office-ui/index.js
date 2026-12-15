@@ -2,6 +2,18 @@
 // native editor routes and model tools. Only an explicit pilot opts in.
 export function apply(ctx) {
   if (process.platform === 'linux' && process.env.WORKTHINK_MANAGED === '1') {
+    ctx.inject(['webServer','workthinkOfficeLogin','dshLoginOwnership','sessionSkillCatalog'],async fork=>{
+      const { registerPackages }=await import('./packages.js')
+      registerPackages(fork)
+      // The browser caches slash completions independently of the native
+      // filesystem catalog. Invalidate after a provider change.
+      let timer
+      fork.on('skills/change',()=>{
+        clearTimeout(timer)
+        timer=setTimeout(()=>fork.emit('plugin-manager/changed',{reason:'plugin'}),200)
+      })
+      fork.effect(()=>()=>clearTimeout(timer))
+    })
     ctx.inject(['skills','tools'],async fork=>{
       const { provider }=await import('./skills.js')
       const { requestSkills }=await import('./runtime.js')

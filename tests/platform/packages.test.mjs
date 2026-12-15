@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { mkdtemp,readFile,realpath,rm,writeFile,link } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { zipSync } from 'fflate'
+import { InvalidSkill } from '../../skills/definitions.mjs'
+import { snapshot,manifest } from '../../skills/package.mjs'
+import { unpack,packZip,readPackage,installPackage,personalPacks } from '../../plugins/office-ui/packages.js'
+
+const file=(path,bytes)=>({path,data:Buffer.from(bytes).toString('base64')})
+const skill=file('SKILL.md','---\nname: my-a\ndescription: 示例\ndisable-model-invocation: true\n---\n核对附件。')
+const assets=[skill,file('assets/模板.xlsx',[0,1,2,254,255]),file('scripts/a.py','print(34)')]
+const zip=input=>({zip:Buffer.from(zipSync(input)).toString('base64')})
+
+test('portable archives retain binary assets, paths and DSH invocation policy',()=>{
+  const a=snapshot([...assets,{...file('scripts/run','echo demo'),executable:true}])
+  const b=unpack({zip:Buffer.from(packZip(a)).toString('base64')})
+  assert.deepEqual(a,b)
+  assert.equal(a.digest,snapshot(a.files.toReversed()).digest)
+  assert.equal(a.invocation.modelInvocable,false)
+  assert.equal(a.invocation.userInvocable,true)
+  assert(!JSON.stringify(manifest(a)).includes(assets[1].data))
+  assert.equal(unpack(zip({'SKILL.md':Buffer.from(skill.data,'base64')})).name,'my-a')
+})
+
+test('invalid archives cannot supply absolute paths, links, ambiguous files, or a second skill',()=>{
+  for(const path of ['../out','./file','/tmp/file','D:/out','a\\b','a//b','a/../b','.env','.git/config',
+    'assets/skill.md','ASSETS/模板.xlsx','scripts','scripts/a.py/a','SKILL.md'])
+    assert.throws(()=>snapshot([...assets,file(path,'x')]),InvalidSkill)
+  const md=Buffer.from(skill.data,'base64')
+  assert.throws(()=>unpack(zip({'SKILL.md':md,'link':[Buffer.from('abc'),{attrs:0o120777<<16,os:3}]})),InvalidSkill)
+  assert.throws(()=>unpack(zip({'a/SKILL.md':md,'b/SKILL.md':md})),InvalidSkill)
+  assert.throws(()=>unpack(zip({'SKILL.md':md,'big':Buffer.alloc(8*1024*1024)})),InvalidSkill)
+  assert.throws(()=>snapshot([file('SKILL.md','---\nname: ../a\ndescription: test\n---\nbody')]),InvalidSkill)
+  assert.throws(()=>snapshot([skill,{path:'a',data:'@@'}]),InvalidSkill)
+  assert.throws(()=>unpack({zip:'broken'}),InvalidSkill)
+})
+
+test('a package is installed only as a complete directory, never over an existing one',async t=>{
+  const root=await mkdtemp(join(await realpath(tmpdir()),'workthink-package-'))
+  t.after(()=>rm(root,{recursive:true,force:true}))
+  const a=snapshot(assets)
+  const path=await installPackage(root,a)
+  assert.equal((await readPackage(path)).digest,a.digest)
+  const changed=snapshot([...assets,file('resources/other','abc')])
+  await assert.rejects(installPackage(root,changed),{status:409})
+  assert.equal((await readPackage(path)).digest,a.digest)
+  await link(join(path,'SKILL.md'),join(path,'linked.md'))
+  await assert.rejects(readPackage(path),InvalidSkill)
+})
+
+test('only current personal and project directories are eligible for the native library',()=>{
+  const home=join(tmpdir(),'dsh'),agents=join(tmpdir(),'.agents'),personalRoot=join(home,'workspaces','person')
+  const entries=[join(home,'skills'),join(agents,'skills'),join(personalRoot,'.dsh','skills'),
+    join(personalRoot,'case','.agents','skills'),join(home,'workspaces','other','.dsh','skills'),
+    join(home,'system','skills')].map((root,i)=>({name:'unit-'+i,path:join(root,'unit-'+i,'SKILL.md')}))
+  entries.push({name:'flat',path:join(home,'skills','flat.md')},{name:'internal'})
+  assert.deepEqual(personalPacks(entries,{personalRoot},home,agents).map(item=>item.name),
+    ['unit-0','unit-1','unit-2','unit-3'])
+})

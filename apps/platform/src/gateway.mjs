@@ -31,7 +31,7 @@ export function forwardedHeaders(headers, address, cookie, upgrade = false) {
   if (headers.origin) result.origin = 'http://' + host
   for (const name of ['accept','accept-language','content-type','content-length','range','if-range',
     'if-match','if-none-match','if-modified-since','content-encoding','user-agent','sec-fetch-site',
-    'sec-fetch-mode','sec-fetch-dest','x-workthink-office']) {
+    'sec-fetch-mode','sec-fetch-dest','x-workthink-office','x-workthink-package']) {
     if (headers[name] !== undefined) result[name] = headers[name]
   }
   if (upgrade) {
