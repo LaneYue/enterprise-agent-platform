@@ -61,9 +61,10 @@ async function restart(cfg,plan) {
     const ids=plan.workspaces.filter(w=>w.wasReady).map(w=>w.id)
     const limit=Date.now()+150000
     do {
-      const {rows}=await pool.query('SELECT state FROM workspaces WHERE id=ANY($1::uuid[])',[ids])
-      if (rows.length===ids.length && rows.every(r=>r.state==='ready')) return
-      if (rows.some(r=>r.state==='failed')) break
+      const {rows}=await pool.query(`SELECT w.state,e.enabled FROM workspaces w JOIN employees e ON e.id=w.owner_id
+        WHERE w.id=ANY($1::uuid[])`,[ids])
+      if (rows.length===ids.length && rows.every(r=>!r.enabled || r.state==='ready')) return
+      if (rows.some(r=>r.enabled && r.state==='failed')) break
       await delay(500)
     }while(Date.now()<limit)
     throw Error('未能恢复原在线工作区。')
@@ -82,7 +83,7 @@ export async function upgrade(cfg) {
   const {id,homes}=await backup(cfg)
   await verifyBackup(cfg,id)
   console.log('加密备份已验证',id,'个人卷数量',homes)
-  await writeFile(join(cfg.state,'backups',id,'upgrade.json'),JSON.stringify(plan),{mode:0o600,flag:'wx'})
+  await writeFile(join(cfg.state,'backups',id,'upgrade.json'),JSON.stringify(plan),{mode:0o600,flag:'wx',flush:true})
   for (const row of plan.workspaces) {
     const spec=resources(cfg.project,row)
     const old=await inspect('container',spec.name)
@@ -102,20 +103,43 @@ export async function rollback(cfg,id) {
   const plan=JSON.parse(await readFile(path,'utf8'))
   requireState(plan.project===cfg.project && /^sha256:[0-9a-f]{64}$/.test(plan.previousImage) &&
     await inspect('image',plan.previousImage),'无法核对原网关镜像。')
+  // The original Docker IDs are durable across rename. Each old instance
+  // may still have its original name, be parked, or already be restored.
   const changes=[]
+  const host=new RuntimeHost(cfg)
   for (const row of plan.workspaces) {
     const spec=resources(cfg.project,row)
-    const old=await inspect('container',spec.name+'-before-'+id)
-    requireState(old && old.Id===row.previous && !old.State.Running,'无法核对原容器。')
+    await host.volume({...row,volume_registered:true},spec)
+    requireState(/^[a-f0-9]{64}$/.test(row.previous),'原容器标识无效。')
+    const old=await inspect('container',row.previous)
+    requireState(old && old.Id===row.previous && (old.Name==='/'+spec.name ||
+      (old.Name==='/'+spec.name+'-before-'+id && !old.State.Running)),'无法核对原容器。')
     verifyContainer(old,spec)
+    const current=await inspect('container',spec.name)
+    if (current && current.Id!==old.Id) {
+      verifyContainer(current,spec)
+      requireState(!await inspect('container',spec.name+'-after-'+id),'回退时发现同名保留容器。')
+    }
     changes.push({row,spec,old})
   }
+  const metadata=await inspect('volume',cfg.project+'_metadata')
+  requireState(metadata?.Labels?.['com.docker.compose.project']===cfg.project,'无法核对原数据库。')
+  await compose(cfg,['up','-d','--no-build','--wait','db'])
+  const check=await database(cfg)
+  try {
+    for(const {row} of changes) {
+      const match=await check.query('SELECT 1 FROM workspaces WHERE id=$1 AND owner_id=$2 AND volume_id=$3',
+        [row.id,row.owner_id,row.volume_id])
+      requireState(match.rowCount,'无法核对原工作区归属。')
+    }
+  } finally {await check.end()}
   await halt(cfg)
-  for (const {row,spec,old} of changes) {
+  for (const {spec,old} of changes) {
     const current=await inspect('container',spec.name)
     if(current) {
       verifyContainer(current,spec)
       requireState(!current.State.Running,'新容器仍在运行。')
+      if(current.Id===old.Id) continue
       await docker(['rename',current.Id,spec.name+'-after-'+id])
     }
     await docker(['rename',old.Id,spec.name])

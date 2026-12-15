@@ -155,7 +155,7 @@ async function scenario({cfg,pool,row}) {
     a.traffic.failures.clear()
     console.log('Stopped workspace woke in place. The original login was accepted')
     try {
-      await exerciseOffice(a,b,a2.container_id,b1.container_id,screenshot)
+      const firstCard=await exerciseOffice(a,b,a2.container_id,b1.container_id,screenshot)
       assert.deepEqual([...a.traffic.failures],[])
       const snapshots=await until(async()=>{
         const result=await a.page.evaluate(async()=>(await fetch('/platform/files')).json())
@@ -189,6 +189,7 @@ async function scenario({cfg,pool,row}) {
       const [latest,earlier]=await a.page.evaluate(async ids=>Promise.all(ids.map(async id=>
         (await fetch('/platform/files/'+id)).text())),versions.map(v=>v.id))
       assert(latest.includes('合计已复核') && !earlier.includes('合计已复核'))
+      assert.equal(await a.page.evaluate(async url=>(await fetch(url)).text(),firstCard),earlier)
       console.log('Timed-out tool retried without approval. Both published versions are independently downloadable')
     } catch(error) {
       console.log('Workbench HTTP failures', [...a.traffic.failures])

@@ -89,6 +89,8 @@ export async function ensure(pool, current) {
     if (!online.rowCount) throw new HttpError(503,'工作区启动服务暂时离线，请稍后重试或联系管理员。')
     if (row.state==='ready') await db.query('UPDATE workspaces SET last_active_at=now(),pending_at=NULL WHERE id=$1',[row.id])
     if (['ready', 'queued', 'starting'].includes(row.state)) return status(row)
+    if (row.state==='failed' && ['runtime_check','disabled'].includes(row.failure))
+      throw new HttpError(409,'正在核对原工作区运行状态，请稍后重试。')
     const { rows:[next] } = await db.query(`UPDATE workspaces SET state='queued', generation=generation+1,
       failure=NULL,operation_id=gen_random_uuid(), updated_at=now() WHERE id=$1 RETURNING *`, [row.id])
     await event(db, row.owner_id, 'wake_requested', next.generation)

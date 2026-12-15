@@ -23,13 +23,36 @@ window.__ModuleLoader__.load({
       return h('span', { 'data-workthink-name': '' }, 'workthink')
     }
     function Download({actionUrl}) {
+      const [label,setLabel]=require('react').useState('下载')
       const source = new URL(actionUrl,location.origin)
       if (source.origin !== location.origin || source.pathname !== '/api/present.open') return null
-      return h('a', {href:'/workthink/delivery' + source.search,download:'','data-workthink-download':'',
+      const href='/workthink/delivery'+source.search
+      async function download(event) {
+        event.preventDefault()
+        if(label==='正在归档') return
+        const link=event.currentTarget
+        setLabel('正在归档')
+        try {
+          for(let i=0;i<8 && link.isConnected;i++) {
+            if(i) await new Promise(resolve=>setTimeout(resolve,600))
+            const result=await fetch(href,{method:'HEAD',redirect:'error',signal:AbortSignal.timeout(5000)})
+            if(result.status===409) continue
+            if(!result.ok || !link.isConnected) break
+            const file=document.createElement('a')
+            file.href=href
+            file.download=''
+            file.click()
+            setLabel('下载')
+            return
+          }
+        } catch { /* The employee can retry without leaving the card. */ }
+        setLabel('暂无快照，重试')
+      }
+      return h('a', {href,onClick:download,download:'','data-workthink-download':'',
         title:'下载文件','aria-label':'下载文件'},
       h('svg',{width:15,height:15,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.8,
         strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true},
-      h('path',{d:'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4'})), '下载')
+      h('path',{d:'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4'})), label)
     }
     function FileHistory({close}) {
       const {useEffect,useRef,useState}=require('react')

@@ -19,9 +19,7 @@ export function apply(ctx) {
       })
     })
     ctx.inject(['webServer','workthinkOfficeLogin','dshLoginOwnership','sessions','sessionQuery'],async fork => {
-      const { registerDownloads } = await import('./delivery.js')
       const { monitor } = await import('./runtime.js')
-      registerDownloads(fork)
       monitor(fork)
     })
   }

@@ -3,7 +3,8 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync,
   readlinkSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
-import { readFile, readdir, unlink } from 'node:fs/promises'
+import { readFile, readdir } from 'node:fs/promises'
+import { drainSnapshots, nextSequence } from './outbox.js'
 import { basename, join, resolve, sep } from 'node:path'
 import { activeWork, automationStatus } from './automation.js'
 
@@ -27,7 +28,7 @@ function snapshot(path,meta,expected) {
     if (end.mtimeMs!==stat.mtimeMs || bytes.length!==stat.size || (expected && sha256!==expected))
       throw Error('changed')
     const temp=join(outbox,randomUUID()+'.tmp')
-    const header=Buffer.from(JSON.stringify({...meta,name:basename(path),sha256})+'\n')
+    const header=Buffer.from(JSON.stringify({...meta,name:basename(path),sha256,sequence:nextSequence(outbox)})+'\n')
     writeFileSync(temp,Buffer.concat([header,bytes]),{flag:'wx',mode:0o600,flush:true})
     renameSync(temp,join(outbox,hash(meta.source)+suffix))
   } finally {closeSync(fd)}
@@ -93,23 +94,11 @@ export function monitor(ctx) {
 
   async function flush(config,files) {
     sending=true
-    let failed=false
     try {
-      for (const file of files) {
-        const path=join(outbox,file)
-        try {
-          const raw=await readFile(path)
-          const newline=raw.indexOf(10)
-          if (newline<0 || newline>4096) throw Error('invalid receipt')
-          const header=raw.subarray(0,newline)
-          const meta=JSON.parse(header)
-          const bytes=raw.subarray(newline+1)
-          await post(config,'snapshot',bytes,{'x-workthink-snapshot':header.toString('base64url')})
-          if (meta.kind==='original') writeFileSync(path.slice(0,-suffix.length)+'.saved','',{mode:0o600})
-          await unlink(path)
-        } catch { failed=true }
-      }
-      retry=failed
+      retry=!await drainSnapshots(outbox,files,(header,bytes)=>
+        post(config,'snapshot',bytes,{'x-workthink-snapshot':header.toString('base64url')}))
+    } catch {
+      retry=true
     } finally {sending=false}
   }
 

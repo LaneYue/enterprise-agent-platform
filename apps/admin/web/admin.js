@@ -35,6 +35,7 @@ const fmt=n=>Number(n).toLocaleString('zh-CN')
 const date=s=>s?new Date(s).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'—'
 const size=bytes=>bytes>1073741824?(bytes/1073741824).toFixed(2)+' GiB':(bytes/1048576).toFixed(1)+' MiB'
 let view='people',data=null,loading=false,submit,toast
+let session=new AbortController()
 const scheme=matchMedia('(prefers-color-scheme: dark)')
 const modes=['跟随系统','浅色','深色']
 let appearance=Number(localStorage.getItem('workthink-admin-theme'))||0
@@ -76,6 +77,13 @@ const message=text=>{
   toast=setTimeout(()=>el('toast').hidden=true,3500)
 }
 function lock(text) {
+  session.abort()
+  session=new AbortController()
+  loading=false
+  el('refresh').disabled=false
+  el('apply').disabled=false
+  el('toast').hidden=true
+  el('search').value=''
   data=null
   el('modal').close()
   el('app').hidden=true
@@ -85,10 +93,13 @@ function lock(text) {
   for (const id of ['rows','fields','metrics']) el(id).replaceChildren()
 }
 async function request(path,body) {
+  const {signal}=session
   const response=await fetch('/api/'+path,{method:body?'POST':'GET',
     headers:body?{'content-type':'application/json'}:{},body:body?JSON.stringify(body):undefined,
-    cache:'no-store',signal:AbortSignal.timeout(path==='model'?140000:path==='import'?45000:18000)}).catch(()=>{throw Error('管理服务连接中断，请检查调度器。')})
+    cache:'no-store',signal:AbortSignal.any([signal,AbortSignal.timeout(path==='model'?140000:path==='import'?45000:18000)])})
+    .catch(()=>{throw Error('管理服务连接中断，请检查调度器。')})
   const result=await response.json()
+  signal.throwIfAborted()
   if(response.status===401) lock(result.error)
   if(!response.ok) throw Error(result.error||'操作失败。')
   return result
@@ -485,18 +496,22 @@ function render() {
 }
 async function load() {
   if (loading) return
+  const {signal}=session
   loading=true
   el('refresh').disabled=true
   try {
-    data=await request('overview')
+    const overview=await request('overview')
+    if(signal.aborted) return
+    data=overview
     el('locked').hidden=true
     el('app').hidden=false
     el('warning').hidden=true
     render()
   } catch(error) {
+    if(signal.aborted) return
     if(!data) lock(error.message)
     else { el('warning').hidden=false;el('warning').textContent=error.message }
-  } finally {loading=false;el('refresh').disabled=false}
+  } finally {if(!signal.aborted) {loading=false;el('refresh').disabled=false}}
 }
 for (const id of Object.keys(pages)) el(id).onclick=()=>{
   view=id
@@ -507,21 +522,27 @@ for (const id of Object.keys(pages)) el(id).onclick=()=>{
 el('search').oninput=el('filter').onchange=render
 el('refresh').onclick=load
 el('logout').onclick=async()=>{
-  try{await request('logout',{});lock('已退出管理后台。')}catch(error){message(error.message)}
+  const {signal}=session
+  try {
+    await request('logout',{})
+    if(!signal.aborted) lock('已退出管理后台。')
+  } catch(error) {if(!signal.aborted) message(error.message)}
 }
 el('close').onclick=el('cancel').onclick=()=>el('modal').close()
 el('modal').onclose=()=>{el('fields').replaceChildren();submit=null}
 el('form').onsubmit=async event=>{
   event.preventDefault()
   if (el('apply').disabled || !submit) return
+  const {signal}=session
   el('apply').disabled=true
   el('problem').textContent=''
   try {
     const result=await submit()
+    if(signal.aborted) return
     if (result!==false) {el('modal').close();message(result)}
     await load()
-  } catch(error) {el('problem').textContent=error.message}
-  finally {el('apply').disabled=false}
+  } catch(error) {if(!signal.aborted) el('problem').textContent=error.message}
+  finally {if(!signal.aborted) el('apply').disabled=false}
 }
 async function init() {
   const ticket=new URLSearchParams(location.hash.slice(1)).get('ticket')

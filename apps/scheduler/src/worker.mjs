@@ -12,13 +12,14 @@ const failures = new Set(['volume_missing','identity_mismatch','volume_mismatch'
   'network_mismatch','account_check','start_failed','startup_timeout','docker_timeout','docker_failed',
   'image_missing','invalid_image','not_found','gateway_missing'])
 
-async function claim(pool,capacity) {
+export async function claim(pool,capacity) {
   return transaction(pool, async db => {
     const {rows:[row]} = await db.query(`SELECT w.*, e.login FROM workspaces w
       JOIN employees e ON e.id=w.owner_id WHERE e.enabled AND (SELECT requested FROM scheduler_state) AND
       ((w.state='starting' AND w.lease_until<now()) OR (w.state='queued'
         AND (w.sleep_until IS NULL OR w.sleep_until<now()) AND $1::boolean AND
-        (SELECT count(*) FROM workspaces WHERE state IN ('ready','starting') OR sleep_until>now())
+        (SELECT count(*) FROM workspaces WHERE state IN ('ready','starting') OR sleep_until>now()
+          OR (state='failed' AND failure IN ('runtime_check','disabled')))
           <(SELECT max_running FROM runtime_policy)))
       ORDER BY w.updated_at LIMIT 1 FOR UPDATE OF w SKIP LOCKED`,[capacity])
     if (!row) return
@@ -70,33 +71,46 @@ async function startOne(pool, host, row) {
 
 export async function reconcile(pool, host) {
   const {rows} = await pool.query(`SELECT w.*,e.enabled FROM workspaces w JOIN employees e ON e.id=w.owner_id
-    WHERE w.state='ready' OR (NOT e.enabled AND w.volume_registered AND w.state<>'stopped')`)
+    WHERE w.state='ready' OR (w.state='failed' AND w.failure IN ('runtime_check','disabled'))`)
   for (const row of rows) {
     const spec = resources(host.cfg.project, row)
-    let changed = false
+    const disabling=!row.enabled || row.failure==='disabled'
+    let state='stopped', address=null, failure=null
     try {
       const container = await inspect('container', spec.name)
       if (container) verifyContainer(container, spec)
-      if (!row.enabled) await host.stop(row)
-      else if (container?.State.Running && container.Id === row.container_id &&
-        container.State.StartedAt === row.started_at &&
-        container.NetworkSettings.Networks[spec.network]?.IPAddress === row.address) {
+      // A missing name alone does not prove that the recorded process exited.
+      if(row.container_id && container?.Id!==row.container_id &&
+        (await inspect('container',row.container_id))?.State.Running) throw Error('identity_mismatch')
+      if (disabling) {
+        await host.stop(row)
+        if(container && (await inspect('container',container.Id))?.State.Running) continue
+      } else if (container?.State.Running) {
+        const ip=container.NetworkSettings.Networks[spec.network]?.IPAddress
+        if (!ip || container.Id!==row.container_id || container.State.StartedAt!==row.started_at ||
+          (row.address && row.address!==ip)) throw Error('identity_mismatch')
+        await host.volume(row,spec)
         await host.network(spec)
-        continue
+        if(row.state==='ready') continue
+        state='ready'
+        address=ip
       }
-      changed = true
     } catch (error) {
       console.error('Workspace check failed', row.id, error.code)
-      if (!row.enabled) continue
-      changed = true
+      if(row.state==='failed') continue
+      state='failed'
+      failure=disabling?'disabled':'runtime_check'
     }
-    if (changed) {
-      await transaction(pool, async db => {
-        const updated = await db.query(`UPDATE workspaces SET state='stopped',address=NULL,lease_until=NULL,updated_at=now()
-          WHERE id=$1 AND generation=$2 AND state=$3`, [row.id,row.generation,row.state])
-        if (updated.rowCount) await event(db,row.owner_id,'stopped',row.generation)
-      })
-    }
+    // Keep the slot reserved until Docker confirms a stop. A disable even
+    // followed by an immediate enable must supersede an in-flight probe.
+    await transaction(pool, async db => {
+      const updated = await db.query(`UPDATE workspaces SET state=$5,address=$6,lease_until=NULL,
+        failure=$7,updated_at=now() WHERE id=$1 AND generation=$2 AND state=$3
+        AND failure IS NOT DISTINCT FROM $4 AND ($5<>'ready' OR
+          EXISTS (SELECT 1 FROM employees WHERE id=owner_id AND enabled))`,
+      [row.id,row.generation,row.state,row.failure,state,address,failure])
+      if (updated.rowCount) await event(db,row.owner_id,failure??state,row.generation)
+    })
   }
 }
 
