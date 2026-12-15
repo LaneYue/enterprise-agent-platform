@@ -22,6 +22,141 @@ window.__ModuleLoader__.load({
     function Name() {
       return h('span', { 'data-workthink-name': '' }, 'workthink')
     }
+    function Download({actionUrl}) {
+      const [label,setLabel]=require('react').useState('下载')
+      const source = new URL(actionUrl,location.origin)
+      if (source.origin !== location.origin || source.pathname !== '/api/present.open') return null
+      const href='/workthink/delivery'+source.search
+      async function download(event) {
+        event.preventDefault()
+        if(label==='正在归档') return
+        const link=event.currentTarget
+        setLabel('正在归档')
+        try {
+          for(let i=0;i<8 && link.isConnected;i++) {
+            if(i) await new Promise(resolve=>setTimeout(resolve,600))
+            const result=await fetch(href,{method:'HEAD',redirect:'error',signal:AbortSignal.timeout(5000)})
+            if(result.status===409) continue
+            if(!result.ok || !link.isConnected) break
+            const file=document.createElement('a')
+            file.href=href
+            file.download=''
+            file.click()
+            setLabel('下载')
+            return
+          }
+        } catch { /* The employee can retry without leaving the card. */ }
+        setLabel('暂无快照，重试')
+      }
+      return h('a', {href,onClick:download,download:'','data-workthink-download':'',
+        title:'下载文件','aria-label':'下载文件'},
+      h('svg',{width:15,height:15,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.8,
+        strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true},
+      h('path',{d:'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4'})), label)
+    }
+    function FileHistory({close}) {
+      const {useEffect,useRef,useState}=require('react')
+      const dialog=useRef(null)
+      const [offset,setOffset]=useState(0)
+      const [revision,refresh]=useState(0)
+      const [data,setData]=useState(null)
+      useEffect(()=>{
+        const element=dialog.current
+        element.showModal()
+        return ()=>element.close()
+      },[])
+      useEffect(()=>{
+        const controller=new AbortController()
+        setData(null)
+        fetch('/platform/files?offset='+offset,{signal:controller.signal,cache:'no-store'})
+          .then(async response=>{
+            if (!response.ok) throw Error()
+            const list=await response.json()
+            if(!controller.signal.aborted) setData(list)
+          }).catch(()=>{ if (!controller.signal.aborted) setData({failed:true}) })
+        return ()=>controller.abort()
+      },[offset,revision])
+      const button=(label,onClick,disabled=false)=>h('button',{type:'button',onClick,disabled},label)
+      const time=new Intl.DateTimeFormat('zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})
+      const size=bytes=>bytes<1024 ? bytes+' B' : bytes<1048576 ? (bytes/1024).toFixed(1)+' KB' :
+        (bytes/1048576).toFixed(1)+' MB'
+      return h('dialog',{ref:dialog,'data-workthink-history':'','aria-label':'文件记录',onCancel:close},
+        h('header',null,h('strong',null,'文件记录'),button('刷新',()=>refresh(v=>v+1)),button('关闭',close)),
+        h('p',{role:'status'},!data?'正在读取…':data.failed?'无法读取记录，请重新进入工作区后重试。':
+          data.error?'部分文件尚未归档。请保留工作副本并联系管理员。':
+          data.pending?'正在保存文件版本，请稍后刷新。':'这里保留上传的原件和每次交付的成果。'),
+        data?.files?.length===0 && h('p',null,'还没有文件记录'),
+        h('ul',null,...(data?.files??[]).map(file=>h('li',{key:file.id},
+          h('div',null,h('b',{title:file.name},file.name),
+            h('small',null,[file.kind==='original'?'上传原件':'交付成果','第 '+file.revision+' 版',
+              time.format(new Date(file.created_at)),size(file.size_bytes)].join(' · '))),
+          h('a',{href:'/platform/files/'+file.id,download:'','aria-label':'下载 '+file.name+' 第 '+file.revision+' 版'},'下载')))),
+        (offset>0||data?.more) && h('footer',null,button('上一页',()=>setOffset(offset-50),!offset),
+          button('下一页',()=>setOffset(offset+50),!data?.more)))
+    }
+    function PlatformAccount({ wide }) {
+      const { useState, useEffect } = require('react')
+      const [busy, setBusy] = useState(false)
+      const [failed, setFailed] = useState(false)
+      const [resume, setResume] = useState(false)
+      const [history, showHistory] = useState(false)
+      const [archiveError,setArchiveError] = useState(false)
+      useEffect(() => {
+        let pending = false
+        const controller = new AbortController()
+        async function check() {
+          if (pending || document.hidden) return
+          pending = true
+          try {
+            const response = await fetch('/platform/session', { cache:'no-store',
+              signal:AbortSignal.any([controller.signal,AbortSignal.timeout(5000)]) })
+            if (response.status === 401) location.replace('/login')
+            else if (response.ok || response.status === 409) {
+              setResume(response.status === 409)
+              if(response.ok) setArchiveError((await response.json()).archiveError)
+            }
+          } catch { /* A transient network error must not discard a local draft. */ }
+          finally { pending = false }
+        }
+        const timer = setInterval(check,5000)
+        let last=0
+        const active=event=>{
+          if (!event.isTrusted || Date.now()-last<12000) return
+          last=Date.now()
+          fetch('/platform/activity',{method:'POST',signal:controller.signal}).catch(()=>{})
+        }
+        for (const type of ['pointerdown','keydown','input']) document.addEventListener(type,active,true)
+        document.addEventListener('visibilitychange',check)
+        window.addEventListener('pageshow',check)
+        return () => {
+          controller.abort()
+          clearInterval(timer)
+          for (const type of ['pointerdown','keydown','input']) document.removeEventListener(type,active,true)
+          document.removeEventListener('visibilitychange',check)
+          window.removeEventListener('pageshow',check)
+        }
+      },[])
+      async function signOut() {
+        setBusy(true)
+        try {
+          const response = await fetch('/platform/logout',{method:'POST',signal:AbortSignal.timeout(8000)})
+          if (response.ok) return location.replace('/login')
+        } catch { /* Keep the workbench open until logout is confirmed. */ }
+        setFailed(true)
+        setBusy(false)
+      }
+      const action = (name, path, onClick) => h('button', {
+        type:'button', 'data-workthink-account':'', title:name, 'aria-label':name, disabled:busy, onClick,
+      }, h('svg', { viewBox:'0 0 24 24', width:16, height:16, fill:'none', stroke:'currentColor',
+        strokeWidth:1.7, strokeLinecap:'round', strokeLinejoin:'round', 'aria-hidden':true },
+      h('path',{ d:path })), wide && name)
+      return h('div', null,
+        resume && action('重新进入工作区','M20 7V3m0 4h-4m4 0a9 9 0 1 0 1 8',()=>location.replace('/')),
+        !resume && action(archiveError?'文件记录 · 归档异常':'文件记录',
+          'M5 8v12h14V8M3 4h18v4H3zM10 12h4',()=>showHistory(true)),
+        history && h(FileHistory,{close:()=>showHistory(false)}),
+        action(failed ? '退出失败，点击重试' : '退出登录','M9 4H4v16h5M9 12h12m-5-5 5 5-5 5', signOut))
+    }
     function Suggestions({ context, sessionId, inputActions, useInput }) {
       const available = useInput(input => input.phase === 'plain' && input.draft.length === 0)
       if (!available) return null
@@ -45,6 +180,11 @@ window.__ModuleLoader__.load({
       }
       put('sidebar.brand.mark', Mark)
       put('sidebar.brand.name', Name)
+      // This controls visibility only. Session authority stays in the gateway.
+      if (/^w-[0-9a-f-]{36}\.localhost$/.test(location.hostname)) {
+        put('sidebar.footer.action', PlatformAccount, { id:'workthink.account',order:100 })
+        put('deliverables.file.actions', Download, { id:'workthink.download',order:10 })
+      }
       put('conversation.hero.brand.mark', Mark)
       put('conversation.input.dock', props => h(Suggestions, { ...props, context: ctx }),
         { id: 'workthink.starters', order: 100 })
@@ -155,6 +295,40 @@ window.__ModuleLoader__.load({
             letter-spacing: -.04em; white-space: nowrap;
           }
           [data-workthink-starters] {display: none}
+          [data-workthink-download] {
+            display: inline-flex; align-items: center; gap: 4px; padding: 5px 8px; font-size: 13px;
+            border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; color: inherit;
+            text-decoration: none; white-space: nowrap;
+          }
+          [data-workthink-download]:hover {background: color-mix(in srgb, currentColor 6%, transparent)}
+          [data-workthink-account] {
+            display: flex; align-items: center; gap: 8px; cursor: pointer;
+            width: 100%; padding: 8px; min-height: 34px; border: 0; border-radius: 8px;
+            color: var(--dsw-alias-label-secondary); background: transparent; font: inherit; font-size: 13px;
+          }
+          [data-workthink-account]:hover {background: color-mix(in srgb, currentColor 5%, transparent)}
+          [data-workthink-account]:focus-visible {outline: 2px solid currentColor; outline-offset: -2px}
+          [data-workthink-history] {
+            position: fixed; margin: auto; width: min(520px,92vw); max-height: 82dvh;
+            background: Canvas; color: CanvasText; border: 1px solid var(--dsw-alias-border-l2);
+            border-radius: 14px; padding: 20px 24px; font: 14px/1.5 system-ui,sans-serif;
+            box-shadow: 0 12px 36px #080e2120; overflow: auto;
+          }
+          [data-workthink-history]::backdrop {background: #11182752}
+          [data-workthink-history] :is(header,footer,li) {display:flex;align-items:center;gap:12px}
+          [data-workthink-history] strong {margin-right:auto;font-size:18px;font-weight:600}
+          [data-workthink-history] :is(button,a) {
+            color:inherit;text-decoration:none;cursor:pointer;padding:5px 8px;border-radius:6px;
+            border:1px solid var(--dsw-alias-border-l2); background:transparent;font:inherit;
+          }
+          [data-workthink-history] button:disabled {opacity:.5}
+          [data-workthink-history] :is(button,a):hover {background:color-mix(in srgb,currentColor 6%,transparent)}
+          [data-workthink-history] ul {list-style:none;margin:0;padding:0}
+          [data-workthink-history] p {margin:12px 0;color:var(--dsw-alias-label-secondary)}
+          [data-workthink-history] li {padding:14px 0;border-top:1px solid var(--dsw-alias-border-l2)}
+          [data-workthink-history] li div {flex:1;min-width:0}
+          [data-workthink-history] b {display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+          [data-workthink-history] small {font-size:12px;color:var(--dsw-alias-label-secondary)}
           [data-content-phase="hero"]:not([data-conversation-variant="embedded"]) [data-workthink-starters] {
             display: flex; align-items: center; justify-content: center; flex-wrap: wrap;
             gap: 8px; order: 10; padding: 8px 12px 0;

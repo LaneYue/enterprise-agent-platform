@@ -1,7 +1,11 @@
 // This adapter is copied only into a disposable Docker Compose project.
-// The DSH Bash tool runs one fixed, offline command. No input becomes code.
+// The DSH Bash tool runs fixed, offline commands. No input becomes code.
 import { LlmAdapter } from '@deepseek-ai/dsh-llm'
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 
+const script = fileURLToPath(new URL('./sales.py',import.meta.url))
+const sales = existsSync(script)
 const command = [
   'set -eu',
   'test "$(id -u)" = 1000',
@@ -10,7 +14,17 @@ const command = [
   'python -c "import wt_probe; assert wt_probe.total() == 100"',
   'wt-sum > "$HOME/result.txt"',
   'cat "$HOME/result.txt"',
+  ...(sales ? ['python "' + script + '"'] : []),
 ].join('\n')
+
+function* call(tools,name,id,params) {
+  if (!tools?.some(t=>t.name===name)) throw new Error('Missing native tool ' + name)
+  const args = JSON.stringify(params)
+  yield { type:'block-start', index:0, blockType:'tool-call' }
+  yield { type:'tool-call-delta', index:0, id, name, argumentsDelta:args }
+  yield { type:'block-end', index:0, block:{type:'tool-call', id, name, arguments:args} }
+  yield { type:'finish', reason:{kind:'tool-calls'} }
+}
 
 export const inject = ['llm']
 export function apply(ctx) {
@@ -19,19 +33,36 @@ export function apply(ctx) {
       return [{ provider, id:'local', name:'本地装包测试' }]
     }
     async *stream({ purpose, tools, messages }) {
+      const replay=sales && JSON.stringify(messages.findLast(m=>m.role==='user')).includes('验证超时恢复')
+      if (!purpose && replay) {
+        const output=name=>messages.findLast(m=>m.role==='tool' && m.toolCallId===name)
+        if (!output('probe_timeout')) return yield* call(tools,'bash','probe_timeout',{
+          command:'timeout 0.1s python -c "import time; time.sleep(1)" || { echo TASK_TIMEOUT; exit 1; }',
+          description:'验证超时状态',
+        })
+        if (!output('probe_timeout').content.some(b=>b.text?.includes('TASK_TIMEOUT'))) throw Error('Expected timeout')
+        if (!output('retry_csv')) return yield* call(tools,'bash','retry_csv',{
+          command:'python "'+script+'" && printf "合计已复核\\n" >> pilot-a-summary.csv',
+          description:'重试并核对结果',
+        })
+        if (!output('retry_csv').content.some(b=>b.text?.includes('NET_TOTAL=87'))) throw Error('Expected retry')
+        if (!output('retry_delivery')) return yield* call(tools,'present','retry_delivery',{
+          files:[{path:'pilot-a-summary.csv',description:'核对后汇总'}],
+        })
+      }
       const id = 'personal_python_demo'
       const result = messages.findLast(m => m.role === 'tool' && m.toolCallId === id)
       if (!purpose && !result) {
-        if (!tools?.some(t => t.name === 'bash')) throw new Error('Native Bash not present')
-        const args = JSON.stringify({ command, description:'安装本地示例包并用 Python 汇总' })
-        yield { type:'block-start', index:0, blockType:'tool-call' }
-        yield { type:'tool-call-delta', index:0, id, name:'bash', argumentsDelta:args }
-        yield { type:'block-end', index:0, block:{type:'tool-call', id, name:'bash', arguments:args} }
-        yield { type:'finish', reason:{kind:'tool-calls'} }
-        return
+        return yield* call(tools,'bash',id,{ command, description:'安装本地示例包并用 Python 汇总' })
       }
-      const ok = result && !result.isError && result.content.some(b => b.text?.includes('WT_TOTAL=100'))
-      const text = purpose ? '个人 Python 工具' : (ok ? '汇总已完成，合计为 100。' : '工具测试未完成。')
+      const report = messages.findLast(m => m.role === 'tool' && m.toolCallId === 'pilot_report')
+      const match = result?.content.map(b=>b.text).join('\n').match(sales ? /NET_TOTAL=(-?\d+)/ : /WT_TOTAL=(\d+)/)
+      const ok = result && !result.isError && match && !report?.isError
+      if (!purpose && sales && ok && !report) {
+        return yield* call(tools,'present','pilot_report',{files:[{path:'pilot-a-summary.csv',description:'数量汇总'}]})
+      }
+      const text = purpose ? '个人 Python 工具' : replay ? '超时后已恢复并发布第二版。' :
+        (ok ? '汇总已完成，合计为 ' + match[1] + '。' : '工具测试未完成。')
       yield { type:'block-start', index:0, blockType:'text' }
       yield { type:'text-delta', index:0, text }
       yield { type:'block-end', index:0, block:{type:'text', text} }

@@ -1,0 +1,54 @@
+# The host scheduler is the only component with Docker access. The platform
+# and the database never receive a Docker socket or a personal volume.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: workthink
+      POSTGRES_USER: wt_owner
+      POSTGRES_PASSWORD: ${WT_DB_OWNER_PASSWORD:?}
+    ports: ["127.0.0.1::5432"]
+    volumes: [metadata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wt_owner -d workthink"]
+      interval: 5s
+      timeout: 3s
+      start_period: 20s
+      start_interval: 1s
+      retries: 6
+  gateway:
+    image: ${WT_GATEWAY_IMAGE:?}
+    pull_policy: never
+    build:
+      context: ../..
+      dockerfile: infra/docker/platform.Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    init: true
+    cap_drop: [ALL]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PGHOST: db
+      PGUSER: wt_web
+      PGDATABASE: workthink
+      PGPASSWORD: ${WT_DB_WEB_PASSWORD:?}
+      WT_USER_KEY: ${WT_USER_KEY:?}
+      WT_PORT: ${WT_PORT:?}
+    ports: ["127.0.0.1:${WT_PORT}:3090"]
+    networks:
+      default:
+        aliases: [workthink-control-entry]
+        # Keep the loopback published port on the listening control NIC even
+        # after Docker restores the per-employee network attachments.
+        gw_priority: 10
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://workthink-control-entry:3090/healthz').then(r=>process.exit(r.ok?0:1))"]
+      interval: 10s
+      start_period: 15s
+      start_interval: 1s
+      timeout: 4s
+      retries: 3
+volumes:
+  metadata:

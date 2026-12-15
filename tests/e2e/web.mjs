@@ -9,7 +9,8 @@ import { dirname, join, basename } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright-core'
-import { zipSync, strToU8, unzipSync, strFromU8 } from 'fflate'
+import { unzipSync, strFromU8 } from 'fflate'
+import { fixture, docText } from './fixtures.mjs'
 import { project, modules, initProfile, verify, childEnv } from '../../dsh/scripts/runtime.mjs'
 
 const native = process.argv.includes('--office')
@@ -28,7 +29,6 @@ await once(probe, 'close')
 const options = { home, port, mode: 'employee' }
 const baseURL = 'http://127.0.0.1:' + port
 const docName = 'workthink-check.docx'
-const docText = 'Office round trip'
 let service, browser, page, log = ''
 const errors = []
 const pages = servePage((req, res) => {
@@ -36,14 +36,6 @@ const pages = servePage((req, res) => {
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
   res.end('<!doctype html><title>' + name + '</title><h1>' + name + '</h1>')
 })
-
-function fixture() {
-  return zipSync({
-    '[Content_Types].xml': strToU8('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'),
-    '_rels/.rels': strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'),
-    'word/document.xml': strToU8('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>' + docText + '</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>'),
-  })
-}
 
 async function launch(instance = options) {
   initProfile(instance)

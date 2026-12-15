@@ -1,0 +1,9 @@
+{
+  "name": "@workthink/platform",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "dependencies": {
+    "pg": "8.23.1"
+  }
+}

@@ -56,7 +56,7 @@ function loginInteractions(js) {
   // a second credential verifier or any identity selected by the browser.
   const published = 'ctx.provide("dshLoginOwnership", ownership);'
   js = replaceOnce(js, published, published + '\n' + [
-    '  if (process.env.WORKTHINK_OFFICE_EDITOR === "native") ctx.provide("workthinkOfficeLogin", (' +
+    '  if (process.env.WORKTHINK_OFFICE_EDITOR === "native" || process.env.WORKTHINK_MANAGED === "1") ctx.provide("workthinkOfficeLogin", (' +
       createOfficeLogin.toString().replaceAll('\r\n', '\n') + ')(',
     '    headers => sessionFromHeaders(headers, store)?.user, ownership,',
     '    name => join4(workspaceRoot, sandboxSegment(name))',

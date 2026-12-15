@@ -17,23 +17,29 @@
 
 ## 当前工程
 
-产品名使用小写 `workthink`。仓库名为 `enterprise-agent-platform`。员工在 DSH 原生 Web 会话中工作，侧栏、搜索、附件、文件与审批仍由上游提供。当前可使用 Compose 启动个人容器，企业管理服务与按需调度仍属于后续工作。
+产品名使用小写 `workthink`。仓库名为 `enterprise-agent-platform`。员工在 DSH 原生 Web 会话中工作，侧栏、搜索、附件、文件与审批仍由上游提供。[统一入口](platform.md) 在本机 3090 提供员工账号、自动创建与唤醒、HTTP 和 WebSocket 转发。单人 Compose 与原 3080 启动方式仍然保留。
 
 ```text
 enterprise-agent-platform/
 ├── AGENTS.md                        贡献者和开发 Agent 的设计与验收指引
 ├── package.json                     npm workspaces 与统一命令
 ├── package-lock.json                固定运行时和测试依赖
+├── apps/
+│   ├── admin/                       管理后台、员工与模型预算、资源策略、运行记录
+│   ├── platform/                    统一登录、会话、工作区元数据及网关
+│   └── scheduler/                   本机运维命令、容器生命周期与启动检查
 ├── dsh/
 │   ├── package.json                 DSH 与办公插件版本
 │   ├── branding/                    登录页介绍和网页图标
 │   ├── patches/                     DOCX 打开规则、交互兼容代码与上游校验值
 │   ├── profiles/employee/           Web 模板与可选显示配置
 │   └── scripts/                     初始化、检查、品牌适配、启动
-├── plugins/office-ui/               品牌扩展位、办公草稿与可选的原生编辑器
-├── infra/docker/                    个人镜像、启动入口、权限预设及 Compose
+├── plugins/office-ui/               品牌、办公草稿、交付下载与可选的原生编辑器
+├── infra/docker/                    网关、数据库、个人镜像、权限预设及 Compose
 ├── tests/
 │   ├── unit/                        配置、版本与安装回归
+│   ├── platform/                    账号、路由、容器归属与交付记录校验
+│   ├── office/                      原生编辑、选区和版本恢复
 │   └── e2e/                         浏览器端到端回归
 └── docs/development/                维护和依赖说明
 ```
@@ -46,8 +52,7 @@ enterprise-agent-platform/
 
 | 计划路径 | 责任范围 |
 |---|---|
-| `apps/platform/`、`apps/admin/` | 企业身份、员工入口、管理后台、任务与审计 |
-| `apps/scheduler/` | 按员工启动、恢复和回收个人容器，管理实例资源 |
+| `apps/admin/` 后续扩展 | 部门与外部应用授权、审计导出 |
 | `skills/data-analysis/`、`skills/data-processing/`、`skills/documents/` | 可复用的分析、清洗和撰写步骤及验收样例 |
 | `mcp/` | 按身份授权的企业数据连接器 |
 | `config/` | 平台策略和不含密钥的示例配置 |

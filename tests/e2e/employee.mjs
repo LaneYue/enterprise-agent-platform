@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { invite } from '../../apps/scheduler/src/cli.mjs'
+import { until } from './platform-lab.mjs'
+import { post } from './platform-access.mjs'
+
+export async function employee(browser,lab,name,{start=true}={}) {
+  const {cfg,pool,row}=lab
+  const context=await browser.newContext({locale:'zh-CN',baseURL:cfg.origin,viewport:{width:1440,height:900}})
+  const invitation=await invite(pool,name)
+  const password=randomBytes(24).toString('hex')
+  const result=await post(context,cfg.origin,'/platform/activate',{invitation,password})
+  assert.equal(result.status(),200)
+  const wake=async()=>{
+    const response=await post(context,cfg.origin,'/platform/workspace/ensure')
+    assert([200,202].includes(response.status()))
+    return until(async()=>{
+      const state=await row(name)
+      if (state.state==='failed') throw new Error('Start failed '+state.failure)
+      return state.state==='ready' && state
+    },'Workspace unavailable',240000)
+  }
+  const open=async()=>{
+    const page=await context.newPage()
+    page.setDefaultTimeout(20000)
+    await page.goto('/')
+    await page.locator('[data-workthink-name]').first().waitFor({timeout:60000})
+    for(const title of ['预览版说明','开始使用']) {
+      const button=page.getByRole('dialog',{name:title}).getByRole('button',{name:title==='开始使用'?'关闭':'继续',exact:true})
+      if(await button.waitFor({timeout:1500}).then(()=>true,()=>false)) await button.click()
+    }
+    return page
+  }
+  if(start) await wake()
+  return {context,open,wake,name,password}
+}
+
+export async function sendSheet(page,buffer,prompt) {
+  const draft=page.locator('[data-composer-input]:visible')
+  await draft.drop({files:{name:'数据.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer}})
+  await page.locator('div[title="数据.xlsx"]').first().waitFor()
+  await draft.click()
+  await page.keyboard.insertText(prompt)
+  await page.getByRole('button',{name:'发送消息',exact:true}).click()
+}

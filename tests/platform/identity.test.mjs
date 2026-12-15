@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import { createServer } from 'node:net'
+import { derive, digest, hashPassword, token, transaction, validLogin, validPassword,
+  validToken, verifyPassword } from '../../apps/platform/src/shared.mjs'
+import { cookie, destination, hostname, parseURL, platform } from '../../apps/platform/src/server.mjs'
+import { session, status } from '../../apps/platform/src/store.mjs'
+
+test('employee IDs stay compatible with both the database and ordinary DSH logins',()=>{
+  for (const name of ['pilot01','a','demo-1_me','b'.repeat(32)]) assert(validLogin(name))
+  for (const name of ['','UPPER','a'.repeat(33),'-admin','a b','员工','x/..',null,{}]) assert(!validLogin(name))
+  for (const value of [null,{},'','x'.repeat(11),'a'.repeat(257)]) assert(!validPassword(value))
+  assert(validPassword('x'.repeat(12)))
+  assert(validPassword('y'.repeat(256)))
+})
+
+test('password verifiers are salted and the whole password has to match',async()=>{
+  const value = token()
+  const hash = await hashPassword(value)
+  assert(!hash.includes(value))
+  assert.notEqual(hash,await hashPassword(value))
+  assert(await verifyPassword(value,hash))
+  assert(!await verifyPassword(value.slice(1),hash))
+  assert(!await verifyPassword(value))
+  assert(!await verifyPassword(value,'bad:record'))
+  await assert.rejects(hashPassword('short'))
+})
+
+test('opaque tokens and derived keys cannot be reused for different roles or workspaces',async()=>{
+  const secret = token(), id = randomUUID()
+  assert(validToken(secret))
+  assert.match(digest(secret),/^[a-f0-9]{64}$/)
+  assert.notEqual(derive(secret,'setup',id),derive(secret,'employee',id))
+  assert.notEqual(derive(secret,'employee',id),derive(secret,'employee',randomUUID()))
+  for (const invalid of [undefined,'',secret+' ',secret.slice(1),{},[secret]]) {
+    assert(!validToken(invalid))
+    assert.equal(await session(null,invalid),null)
+  }
+})
+
+test('errors roll transactions back before releasing the client',async()=>{
+  const actions = []
+  const client = {query:async sql=>actions.push(sql),release:()=>actions.push('release')}
+  const pool = {connect:async()=>client}
+  assert.equal(await transaction(pool,async ()=>1),1)
+  await assert.rejects(transaction(pool,async()=>{throw new Error('cancelled')}))
+  assert.deepEqual(actions,['BEGIN','COMMIT','release','BEGIN','ROLLBACK','release'])
+})
+
+test('workspace progress omits private route, container, owner and volume identifiers',()=>{
+  const safe = {state:'starting',generation:2,operationId:randomUUID(),failure:null}
+  const value = status({...safe,operation_id:safe.operationId,owner_id:randomUUID(),
+    volume_id:randomUUID(),address:'172.18.1.9',container_id:'local',password_hash:'private'})
+  assert.deepEqual(value,safe)
+})
+
+test('only the exact portal and workspace origins of this deployment are recognized',()=>{
+  const id = randomUUID()
+  assert.deepEqual(destination('127.0.0.1:3090',3090),{portal:true})
+  assert.deepEqual(destination(hostname(id,3090),3090),{workspace:id})
+  for (const host of ['localhost:3080','127.0.0.1:3091','w-foo.localhost:3090',hostname(id,3090)+'.site',
+    'app.'+hostname(id,3090),undefined]) assert.throws(()=>destination(host,3090),{status:421})
+  assert.equal(cookie({cookie:'id=right; valid=1'},'id'),'right')
+  assert.equal(cookie({cookie:'id=one; id=two'},'id'),undefined)
+  assert.equal(cookie({cookie:'other-id=secret'},'id'),undefined)
+  for (const raw of ['https://example.invalid/','//other','/../api','/\\private','/a#b','/?token=invalid']) {
+    assert.throws(()=>parseURL(raw),{status:400})
+  }
+})
+
+test('portal rejects cross-origin writes and invalid sessions before touching Docker or PostgreSQL',async t=>{
+  const server = createServer()
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  const base = 'http://127.0.0.1:' + server.address().port
+  const valid = platform({},{port:server.address().port,key:token()})
+  await new Promise(resolve=>server.close(resolve))
+  valid.listen(+new URL(base).port,'127.0.0.1')
+  await once(valid,'listening')
+  t.after(()=>{ valid.close(); valid.closeAllConnections() })
+  const send = (path,origin,body='{}')=>fetch(base + path,{method:'POST',
+    headers:{origin,'content-type':'application/json'},body})
+  assert.equal((await send('/platform/workspace/ensure','http://example.invalid')).status,403)
+  assert.equal((await send('/platform/workspace/ensure',base)).status,401)
+  assert.equal((await send('/platform/login',base,'invalid')).status,400)
+  assert.equal((await send('/platform/activate',base)).status,400)
+  assert.equal((await send('/platform/login',base,'a'.repeat(8200))).status,413)
+  assert.deepEqual(await (await fetch(base + '/platform/session')).json(),{login:null})
+  const page = await fetch(base+'/login')
+  assert.equal(page.headers.get('cache-control'),'no-store')
+  assert.match(page.headers.get('content-security-policy'),/frame-ancestors 'none'/)
+  assert.match(await page.text(),/登录 workthink/)
+})

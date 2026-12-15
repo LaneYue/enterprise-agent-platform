@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>登录 · workthink</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/platform/ui.css">
+  <script src="/platform/ui.js" defer></script>
+</head>
+<body>
+  <main>
+    <section class="intro" aria-label="workthink">
+      <div class="copy"><!--brand--></div>
+    </section>
+    <section class="entry" aria-labelledby="title">
+      <div class="card">
+        <h1 id="title">登录 workthink</h1>
+        <p class="hint" id="hint">使用工作账号进入个人工作区。</p>
+        <form id="auth" method="post" action="/platform/login">
+          <label>账号<input id="username" name="username" placeholder="请输入工作账号" autocomplete="username"
+            autocapitalize="off" spellcheck="false" maxlength="32" required></label>
+          <label><span id="passwordLabel">密码</span><input type="password" id="password" name="password"
+            placeholder="请输入密码" autocomplete="current-password" maxlength="256" required></label>
+          <label hidden id="confirmLabel">确认密码<input type="password" id="confirm" placeholder="请再次输入密码"
+            autocomplete="new-password" maxlength="256"></label>
+          <p id="error" role="alert"></p>
+          <button id="submit" type="submit">登录</button>
+        </form>
+        <div id="loading" hidden>
+          <div class="track" aria-hidden="true"></div>
+          <p role="status" id="progress">正在连接个人工作区…</p>
+          <button id="retry" hidden>重新进入</button>
+          <button id="logout" class="secondary">退出登录</button>
+        </div>
+        <a id="existing" href="/login" hidden>已有账号，返回登录</a>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

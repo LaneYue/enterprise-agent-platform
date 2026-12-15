@@ -35,10 +35,9 @@ export function word(lines = ['月度经营简报', '本月营收 200 万元。'
   })
 }
 
-export function workbook() {
+export function workbook(rows = [['部门', '本月业绩', '达成率'], ['渠道一组', 210, '105%'], ['渠道二组', 182, '91%']]) {
   const main = 'xl/workbook.xml'
   const sheet = ns + '/spreadsheetml/2006/main'
-  const rows = [['部门', '本月业绩', '达成率'], ['渠道一组', 210, '105%'], ['渠道二组', 182, '91%']]
   const sheets = ['月度业绩', '任务']
   const files = {
     [main]: ['spreadsheetml.sheet.main', `<workbook xmlns="${sheet}" xmlns:r="${rel}">
@@ -57,10 +56,9 @@ export function workbook() {
   })
 }
 
-export function slides() {
+export function slides(titles = ['月度经营简报', '下月工作安排']) {
   const main = 'ppt/presentation.xml'
   const p = `xmlns:p="${ns}/presentationml/2006/main" xmlns:a="${ns}/drawingml/2006/main" xmlns:r="${rel}"`
-  const titles = ['月度经营简报', '下月工作安排']
   const files = {
     [main]: ['presentationml.presentation.main', `<p:presentation ${p}>
       <p:sldIdLst>${titles.map((_, i) => `<p:sldId id="${256 + i}" r:id="rId${i + 1}"/>`).join('')}</p:sldIdLst>

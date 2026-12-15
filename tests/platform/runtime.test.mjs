@@ -1,0 +1,149 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { test } from 'node:test'
+import { createArgs, createPersonal, resources, requireLabels, verifyContainer } from '../../apps/scheduler/src/docker.mjs'
+import { deployment } from '../../apps/scheduler/src/deployment.mjs'
+import { allowedPath, forwardedHeaders, Gateway, target } from '../../apps/platform/src/gateway.mjs'
+import { parseURL } from '../../apps/platform/src/server.mjs'
+
+const row = {id:randomUUID(),owner_id:randomUUID(),volume_id:randomUUID()}
+const spec = resources('wt-dev',row)
+const labels = Object.fromEntries(Object.entries(spec.labels).map(([k,v])=>['io.workthink.'+k,v]))
+const image = 'sha256:'+'a'.repeat(64)
+
+test('deployment, image and volume identities come from structured, internal IDs',()=>{
+  assert.throws(()=>deployment({WORKTHINK_STACK:'../dev'}))
+  assert.throws(()=>deployment({WORKTHINK_STACK:'not a project'}))
+  assert.throws(()=>resources('wt- a',row),{code:'invalid_identity'})
+  for (const key of Object.keys(row)) assert.throws(()=>resources('wt-dev',{...row,[key]:'x'}),{code:'invalid_identity'})
+  assert.notEqual(resources('wt-other',row).volume,spec.volume)
+  assert.throws(()=>createArgs(spec,'latest'),{code:'invalid_image'})
+  assert.throws(()=>requireLabels(null,spec),{code:'identity_mismatch'})
+  for (const key of Object.keys(labels)) {
+    assert.throws(()=>requireLabels({...labels,[key]:randomUUID()},spec),{code:'identity_mismatch'})
+  }
+})
+
+test('the employee launch template never publishes a port or mounts a host path',()=>{
+  const args = createArgs(spec,image)
+  assert.equal(args.at(-1),image)
+  assert(args.includes('--pull=never'))
+  assert.equal(args[args.indexOf('--mount')+1],'type=volume,source='+spec.volume+',target=/home/workthink')
+  assert.equal(args.filter(arg=>arg==='--mount').length,1)
+  assert.equal(args[args.indexOf('--user')+1],'workthink')
+  assert.equal(args[args.indexOf('--network')+1],spec.network)
+  for (const flag of ['--cpus','--memory','--pids-limit','--read-only','--cap-drop','--security-opt']) {
+    assert(args.includes(flag))
+  }
+  assert(!args.some(arg=>/docker\.sock|--publish|--privileged|PASSWORD|KEY|token/.test(arg)))
+})
+
+test('each workspace creation resolves the current local image after a rebuild',async()=>{
+  let current = image
+  const creates = []
+  const create = () => createPersonal(spec,async()=>current,async args=>creates.push(args.at(-1)))
+  await create()
+  current = 'sha256:'+'b'.repeat(64)
+  await create()
+  assert.deepEqual(creates,[image,current])
+})
+
+test('a rebuild between image lookup and create retries the replacement once with the same home',async()=>{
+  const next = 'sha256:'+'b'.repeat(64)
+  const ids = [image,next]
+  const calls = []
+  const used = await createPersonal(spec,async()=>ids.shift(),async args=>{
+    calls.push(args)
+    if (args.at(-1) === image) throw Object.assign(new Error('image removed'),{code:'not_found'})
+  })
+  assert.equal(used,next)
+  assert.deepEqual(calls,[createArgs(spec,image),createArgs(spec,next)])
+})
+
+test('other Docker errors and missing resources with unchanged image do not retry',async()=>{
+  for (const code of ['docker_timeout','docker_failed','not_found']) {
+    let attempts = 0
+    await assert.rejects(createPersonal(spec,async()=>image,async()=>{
+      attempts++
+      throw Object.assign(new Error('create failed'),{code})
+    }),{code})
+    assert.equal(attempts,1)
+  }
+})
+
+test('an existing Docker object must have the expected ownership, mount and network before reuse',()=>{
+  const baseline = {
+    Config:{Labels:labels,User:'workthink'},
+    Mounts:[{Name:spec.volume,Type:'volume',Destination:'/home/workthink',RW:true}],
+    HostConfig:{NetworkMode:spec.network,CapDrop:['ALL'],SecurityOpt:['no-new-privileges:true'],
+      Privileged:false,ReadonlyRootfs:true,PortBindings:{},Memory:2147483648,NanoCpus:2000000000,PidsLimit:512},
+    NetworkSettings:{Networks:{[spec.network]:{}}},
+  }
+  verifyContainer(baseline,spec)
+  for (const change of [
+    c=>{c.Mounts[0].Name='unrelated'},
+    c=>{c.Mounts.push({Type:'bind'})},
+    c=>{c.Config.User='root'},
+    c=>{c.HostConfig.ReadonlyRootfs=false},
+    c=>{c.HostConfig.Privileged=true},
+    c=>{c.HostConfig.CapDrop=[]},
+    c=>{c.HostConfig.SecurityOpt=[]},
+    c=>{c.HostConfig.PidsLimit=0},
+    c=>{c.HostConfig.Memory=0},
+    c=>{c.HostConfig.NanoCpus=0},
+    c=>{c.HostConfig.CapAdd=['ALL']},
+    c=>{c.HostConfig.PortBindings={host:[]}},
+    c=>{c.NetworkSettings.Networks.another={}},
+  ]) {
+    const copy = structuredClone(baseline)
+    change(copy)
+    assert.throws(()=>verifyContainer(copy,spec),{code:'container_mismatch'})
+  }
+})
+
+test('gateway admits native RPC and sidebar paths without exposing internal account management',()=>{
+  const allowed = (path,ws)=>allowedPath(parseURL(path),ws)
+  for (const path of ['/','/assets/main.js','/api/session/list','/api/auth/me','/sidebar/superdoc/info',
+    '/plugins/plugin.js','/manifest.webmanifest','/open-in-app/apps']) assert(allowed(path))
+  for (const path of ['/login','/setup','/api/auth/setup','/api/auth/login','/api/auth/admin/users',
+    '/api/auth%2fadmin/users','/api/pair','/api/token','/open-in-app/open','/platform/session','/sidebar//x']) {
+    assert(!allowed(path))
+  }
+  assert(allowed('/api/remote.mux',true))
+  assert(allowed('/sidebar/ws/changes',true))
+  assert(!allowed('/api/session/list',true))
+  assert(!allowed('/api/auth/me',true))
+})
+
+test('upstream authority and credentials are server controlled for HTTP and WebSocket',()=>{
+  for (const address of [undefined,'localhost','::1','127.0.0.1','1.2.3.4','172.32.1.2','10.1.1.2:9090']) {
+    assert.throws(()=>target(address),{status:503})
+  }
+  const incoming = {host:'untrusted.invalid',origin:'http://client.invalid',cookie:'browser=private',
+    authorization:'other','x-user-id':'test','x-forwarded-for':'other',range:'bytes=5-9','sec-websocket-key':'sample'}
+  const headers = forwardedHeaders(incoming,'172.25.0.3','dsh_session=internal')
+  assert.deepEqual(headers,{host:'172.25.0.3:3080',origin:'http://172.25.0.3:3080',
+    cookie:'dsh_session=internal',range:'bytes=5-9'})
+  const ws = forwardedHeaders(incoming,'10.1.1.2','dsh_session=internal',true)
+  assert.equal(ws.upgrade,'websocket')
+  assert.equal(ws.cookie,'dsh_session=internal')
+  assert.equal(ws['sec-websocket-key'],'sample')
+  assert(!ws.authorization)
+})
+
+test('gateway closes stale streams on revocation, generation change or lost authorization state',async t=>{
+  let live = [{sid:'active',address:'172.21.0.2',id:row.id,generation:1}]
+  const gateway = new Gateway({async query(){if(!live) throw new Error('offline');return {rows:live}}},'for-tests')
+  t.after(()=>gateway.close())
+  const closed = []
+  for (const sid of ['active','expired','restarted']) {
+    gateway.entries.set(sid,{...live[0],channels:new Set([{destroy:()=>closed.push(sid)}])})
+  }
+  live.push({...live[0],sid:'restarted',generation:2})
+  await gateway.sweep()
+  assert.deepEqual(closed,['expired','restarted'])
+  assert(gateway.entries.has('active'))
+  live = null
+  await gateway.sweep()
+  assert.deepEqual(closed,['expired','restarted','active'])
+})
