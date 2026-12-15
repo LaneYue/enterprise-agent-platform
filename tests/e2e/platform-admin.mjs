@@ -189,9 +189,9 @@ async function scenario(lab) {
     assert.equal(a1.volume_id,a2.volume_id)
     assert.equal(a2.generation,a1.generation+1)
     console.log('Background Python protected. Late activity cancelled sleep. Idle stop and in-place wake passed')
-    await button('操作记录').click()
-    await button('刷新').click()
-    await page.getByText('空闲休眠',{exact:true}).first().waitFor()
+    await Promise.all([page.waitForResponse(r=>r.url().endsWith('/api/report')),button('操作记录').click()])
+    await Promise.all([page.waitForResponse(r=>r.url().endsWith('/api/report')),button('刷新').click()])
+    await page.getByRole('cell',{name:'空闲休眠',exact:true}).first().waitFor()
     await snap('activity')
     // Hold an already-read overview past logout, even if fetch was aborted.
     await page.evaluate(()=>{
