@@ -67,7 +67,7 @@ Get-Content -LiteralPath '.local/platform/dev/relay-diagnostics.ndjson' -Tail 20
 
 - 时间从本机开始登记请求起算，单位为毫秒。上游请求发出、收到响应头、首个非空数据块分别看 `sentMs`、`headersMs`、`firstPacketMs`。`firstTokenMs` 表示首次可识别的正文、推理或工具参数增量，`firstTextMs` 只看正文。纯工具请求没有正文是正常现象。
 - `lastPacketAt` 是上游响应体最后一块数据在中继被读到的 UTC 时间。`maxGapMs` 统计响应头到第一块以及相邻数据块间最长间隔。`tailMs` 为末块到本次处理结束的时长。这些读数包含本地调度和背压，不能视作网络抓包时间。`terminal` 表示收到协议结束标记或有效非流式回复，`eof` 表示上游响应体正常读完。
-- `status` 为中继记录的状态。已有 HTTP 200 时仍可能中断。先看 `result`，再结合 `code`、时间、用量和终止标记。499 表示转发前客户端已离开。未收到上游响应头时可能没有状态码。
+- `status` 为中继记录的状态。已有 HTTP 200 时仍可能中断。先看 `result`，再结合 `code`、时间、用量和终止标记。当 DSH 已收到协议结束标记便停止读取，可能出现 `clientClose=after_terminal` 与 `eof=false`。此时按已解析的结束原因和用量判断，不记作断流。499 表示转发前客户端已离开。未收到上游响应头时可能没有状态码。
 
 | 结果 | 含义 |
 |---|---|
@@ -81,6 +81,8 @@ Get-Content -LiteralPath '.local/platform/dev/relay-diagnostics.ndjson' -Tail 20
 | `output_limit`、`complete` | 正常触及输出上限或完成。用 `stop` 核对原因，`usage` 和 `settled` 分别表示用量可用性与结算操作状态。 |
 
 单测使用合成长输出，无需真实账号与供应商。运行 `node --test tests/platform/relay-diagnostics.test.mjs`。需要复现约 25 秒后上游断开时，在该测试进程设置 `WORKTHINK_SLOW_STREAM=1`。使用 `npm run test:platform:providers` 在临时部署核对原生 DSH、两种协议、脱敏和台账关联。人工注入的故障不能替代真实上游的历史证据。
+
+要复现员工端连续断流，运行 `node tests/e2e/platform-stream-break.mjs`。需要 Docker 和 Chrome，使用临时工作区与本机模拟供应商。测试从原生界面发一条消息，模拟上游对每次正文请求返回 HTTP 200 并发送 240 个文本片段，然后断开。核对原生首次请求与 5 次重试、最终报错和 6 条不完整的用量记录，逐条关联中继日志。默认加快模拟输出，设置 `WORKTHINK_SLOW_STREAM=1` 可按约 25 秒一次复现。此开关只控制模拟端发送间隔。
 
 ## 运维命令
 

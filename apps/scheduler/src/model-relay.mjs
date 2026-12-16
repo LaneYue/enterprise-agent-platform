@@ -125,7 +125,7 @@ export function modelRelay(authorize,send=fetch,pool,catalog,diagnostics) {
     const timedOut=()=>trace?.fail('relay_timeout')
     res.once('close',()=>{
       if(res.writableFinished)return
-      trace?.fail('downstream_closed')
+      trace?.clientClosed(tap?.complete)
       controller.abort()
     })
     try {

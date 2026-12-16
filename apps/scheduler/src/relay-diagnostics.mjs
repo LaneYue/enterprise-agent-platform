@@ -17,12 +17,12 @@ export function beginTrace(protocol,sink,requestedStream) {
   const now=()=>Math.round(performance.now()-start)
   const d={startedAt:new Date().toISOString(),protocol,requestedStream,stream:null,
     sentMs:null,headersMs:null,firstPacketMs:null,firstTokenMs:null,firstTextMs:null,
-    lastPacketMs:null,maxGapMs:0,bytes:0,packets:0,frames:0,stop:null,terminal:false,eof:false}
+    lastPacketMs:null,maxGapMs:0,bytes:0,packets:0,frames:0,stop:null,terminal:false,eof:false,clientClose:null}
   let fault,code
   function fail(kind,error) {
     // pipeline() destroys the downstream socket when the reader fails.
     // Preserve the initial cause, never recategorize cleanup as a client abort.
-    if(fault)return
+    if(fault||d.clientClose==='after_terminal')return
     fault=kind
     const raw=error?.cause?.code??error?.code
     code=transportCodes.has(raw)?raw:null
@@ -45,6 +45,16 @@ export function beginTrace(protocol,sink,requestedStream) {
   }
   return {
     fail,
+    clientClosed(forwarded){
+      if(fault)return
+      // DSH can stop consuming immediately after [DONE] / message_stop.
+      // Aborting the still-open HTTP body then is local cleanup, not a lost turn.
+      if(d.terminal&&forwarded)d.clientClose='after_terminal'
+      else {
+        d.clientClose='before_terminal'
+        fail('downstream_closed')
+      }
+    },
     sent(){d.sentMs=now()},
     headers(stream){d.headersMs=now();d.stream=stream},
     packet(size){

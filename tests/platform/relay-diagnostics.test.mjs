@@ -52,7 +52,14 @@ async function exercise(t,produce,{protocol='openai-completions',disconnect=fals
   let text
   if(disconnect){
     const reader=response.body.getReader()
-    await reader.read()
+    if(disconnect==='after_terminal'){
+      let seen=''
+      while(!seen.includes('[DONE]')){
+        const next=await reader.read()
+        assert(!next.done)
+        seen+=Buffer.from(next.value).toString()
+      }
+    }else await reader.read()
     await reader.cancel()
   }else text=await response.text().catch(()=>null)
   const diag=await result
@@ -119,7 +126,16 @@ test('HTTP 200 followed by an upstream socket break is not a downstream abort',a
 test('a client cancelling an open response is attributed downstream',async t=>{
   const {diag}=await exercise(t,res=>res.write(data),{disconnect:true})
   assert.equal(diag.result,'downstream_closed')
+  assert.equal(diag.clientClose,'before_terminal')
   assert.equal(diag.terminal,false)
+})
+
+test('DSH can stop reading after DONE without waiting for HTTP EOF',async t=>{
+  const {diag}=await exercise(t,res=>res.write(data+usage+done),{disconnect:'after_terminal'})
+  assert.equal(diag.clientClose,'after_terminal')
+  assert.equal(diag.result,'complete')
+  assert.equal(diag.usage,'reported')
+  assert(diag.terminal&&!diag.eof)
 })
 
 test('usage missing after a valid terminal is separate from transport failure',async t=>{
