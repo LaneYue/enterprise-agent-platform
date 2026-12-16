@@ -17,6 +17,14 @@
 
 **用销售月报验收。** 员工选好源表和模板，要求按既定口径生成月报。预期 Agent 自行检查列名、清洗副本、计算、制图、核对总额，交付可下载的报表和 Word 报告。口径明确时，员工全程无需选择 Python 库或逐步批准脚本。若退款归属月份没有明确规则，Agent 只需就这一业务选择提问，得到答案后继续。若员工仅要求生成报告，交付到个人工作区即可，外发另需授权。
 
+## 开发进度与验收入口
+
+第四阶段已完成管理后台和个人工作区整合。先查[收尾记录](status.md)，确认功能基线、部署差异及未关闭的 Issue。按[后续计划](status.md#后续开发计划)选择任务，对照下面的模块入口和[回归清单](phase-4.md#回归命令)核对改动。
+
+- 修改模型链路时，区分授权拒绝、供应商传输、下游关闭与 Token 结算。用合成流分别验证完整结束、异常结束和下游受阻，保留 DSH 原生重试与停止机制。
+- 修改报表或交付时，分别核对计算口径、屏幕与打印版式、批次归属和历史下载。复杂双附件任务按需专项验收，日常优先运行合成用例。
+- 修改调度与恢复时，分开验证网关、调度器、管理站点和中继。核对工作区归属、任务执行次数及交付次数，不能只检查入口是否可访问。
+
 ## 当前工程
 
 产品名使用小写 `workthink`。仓库名为 `enterprise-agent-platform`。员工在 DSH 原生 Web 会话中工作，侧栏、搜索、附件、文件与审批仍由上游提供。[统一入口](platform.md) 在本机 3090 提供员工账号、自动创建与唤醒、HTTP 和 WebSocket 转发。管理后台使用独立回环端口和管理员会话。单人 Compose 与原 3080 启动方式仍然保留。
@@ -59,7 +67,7 @@ enterprise-agent-platform/
 | 简化员工页面、增加办公入口 | [员工显示配置](../../dsh/profiles/employee/patches/office-native.yml)、[办公插件](../../plugins/office-ui/client.js) | 优先使用 DSH 插槽，保留草稿、附件、浏览器、提问和停止操作。收起技术入口不改变 Agent 的工具权限。 |
 | 增加报表、清洗口径或团队方法 | [内置目录](../../skills/catalog.json)、[办公工具](../../skills/common/workthink_office)、[团队发布](../../apps/admin/src/publications.mjs) | 分清镜像内置、平台单文件版本和个人卷中的原生技能包。发布方法不授予数据权限。 |
 | 改进个人技能复用 | [技能库](../../apps/platform/web/skills.js)、[个人包插件](../../plugins/office-ui/packages.js)、[校验规则](../../skills/package.mjs) | 只在技能库内保留「创建技能」按钮，允许 Agent 从普通对话自主创建。导入和预览不运行脚本。 |
-| 接入模型和核对用量 | [模型中继](../../apps/scheduler/src/model-relay.mjs)、[Token 统计](../../apps/scheduler/src/usage.mjs)、[管理接口](../../apps/admin/src/server.mjs) | 核对授权范围、请求去向和 Token 归属，供应商长期密钥留在服务端。 |
+| 接入模型和核对用量 | [模型中继](../../apps/scheduler/src/model-relay.mjs)、[Token 统计](../../apps/scheduler/src/usage.mjs)、[断流诊断](../../apps/scheduler/src/relay-diagnostics.mjs)、[管理接口](../../apps/admin/src/server.mjs) | 核对授权范围、请求去向和 Token 归属，供应商长期密钥留在服务端。 |
 | 分发企业数据和工具 | [用户组与授权](../../apps/admin/src/groups.mjs)、[MCP 目录](../../mcp/gateway/catalog.mjs)、[个人桥接](../../plugins/office-ui/data.js) | 在发现和实际调用时分别核对身份、资源版本及有效授权，复测撤权和多来源授权。 |
 | 修改工作区生命周期 | [宿主调度器](../../apps/scheduler/src/worker.mjs)、[容器模板](../../apps/scheduler/src/docker.mjs) | 操作 Docker 的能力留在宿主。工作区启动可排队，员工脚本由所在实例直接执行。 |
 | 修改交付与下载 | [交付检查](../../plugins/office-ui/delivery.js)、[归档插件](../../plugins/office-ui/runtime.js)、[文件服务](../../apps/platform/src/files.mjs) | 检查整批快照、跨账号隔离和历史版本，下载后重开核对文件。 |

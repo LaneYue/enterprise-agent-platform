@@ -1,6 +1,6 @@
 # 第四阶段 · workthink 管理后台
 
-[验收清单 #5](https://github.com/LaneYue/enterprise-agent-platform/issues/5) · [启动、升级和回退](platform.md) · [员工操作与办公技能](phase-3.md)
+[收尾与后续计划](status.md) · [验收清单 #5](https://github.com/LaneYue/enterprise-agent-platform/issues/5) · [启动、升级和回退](platform.md) · [员工操作与办公技能](phase-3.md)
 
 管理员负责账号、可用资源和 Token 用量。员工仍在原生 DSH 会话中交代目标、提供材料、决定业务取舍，随时可以停止任务。每位员工的 Agent 在本人的容器内运行 Shell、Python 和工具，可自行安装依赖、执行脚本、纠错并核对结果。管理后台不会接管员工命令或把分析任务转成待审批作业。
 
@@ -104,7 +104,9 @@ report-02,财务部,报表组;复核组
 
 ## 收尾验收
 
-任务进度见 [Issue #5](https://github.com/LaneYue/enterprise-agent-platform/issues/5)。按候选提交做整套回归，核对[交付中断与恢复](delivery.md)，敏感材料留在本机。最终核对主分支、发布标签和实际部署。
+[主任务 #5](https://github.com/LaneYue/enterprise-agent-platform/issues/5) 已关闭，[PR #6](https://github.com/LaneYue/enterprise-agent-platform/pull/6) 合入后发布 v0.1.0。随后 [PR #10](https://github.com/LaneYue/enterprise-agent-platform/pull/10) 增加中继诊断。部署差异与各次回归结果见[收尾记录](status.md#已验收的能力)。
+
+管理员验收时，分别检查员工获得的权限、服务端的真实调用、交付批次和历史下载。账号归属及摘要一致后，还要重开成果核对业务内容与版式。见[交付中断与恢复](delivery.md)和[遗留问题](status.md#遗留问题)。复杂双附件的真实业务复测按需执行，常规回归使用合成样例。
 
 ## 回归命令
 
@@ -116,6 +118,7 @@ report-02,财务部,报表组;复核组
 | `npm run test:platform:model-groups`、`npm run test:platform:onboarding` | 跨组授权、入职预设、冲突与撤权、在线同步、新旧会话与实际调用 |
 | `npm run test:platform:packages`、`npm run test:platform:delivery`、`npm run test:business:audit-plan` | 跨会话技能包、故障恢复、整批归档及[合成文档核对](../../tests/business/audit-plan/README.md) |
 | `npm run test:platform:providers` | 同名模型双协议、原生 Bash 和流式回复、错误响应、密钥轮换、Token 分项、排队撤权 |
+| `node --test tests/platform/relay-diagnostics.test.mjs`、`node tests/e2e/platform-stream-break.mjs` | [中继诊断](platform.md#模型断流诊断)、结束帧、下游背压、无效用量、首次请求与连续 5 次原生重试 |
 | `npm run test:platform:admin`、`npm run test:platform:console` | 首页、管理站点隔离、导入与预览、密码重置与原对话、跨月用量、507 条筛选导出、明暗主题与窄屏 |
 | `npm run test:platform:grants`、`npm run test:platform:skills` | 历史授权迁移、旧审批、重名重建、调岗、退回、下架、越权和多来源保留 |
 | `npm run test:platform:groups`、`npm run test:platform:mcp` | 三账号实际交付、重名工具、服务异常和恢复、已打开会话与定时唤醒、调用中撤权 |
