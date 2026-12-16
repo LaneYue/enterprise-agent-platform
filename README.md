@@ -1,10 +1,15 @@
 # workthink
 
-> **[行动总纲](docs/development/workthink.md#行动总纲)　尽可能释放 Agent 的自主执行能力。**
+> **[行动总纲](docs/development/workthink.md#行动总纲)**
+>
+> 1. **尽可能释放 Agent 的自主执行能力。**
+> 2. **充分发挥 DSH 的 Coding Agent 能力，将编程能力转化为普通员工的办公生产力。**
 >
 > 员工交代目标、提供材料、决定关键业务取舍。Agent 在授权范围内自主选择工具、执行任务、核对结果并交付成果。
 
-基于 DeepSeek Harness 的本地办公助手。保留原生会话、附件、提问、审批和历史。右侧可以查网页、浏览工作区文件和编辑 Word 文档。新会话提供「分析数据」「整理表格」「撰写文档」三个示例，点击只填入草稿，用户可以修改、撤销或发送。
+[系统架构](docs/development/architecture.md) · [工程目录](docs/development/workthink.md#当前工程) · [管理后台](docs/development/phase-4.md) · [部署与恢复](docs/development/platform.md)
+
+基于 DeepSeek Harness（DSH）的本地办公助手。保留原生会话、附件、提问、审批和历史。右侧可以查网页、浏览工作区文件和编辑 Word 文档。新会话提供「分析数据」「整理表格」「撰写文档」三个示例，点击只填入草稿，用户可以修改、撤销或发送。
 
 **默认架构为方案 A，每位员工一个独立 Docker 环境。** Agent 直接使用容器内的 Bash、Python、pip、pipx 和 npm，可自行装包、编写脚本、运行、纠错和复用工具。日常任务无需另外提交到计算服务，无需逐条批准命令或包名。
 
@@ -12,7 +17,7 @@
 
 ## 快速开始 · 统一入口
 
-需要 Node.js `^24.22.3 || >=26.13.1`、npm、Docker Linux 容器、Compose 和本机 Chrome 或 Edge。在仓库根目录运行以下命令。首次构建需要访问镜像与依赖源。
+需要 Node.js `^24.22.3 || >=26.13.1`、npm、Docker Linux 容器、Compose 和本机 Chrome 或 Edge。首次部署在仓库根目录运行以下命令，构建需要访问镜像与依赖源。已有部署更换版本请先按[升级流程](docs/development/platform.md#停机备份与升级)核对数据、备份和回退路径。
 
 ```powershell
 npm ci
@@ -32,7 +37,7 @@ npm run platform -- invite demo
 - `npm run platform -- stop` 停止这套服务及其个人容器，保留数据库和个人卷。用 `npm run platform -- up --no-build` 恢复已有镜像。
 - 请妥善保管 `.local/platform/` 中的本机密钥和启用文件。不要提交或公开分享。
 
-默认不会沿用 3080 的模型授权。可在后台[配置多家模型供应商](docs/development/phase-4.md#配置和切换模型)，也可以保留 DeepSeek Flash 和 Pro。首次使用对话前，由管理员为指定员工[启用模型代理](docs/development/platform.md#为个人工作区启用模型)。未授权时会显示「暂无可用模型」或 `MISSING_CREDENTIAL`。已有部署升级前请阅读[停机备份与升级](docs/development/platform.md#停机备份与升级)。[第二阶段验收](docs/development/phase-2.md) 记录真实模型月报、20 人压力测试、升级回退与适用范围。
+统一入口不会自动继承 3080 的模型授权。登录和编辑 Word 无需模型密钥。对话前，管理员需在后台[配置可用模型与默认值](docs/development/phase-4.md#配置和切换模型)，或明确选用[宿主 DeepSeek 凭据](docs/development/platform.md#为个人工作区启用模型)。未授权时可能显示「暂无可用模型」或 `MISSING_CREDENTIAL`。平台只统计 Token，不设 Token 总量上限。外部调用可能产生费用。
 
 ## 单独运行个人 Docker
 
@@ -73,7 +78,7 @@ npm start
 2. 发送后核对处理规则与输出。模型调用、生成文件的能力与所选模型及可用工具相关。
 3. 点击右上角的文件入口，选择工作区里的 `.docx`。编辑时先用副本，点击「保存」会写回该文件。
 4. 需要查资料时，展开右侧栏，点击「浏览器」并输入网址。已打开文件时可通过「+」新建浏览器标签。员工模式下，点击对话里的普通网页链接默认在侧栏打开。切回网页时页面可能重新加载，长表单或限制嵌入的站点请用工具栏的「在系统浏览器中打开」。
-5. 保存工作后，Docker 版用 `docker compose -f infra/docker/compose.yaml stop` 停止，保留同一组环境变量。Node.js 版在终端按 `Ctrl+C`。
+5. 保存工作并结束运行中的任务后，统一入口使用 `npm run platform -- stop` 停止。单人 Compose 保留同一组环境变量并运行 `docker compose -f infra/docker/compose.yaml stop`。Node.js 版在终端按 `Ctrl+C`。
 
 ## 本机 Node.js 选项
 
@@ -85,7 +90,7 @@ npm start
 | `WORKTHINK_OFFICE_EDITOR` | 未设置 | `native` 试用官方引擎，等效于 `npm run start:office`。未设置时保留原编辑器 |
 | `WORKTHINK_EXISTING_WEB` | 未设置 | 值为 `1` 时检查并叠加兼容的旧 Web 配置，详见开发指南 |
 
-如果已启动，请使用现有页面。同一份运行数据只能交给一个进程使用。需要并行测试时，在 PowerShell 中另设数据目录和端口。
+如果已启动，请使用现有页面。同一份运行数据只能交给一个进程使用。本机实测沿用 3080 和 3090。[临时回归](docs/development/platform.md#本机实测与临时部署)需要独立实例时，在新的 PowerShell 窗口另设数据目录和空闲端口，测试完停止。
 
 ```powershell
 $env:WORKTHINK_HOME = Join-Path $HOME '.workthink-dev'
@@ -97,34 +102,26 @@ npm start
 
 ## 验证
 
-统一入口的测试使用单独的随机端口和临时数据库。完整清单和验收口径见[第四阶段回归命令](docs/development/phase-4.md#回归命令)。
+以下是统一入口的常用回归命令。端到端测试使用独立端口、临时数据库和合成材料。分组授权、运维、升级及恢复等完整清单见[管理后台回归命令](docs/development/phase-4.md#回归命令)。
 
 ```sh
 npm run test:platform
 npm run platform -- build
 npm run test:platform:web
 npm run test:platform:model
-npm run test:platform:admin
-npm run test:platform:providers
-npm run test:platform:console
-npm run test:platform:grants
-npm run test:platform:groups
-npm run test:platform:mcp
-npm run test:platform:maintenance
-npm run test:platform:maintenance:failure
-npm run test:platform:migration
-npm run test:platform:recovery
-npm run test:platform:upgrade
+npm run test:platform:packages
+npm run test:platform:delivery
+npm run test:business
 ```
 
-原工作台的测试保留原命令。
+原工作台在 `npm run setup` 后运行以下命令。安装和测试时使用专门的 `WORKTHINK_HOME`。
 
 ```sh
 npm test
 npm run test:e2e
 ```
 
-在 `npm run setup` 之后执行。浏览器测试默认使用本机 Chrome，可设置 `WORKTHINK_BROWSER=msedge` 使用 Edge。测试在临时端口使用独立的工作区、随机账号和本地模拟回复，覆盖 CSV 附件、网页导航、Word 编辑与预览、文件交付、两个账号分别回答问题、拒绝审批、停止生成与重启恢复。截图保存在本地 `output/workthink/`。
+浏览器测试默认使用本机 Chrome，可设置 `WORKTHINK_BROWSER=msedge` 使用 Edge。测试在临时端口使用独立的工作区、随机账号和本地模拟回复，覆盖 CSV 附件、网页导航、Word 编辑与预览、文件交付、两个账号分别回答问题、拒绝审批、停止生成与重启恢复。截图保存在本地 `output/workthink/`。
 
 个人版另有 `npm run test:personal`。先构建个人镜像，再执行该命令检查聊天中直接装包、两人使用同一依赖的不同版本和环境重建。测试使用临时容器及独立卷，无需真实模型密钥。
 
