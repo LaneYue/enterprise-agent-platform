@@ -32,6 +32,7 @@
     "test:platform:monthly": "node tests/e2e/platform-monthly.mjs",
     "test:platform:automation": "node tests/e2e/platform-automation.mjs",
     "test:platform:data": "node tests/e2e/platform-data.mjs",
+    "test:business:audit-plan": "node tests/business/audit-plan/run.mjs",
     "test:business": "node tests/business/office.mjs",
     "test:platform:recovery": "node tests/e2e/platform-recovery.mjs",
     "test:platform:migration": "node tests/e2e/platform-migration.mjs",
