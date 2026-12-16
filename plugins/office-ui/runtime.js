@@ -5,7 +5,8 @@ import { constants, closeSync, existsSync, fstatSync, mkdirSync, openSync, readF
   readlinkSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { readFile, readdir } from 'node:fs/promises'
 import { drainSnapshots, nextSequence } from './outbox.js'
-import { basename, join, resolve, sep } from 'node:path'
+import { basename, join } from 'node:path'
+import { deliveryPaths, maxFileBytes } from './delivery.js'
 import { activeWork, automationStatus } from './automation.js'
 
 const home=process.env.WORKTHINK_HOME
@@ -13,7 +14,7 @@ const outbox=join(home,'archive-outbox')
 const uploads=join(home,'attachments/v1/files')
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex')
 const suffix='.queued'
-const limit=64*1024*1024
+const limit=maxFileBytes
 
 function snapshot(path,meta,expected) {
   if (realpathSync(path)!==path) throw Error('noncanonical')
@@ -77,10 +78,9 @@ export function monitor(ctx) {
       const cwd=session.header.cwd
       const files=event.data.files
       const batch=session.id+':'+event.seq
-      if (!cwd || !cwd.startsWith(home+'/workspaces/') || files.length>100) throw Error('outside workspace')
-      for (const [index,file] of files.entries()) {
-        const path=resolve(cwd,file.path)
-        if (!path.startsWith(resolve(cwd)+sep)) throw Error('outside workspace')
+      // Recheck the whole batch before enqueuing even the first file.
+      const paths=deliveryPaths(home,cwd,files)
+      for (const [index,path] of paths.entries()) {
         snapshot(path,{kind:'result',batch,source:batch+':'+index,size:files.length})
         pending++
       }

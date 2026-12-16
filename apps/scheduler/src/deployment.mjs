@@ -8,7 +8,7 @@ import { transaction } from '../../platform/src/shared.mjs'
 
 export const root = fileURLToPath(new URL('../../../', import.meta.url))
 // Versioned tags let us build a release alongside the previous pilot.
-export const managedImage = 'workthink-managed:stage4'
+export const managedImage = 'workthink-managed:stage4-delivery'
 export const gatewayImage = 'workthink-control:stage4'
 const schema = ['schema','admin','mcp','groups','maintenance'].map(name=>
   readFileSync(new URL('../../platform/src/'+name+'.sql',import.meta.url),'utf8')).join('\n')

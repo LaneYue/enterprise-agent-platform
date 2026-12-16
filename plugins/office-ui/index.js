@@ -14,6 +14,10 @@ export async function explainModelError({provider,failure,signal},next) {
 // native editor routes and model tools. Only an explicit pilot opts in.
 export function apply(ctx) {
   if (process.platform === 'linux' && process.env.WORKTHINK_MANAGED === '1') {
+    ctx.inject(['systemPrompt','workingDirectory','tools'],async fork=>{
+      const { registerDelivery }=await import('./delivery.js')
+      registerDelivery(fork,process.env.WORKTHINK_HOME)
+    })
     // Conversations remember the model they used. Never implicitly forward
     // the history of a retired workthink route to the new default provider.
     ctx.inject(['llm'],fork=>{

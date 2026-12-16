@@ -19,6 +19,7 @@
     "test:platform:model": "node tests/e2e/model-relay.mjs",
     "test:platform:live": "node tests/e2e/platform-live.mjs",
     "test:platform:admin": "node tests/e2e/platform-admin.mjs",
+    "test:platform:delivery": "node tests/e2e/platform-delivery.mjs",
     "test:platform:console": "node tests/e2e/platform-console.mjs",
     "test:platform:providers": "node tests/e2e/platform-providers.mjs",
     "test:platform:groups": "node tests/e2e/platform-groups.mjs",
