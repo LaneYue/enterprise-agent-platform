@@ -231,6 +231,10 @@ export function modelRelay(authorize,send=fetch,pool,catalog,diagnostics) {
         }
         tap.write(first.value)
       }
+      // Wait until pipe has installed the response writer. Observing data
+      // earlier could start the stream before res is attached, and upstream
+      // chunks can still be queued in UsageTap while the client is slow.
+      if(trace)res.once('pipe',output=>output.on('data',chunk=>trace.forwarded(chunk)))
       await pipeline(source,tap,res,{signal:controller.signal})
     } catch(error) {
       trace?.fail(stage,error)

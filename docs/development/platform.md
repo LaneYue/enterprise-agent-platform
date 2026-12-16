@@ -67,7 +67,7 @@ Get-Content -LiteralPath '.local/platform/dev/relay-diagnostics.ndjson' -Tail 20
 
 - 时间从本机开始登记请求起算，单位为毫秒。上游请求发出、收到响应头、首个非空数据块分别看 `sentMs`、`headersMs`、`firstPacketMs`。`firstTokenMs` 表示首次可识别的正文、推理或工具参数增量，`firstTextMs` 只看正文。纯工具请求没有正文是正常现象。
 - `lastPacketAt` 是上游响应体最后一块数据在中继被读到的 UTC 时间。`maxGapMs` 统计响应头到第一块以及相邻数据块间最长间隔。`tailMs` 为末块到本次处理结束的时长。这些读数包含本地调度和背压，不能视作网络抓包时间。`terminal` 表示收到协议结束标记或有效非流式回复，`eof` 表示上游响应体正常读完。
-- `status` 为中继记录的状态。已有 HTTP 200 时仍可能中断。先看 `result`，再结合 `code`、时间、用量和终止标记。当 DSH 已收到协议结束标记便停止读取，可能出现 `clientClose=after_terminal` 与 `eof=false`。此时按已解析的结束原因和用量判断，不记作断流。499 表示转发前客户端已离开。未收到上游响应头时可能没有状态码。
+- `status` 为中继记录的状态。已有 HTTP 200 时仍可能中断。先看 `result`，再结合 `code`、时间、用量和终止标记。中继将结束标记写入下游响应后，DSH 停止读取可能出现 `clientClose=after_terminal` 与 `eof=false`。此时按已解析的结束原因和用量判断。结束标记仍在中继缓冲区时关闭则记录 `before_terminal`。写入响应不能证明员工页面已显示完整内容。499 表示转发前客户端已离开。未收到上游响应头时可能没有状态码。
 
 | 结果 | 含义 |
 |---|---|

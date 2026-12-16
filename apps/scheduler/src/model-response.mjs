@@ -93,10 +93,12 @@ function frame(raw,key,state) {
     state.held.push(result)
     return
   }
-  if(!state.held.length)return result
-  const safe=Buffer.concat([...state.held,result])
-  state.held=[]
-  state.heldBytes=0
+  const safe=state.held.length?Buffer.concat([...state.held,result]):result
+  if(state.held.length){
+    state.held=[]
+    state.heldBytes=0
+  }
+  if(state.complete)state.trace?.markTerminal(safe)
   return safe
 }
 
@@ -124,10 +126,7 @@ async function* decodeReply(body,streaming,key,protocol,trace) {
       for(const raw of frames){
         if(raw.length>2097152)invalid('frame_limit')
         const safe=frame(raw,key,state)
-        if(safe){
-          yield safe
-          if(state.complete)trace?.terminalForwarded()
-        }
+        if(safe)yield safe
       }
     }
     if(pending.length>(streaming?2097152:16777216))invalid('frame_limit')
@@ -137,16 +136,14 @@ async function* decodeReply(body,streaming,key,protocol,trace) {
   if(!streaming) {
     const result=checkedJSON(pending,key)
     trace?.frame(result,true)
-    yield Buffer.from(pending)
-    trace?.terminalForwarded()
+    const safe=Buffer.from(pending)
+    trace?.markTerminal(safe)
+    yield safe
     return
   }
   if(pending.trim()){
     const safe=frame(pending,key,state)
-    if(safe){
-      yield safe
-      if(state.complete)trace?.terminalForwarded()
-    }
+    if(safe)yield safe
   }
   // A clean HTTP EOF can still be a truncated model turn. Do not close the
   // downstream response successfully on incomplete tool arguments or text.

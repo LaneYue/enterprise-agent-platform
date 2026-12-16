@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
+import { Duplex } from 'node:stream'
 import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -137,6 +138,43 @@ test('DSH can stop reading after DONE without waiting for HTTP EOF',async t=>{
   assert.equal(diag.result,'complete')
   assert.equal(diag.usage,'reported')
   assert(diag.terminal&&!diag.eof)
+})
+
+test('a terminal queued behind a blocked response has not been forwarded', {timeout:5000},async t=>{
+  let written='',finish
+  const record=new Promise(resolve=>{finish=resolve})
+  const send=async(url,{signal})=>new Response(new ReadableStream({
+    start(controller){
+      controller.enqueue(Buffer.from(data+usage+done))
+      signal.addEventListener('abort',()=>controller.error(signal.reason),{once:true})
+    }
+  }),{headers:{'content-type':'text/event-stream'}})
+  const auth=async()=>({key,url:'http://localhost',provider:{id:binding,revision:1},profile:{id:'test',maxTokens:32768}})
+  const relay=modelRelay(auth,send,fakePool(),null,finish)
+  // Drive the HTTP parser without a network port. Block the first frame until
+  // the remaining upstream frames have been read, then close without draining.
+  const socket=new Duplex({
+    writableHighWaterMark:1,
+    read(){},
+    write(chunk,encoding,callback){
+      written+=chunk.toString()
+      if(written.includes(data))setImmediate(()=>{this.destroy();callback()})
+      else callback()
+    }
+  })
+  socket.setTimeout=()=>socket
+  t.after(()=>{socket.destroy();relay.close()})
+  relay.emit('connection',socket)
+  const body=JSON.stringify({model:'test',stream:true,messages:[]})
+  const bearer='wt_'+randomUUID()+'_'+'x'.repeat(43)
+  socket.push(Buffer.from(['POST /provider/'+binding+'/v1/chat/completions HTTP/1.1','Host: localhost',
+    'Content-Type: application/json','Authorization: Bearer '+bearer,
+    'Content-Length: '+Buffer.byteLength(body),'',body].join('\r\n')))
+  const diag=await record
+  assert(written.includes(data)&&!written.includes('[DONE]'))
+  assert(diag.terminal&&!diag.eof)
+  assert.equal(diag.clientClose,'before_terminal')
+  assert.equal(diag.result,'downstream_closed')
 })
 
 test('invalid usage before a forwarded terminal cannot turn a normal close into cancellation',async t=>{
