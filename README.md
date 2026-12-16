@@ -7,13 +7,19 @@
 >
 > 员工交代目标、提供材料、决定关键业务取舍。Agent 在授权范围内自主选择工具、执行任务、核对结果并交付成果。
 
-[系统架构](docs/development/architecture.md) · [工程目录](docs/development/workthink.md#当前工程) · [管理后台](docs/development/phase-4.md) · [部署与恢复](docs/development/platform.md)
+[第四阶段收尾与后续计划](docs/development/status.md) · [系统架构](docs/development/architecture.md) · [工程目录](docs/development/workthink.md#当前工程) · [管理后台](docs/development/phase-4.md) · [部署与恢复](docs/development/platform.md)
 
 基于 DeepSeek Harness（DSH）的本地办公助手。保留原生会话、附件、提问、审批和历史。右侧可以查网页、浏览工作区文件和编辑 Word 文档。新会话提供「分析数据」「整理表格」「撰写文档」三个示例，点击只填入草稿，用户可以修改、撤销或发送。
 
 **默认架构为方案 A，每位员工一个独立 Docker 环境。** Agent 直接使用容器内的 Bash、Python、pip、pipx 和 npm，可自行装包、编写脚本、运行、纠错和复用工具。日常任务无需另外提交到计算服务，无需逐条批准命令或包名。
 
 当前版本可在一台开发机上验证统一登录、按需启动和独立工作区。只绑定回环地址，请使用模拟材料。平台与原 3080 服务的账号、文件和模型配置相互独立。
+
+## 第四阶段交付状态
+
+第四阶段已发布 [v0.1.0](https://github.com/LaneYue/enterprise-agent-platform/tree/v0.1.0)。员工使用原生 DSH 工作台，管理员从独立入口管理账号、组织、模型、团队技能、只读 MCP 和企业数据表。平台只统计 Token，不设置 Token 总量上限。
+
+截至 2026-12-16，[模型中继诊断 PR #10](https://github.com/LaneYue/enterprise-agent-platform/pull/10) 已合入主分支。本机 3090 尚未加载最后两次审阅修正。部署前请核对[版本与部署](docs/development/status.md#版本与部署)。高负载恢复、月报打印和复杂文档核对仍在[跟踪](docs/development/status.md#遗留问题)。
 
 ## 快速开始 · 统一入口
 
