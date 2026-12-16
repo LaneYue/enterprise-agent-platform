@@ -54,51 +54,99 @@ function* importRecords(text) {
   if(quoted)invalid()
 }
 
-// Two columns copied from a spreadsheet, or a UTF-8 CSV/TSV. No password
-// column: each employee sets their own password via their one-use invitation.
+// Existing one/two-column imports are unchanged. An explicit third header
+// prevents a forgotten password, e-mail or notes column from granting access.
 export function parsePeople(text) {
   check(typeof text==='string'&&text.length<=64000,'请使用不超过 500 行的 UTF-8 文本。')
   const rows=[],seen=new Set()
+  let first=true,withGroups=false
   for(const {line,cells} of importRecords(text)) {
     const login=cells[0].toLowerCase()
-    if(!rows.length&&['员工账号','账号','login'].includes(login)&&
-       ['部门','所属部门','department'].includes(cells[1])&&cells.length===2)continue
-    let error='',name=''
-    try {name=department(cells[1]??'')} catch(e){error=e.message}
-    if(cells.length>2)error='只接受账号和部门两列'
+    const header=first&&['员工账号','账号','login'].includes(login)&&
+      ['部门','所属部门','department'].includes(cells[1]?.toLowerCase())
+    first=false
+    if(header) {
+      withGroups=cells.length===3&&['用户组','groups'].includes(cells[2].toLowerCase())
+      check(cells.length===2||withGroups,'请使用「账号,部门」或「账号,部门,用户组」表头。')
+      continue
+    }
+    let error='',name='',groups=[]
+    try {
+      name=department(cells[1]??'')
+      if(withGroups&&cells[2]){
+        check(!/[\x00-\x1f\x7f]/.test(cells[2])&&cells[2].isWellFormed(),'用户组名称含无效字符。')
+        groups=cells[2].normalize('NFKC').split(';').map(value=>value.trim().replace(/\s+/g,' '))
+        check(groups.every(n=>n&&n.length<=48),'请检查用户组名称及分隔符。')
+        check(new Set(groups).size===groups.length,'同一行内用户组重复。')
+      }
+    }catch(e){error=e.message}
+    if(cells.length>(withGroups?3:2))error=withGroups?'只接受账号、部门和用户组三列':'只接受账号和部门两列'
     else if(!validLogin(login))error='账号格式无效'
     else if(seen.has(login))error='文件内账号重复'
     if(!error)seen.add(login)
-    rows.push({line,login:login.slice(0,64),department:name,error})
+    rows.push({line,login:login.slice(0,64),department:name,groups,error})
   }
   check(rows.length>0&&rows.length<=500,'请提供 1 至 500 行员工信息。')
   return rows
 }
 
-async function batch(cfg,db,{text,proof}) {
+async function batch(cfg,db,{text,groupIds=[],proof}) {
   const rows=parsePeople(text)
+  check(Array.isArray(groupIds)&&groupIds.length===new Set(groupIds).size&&
+    groupIds.every(id=>typeof id==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)),
+    '请从已有用户组中选择本批次的预设。')
   const names=rows.filter(r=>!r.error).map(r=>r.login).sort()
-  if(proof)for(const name of names)await lockLogin(db,name)
+  if(proof==null)await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
+  else {
+    for(const name of names)await lockLogin(db,name)
+    // Serialize only the confirmation, never the operator's review time.
+    // A concurrent catalog update invalidates this preview instead of waiting.
+    await db.query(`LOCK TABLE departments,user_groups,user_group_members,resource_grants,skill_reviews,
+      data_views,mcp_services,mcp_tools,mcp_connections,model_providers,model_secrets
+      IN SHARE ROW EXCLUSIVE MODE NOWAIT`)
+  }
   const existing=await db.query(`SELECT login,'账号已存在' AS reason FROM employees WHERE login=ANY($1::text[])
-    UNION ALL SELECT login,'已有有效邀请' FROM invitations WHERE login=ANY($1::text[]) AND expires_at>now()`,[names])
+    UNION ALL SELECT login,'已有有效邀请' FROM invitations WHERE login=ANY($1::text[]) AND expires_at>clock_timestamp()`,[names])
   const reasons=new Map(existing.rows.map(item=>[item.login,item.reason]))
-  for(const row of rows)if(!row.error&&reasons.has(row.login))row.error=reasons.get(row.login)
+  const labels=rows.filter(r=>!r.error).flatMap(r=>r.groups)
+  const {rows:groups}=await db.query(`SELECT id,name,revision FROM user_groups
+    WHERE id=ANY($1::uuid[]) OR name=ANY($2::text[]) ORDER BY id`,[groupIds,labels])
+  const byId=new Map(groups.map(g=>[g.id,g])),byName=new Map(groups.map(g=>[g.name,g.id]))
+  check(groupIds.every(id=>byId.has(id)),'预设用户组已失效，请关闭窗口并刷新后重新选择。',409)
+  const common=groupIds.map(id=>byId.get(id).name)
+  for(const r of rows) {
+    if(r.error)continue
+    if(reasons.has(r.login))r.error=reasons.get(r.login)
+    else if(r.groups.some(name=>!byName.has(name)))r.error='用户组不存在，请先创建或核对名称。'
+    else r.groups=[...new Set([...common,...r.groups])]
+  }
   const ready=rows.filter(r=>!r.error)
-  const signature=derive(cfg.adminKey,'employee-preview',JSON.stringify(rows))
-  if(proof==null)return {rows,proof:signature,count:ready.length}
+  const usedIds=[...new Set(ready.flatMap(r=>r.groups.map(name=>byName.get(name))))]
+  const depts=[...new Set(ready.map(r=>r.department).filter(Boolean))]
+  const {rows:departments}=await db.query('SELECT name,grant_identity FROM departments WHERE name=ANY($1::text[]) ORDER BY name',[depts])
+  const {rows:grants}=await db.query(`SELECT s.kind,s.resource,s.revision,s.title,s.source,s.scope_kind,s.scope_id,
+      s.enabled,d.preferred_order FROM resource_scopes s
+    LEFT JOIN model_scope_defaults d ON s.kind='model' AND s.scope_kind=d.scope_kind
+      AND s.scope_id=d.scope_id AND s.resource=d.resource
+    WHERE s.scope_kind='all' OR (s.scope_kind='department' AND s.scope_id=ANY($1::text[]))
+      OR (s.scope_kind='group' AND s.scope_id=ANY($2::text[]))
+    ORDER BY s.scope_kind,s.scope_id,s.kind,s.resource,s.revision`,[depts,usedIds])
+  const signature=derive(cfg.adminKey,'employee-preview',JSON.stringify([rows,groupIds,groups,departments,grants]))
+  if(proof==null)return {rows,proof:signature,count:ready.length,presets:common,grants:ready.length?grants:[]}
   check(proof===signature,outdated,409)
   check(ready.length,'没有可导入的员工。')
   const links=[]
-  for(const {login,department:name} of ready) {
+  for(const {login,department:name,groups:presets} of ready) {
     if(name)await db.query('INSERT INTO departments(name) VALUES($1) ON CONFLICT DO NOTHING',[name])
     const code=token()
-    const result=await db.query(`INSERT INTO invitations(login,token_hash,expires_at,department)
-      VALUES($1,$2,now()+interval '24 hours',$3) ON CONFLICT(login) DO UPDATE
-      SET token_hash=EXCLUDED.token_hash,department=EXCLUDED.department,expires_at=EXCLUDED.expires_at
-      WHERE invitations.expires_at<=now()`,[login,digest(code),name||null])
+    const result=await db.query(`INSERT INTO invitations(login,token_hash,expires_at,department,preset_groups)
+      VALUES($1,$2,clock_timestamp()+interval '24 hours',$3,$4::uuid[]) ON CONFLICT(login) DO UPDATE
+      SET token_hash=EXCLUDED.token_hash,department=EXCLUDED.department,expires_at=EXCLUDED.expires_at,
+        preset_groups=EXCLUDED.preset_groups WHERE invitations.expires_at<=clock_timestamp()`,
+    [login,digest(code),name||null,presets.map(label=>byName.get(label))])
     check(result.rowCount,outdated,409)
     await audit(db,'invitation_issued',login,null,name||null)
-    links.push({login,department:name,url:cfg.origin+'/#activate='+code+'&user='+login})
+    links.push({login,department:name,groups:presets,url:cfg.origin+'/#activate='+code+'&user='+login})
   }
   return {links}
 }
@@ -112,8 +160,8 @@ async function changeDepartment(cfg,db,{name,previous,proof}) {
   const identity=old?(await db.query('SELECT grant_identity FROM departments WHERE name=$1',[old])).rows[0]?.grant_identity:null
   check(!old||identity,outdated,409)
   const {rows:members}=await db.query(`SELECT login FROM employees e JOIN employee_departments d ON d.owner_id=e.id
-    WHERE d.department=$1 UNION SELECT login FROM invitations WHERE department=$1 AND expires_at>now() ORDER BY login`,[old])
-  const {rows:grants}=await db.query(`SELECT kind,resource,revision FROM resource_grants WHERE department=$1
+    WHERE d.department=$1 UNION SELECT login FROM invitations WHERE department=$1 AND expires_at>clock_timestamp() ORDER BY login`,[old])
+  const {rows:grants}=await db.query(`SELECT kind,resource,revision,preferred_order FROM resource_grants WHERE department=$1
     ORDER BY kind,resource,revision`,[old])
   const signature=derive(cfg.adminKey,'department-change',JSON.stringify([old,identity,next,members,grants]))
   if(proof==null)return {proof:signature,members:members.map(r=>r.login),permissions:grants.length}
@@ -152,7 +200,7 @@ export async function managePeople(cfg,pool,body) {
   try {
     return await transaction(pool,db=>action==='import'?batch(cfg,db,body):changeDepartment(cfg,db,body))
   } catch(e) {
-    if(['23505','23503','40P01','40001'].includes(e.code))throw new HttpError(409,outdated)
+    if(['23505','23503','40P01','40001','55P03'].includes(e.code))throw new HttpError(409,outdated)
     throw e
   }
 }

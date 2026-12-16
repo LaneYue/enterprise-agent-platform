@@ -50,6 +50,10 @@ async function provision() {
 
 try {
   await provision()
+  const official='/tmp/workthink-official.json'
+  const next=official+'.'+randomUUID()
+  writeFileSync(next,JSON.stringify({access:job.official??null}),{flag:'wx',mode:0o600})
+  renameSync(next,official)
   const file='/tmp/workthink-intake.json'
   const temp=file+'.'+randomUUID()
   writeFileSync(temp,JSON.stringify(job.intake),{flag:'wx',mode:0o600})

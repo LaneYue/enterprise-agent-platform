@@ -8,7 +8,15 @@ import { randomUUID } from 'node:crypto'
 
 const home = process.env.WORKTHINK_HOME
 if (process.env.WORKTHINK_MANAGED!=='1' || home!=='/home/workthink/.workthink') throw Error('unmanaged')
-const {access,port,managed} = JSON.parse(readFileSync(0,'utf8'))
+const {access,port,managed,restore,live} = JSON.parse(readFileSync(0,'utf8'))
+if(live) {
+  const target='/tmp/workthink-official.json'
+  const tmp=target+'.'+randomUUID()
+  writeFileSync(tmp,JSON.stringify({access}),{flag:'wx',mode:0o600})
+  renameSync(tmp,target)
+  console.log('configured')
+  process.exit(0)
+}
 const path = join(home,'profiles/web/workthink-local.yml')
 const begin = '# workthink managed model begin\n'
 const end = '# workthink managed model end\n'
@@ -56,6 +64,10 @@ if (access) {
   await store.set('WORKTHINK_MODEL_ACCESS',access)
 } else {
   await store.unset('WORKTHINK_MODEL_ACCESS')
+  if(restore){
+    await store.unset('WORKTHINK_ROUTE_ACCESS')
+    await store.unset('WORKTHINK_OFFICIAL_ACCESS')
+  }
 }
 if (next!==existing) {
   const tmp=path+'.'+randomUUID()+'.tmp'

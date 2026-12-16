@@ -35,6 +35,31 @@ CREATE TABLE IF NOT EXISTS resource_grants (
 );
 CREATE INDEX IF NOT EXISTS resource_by_group ON resource_grants(group_id) WHERE group_id IS NOT NULL;
 
+-- The route binding changes when an endpoint, protocol, model or limits
+-- are retired. A key rotation leaves the binding and model grants intact.
+ALTER TABLE resource_grants DROP CONSTRAINT IF EXISTS resource_grants_kind_check;
+ALTER TABLE resource_grants ADD CONSTRAINT resource_grants_kind_check
+  CHECK(kind IN ('skill','data','mcp','model'));
+CREATE SEQUENCE IF NOT EXISTS model_choice_order;
+ALTER TABLE resource_grants ADD COLUMN IF NOT EXISTS preferred_order bigint
+  CHECK(preferred_order IS NULL OR kind='model');
+CREATE UNIQUE INDEX IF NOT EXISTS one_route_default
+  ON resource_grants(scope_kind,employee_id,group_id,department) NULLS NOT DISTINCT
+  WHERE preferred_order IS NOT NULL;
+CREATE TABLE IF NOT EXISTS imported_model_grants (
+  workspace_id uuid PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+  fingerprint text NOT NULL
+);
+
+-- Include display metadata only. Secrets and upstream addresses stay out
+-- of web-role queries, employee volumes and model grant previews.
+CREATE OR REPLACE VIEW managed_models AS
+  SELECT p.binding,p.label,p.protocol,m.id,m.name,m."contextWindow",m."maxTokens",
+    p.binding::text||'/'||m.id AS resource,p.enabled AND s.provider_id IS NOT NULL AS enabled
+  FROM model_providers p LEFT JOIN model_secrets s ON p.id=s.provider_id
+  CROSS JOIN LATERAL jsonb_to_recordset(p.models)
+    AS m(id text,name text,"contextWindow" integer,"maxTokens" integer);
+
 -- Import previous approvals once. Keep their audience available on rollback.
 -- The compatibility projection is narrowed on withdrawal, never widened
 -- by a group assignment. An older gateway can still only see older scopes.
@@ -59,7 +84,9 @@ CREATE OR REPLACE VIEW resource_catalog AS
   SELECT 'skill',r.id::text,r.revision,v.title||' /'||r.shared_name,true
     FROM skill_reviews r JOIN skill_versions v USING(owner_id,name,revision) WHERE r.state='approved'
   UNION ALL
-  SELECT 'mcp',resource,revision,title,enabled FROM mcp_catalog;
+  SELECT 'mcp',resource,revision,title,enabled FROM mcp_catalog
+  UNION ALL
+  SELECT 'model',resource,1,label||' · '||name,enabled FROM managed_models;
 
 CREATE OR REPLACE VIEW resource_scopes AS
   SELECT c.*,g.scope_kind,COALESCE(e.login,g.department,g.group_id::text,'') AS scope_id,
@@ -85,6 +112,39 @@ CREATE OR REPLACE VIEW effective_grants AS
     JOIN resource_scopes s USING(scope_kind,scope_id)
   WHERE e.enabled AND s.enabled;
 GRANT SELECT ON effective_grants TO wt_web;
+
+-- Keep the choice on the granting scope. Membership, service and account
+-- changes take effect on the next read without copying grants per employee.
+CREATE OR REPLACE VIEW model_scope_defaults AS
+  SELECT g.scope_kind,COALESCE(e.login,g.department,g.group_id::text,'') AS scope_id,
+    g.resource,g.preferred_order
+  FROM resource_grants g LEFT JOIN employees e ON e.id=g.employee_id
+  WHERE g.kind='model' AND g.preferred_order IS NOT NULL;
+CREATE OR REPLACE VIEW effective_models AS
+  SELECT a.owner_id,a.source,a.scope_kind,a.scope_id,m.*,d.preferred_order,
+    CASE a.scope_kind WHEN 'person' THEN 4 WHEN 'group' THEN 3 WHEN 'department' THEN 2 ELSE 1 END AS priority
+  FROM effective_grants a JOIN managed_models m ON a.resource=m.resource
+  LEFT JOIN model_scope_defaults d ON a.scope_kind=d.scope_kind AND a.scope_id=d.scope_id AND a.resource=d.resource
+  WHERE a.kind='model' AND m.enabled;
+GRANT SELECT ON effective_models TO wt_web;
+
+-- Retire old assignments in the same transaction as the provider change.
+-- Turning a service off temporarily keeps the assignments for reactivation.
+CREATE OR REPLACE FUNCTION retire_provider_models()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN
+  IF TG_OP='UPDATE' AND OLD.binding=NEW.binding THEN RETURN NEW; END IF;
+  INSERT INTO public.activity(owner_id,kind,resource,actor,source,outcome)
+    SELECT e.id,'resource_revoked','model/'||s.resource||'@1','admin',
+      s.source||CASE WHEN s.scope_kind='group' THEN ' · '||s.scope_id ELSE '' END,'success'
+    FROM public.resource_scopes s LEFT JOIN public.employees e ON s.scope_kind='person' AND s.scope_id=e.login
+    WHERE s.kind='model' AND split_part(s.resource,'/',1)=OLD.binding::text;
+  DELETE FROM public.resource_grants WHERE kind='model' AND split_part(resource,'/',1)=OLD.binding::text;
+  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER old_provider_scopes BEFORE UPDATE OF binding OR DELETE ON model_providers
+  FOR EACH ROW EXECUTE FUNCTION retire_provider_models();
 
 -- Snapshot the old scope labels before replacing the live catalog entry.
 -- The same behavior applies to CLI table updates and to the admin UI.

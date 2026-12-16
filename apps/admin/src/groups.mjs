@@ -1,4 +1,7 @@
 import { derive,digest,transaction,validLogin,validToken } from '../../platform/src/shared.mjs'
+import { monthStart } from '../../scheduler/src/usage.mjs'
+import { personalState } from '../../scheduler/src/personal-models.mjs'
+import { availableModels } from '../../platform/src/model-grants.mjs'
 import { HttpError } from '../../platform/src/store.mjs'
 
 const stale='成员、授权或资源版本已变化。请刷新后重新核对。'
@@ -50,7 +53,8 @@ async function inventory(db) {
   const {rows:catalog}=await db.query('SELECT * FROM resource_catalog ORDER BY kind,title,resource')
   const {rows:grants}=await db.query(`SELECT kind,resource,revision,scope_kind,scope_id,source
     FROM resource_scopes ORDER BY kind,resource,scope_kind,scope_id`)
-  return {groups,people,departments,catalog,grants}
+  const {rows:defaults}=await db.query('SELECT * FROM model_scope_defaults ORDER BY scope_kind,scope_id')
+  return {groups,people,departments,catalog,grants,defaults}
 }
 
 async function actual(db,logins) {
@@ -82,9 +86,50 @@ function subject(snapshot,scope,enabled) {
   return {kind,id,label:'全体员工',members:snapshot.people.map(p=>p.login)}
 }
 
+// A preference can point only at a model directly assigned to this
+// particular scope. Removing the last grant clears the choice. A default
+// change on its own is allowed and never creates a grant.
+function preference(snapshot,scope,enabled,selected,input) {
+  const scoped=g=>g.scope_kind===scope.kind&&g.scope_id===scope.id
+  const before=snapshot.defaults.find(scoped)
+  const models=selected.filter(r=>r.kind==='model')
+  if(!models.length&&input.preferred===undefined)return null
+  const owned=new Set(snapshot.grants.filter(g=>g.kind==='model'&&scoped(g)).map(g=>g.resource))
+  for(const item of models) if(enabled)owned.add(item.resource);else owned.delete(item.resource)
+  const available=snapshot.catalog.filter(r=>r.kind==='model'&&owned.has(r.resource)&&r.enabled)
+  let preferred=input.preferred
+  if(preferred===undefined) {
+    if(before&&owned.has(before.resource))preferred=before.resource
+    else if(available.length===1)preferred=available[0].resource
+    else if(!available.length)preferred=null
+  }
+  const unchanged=before&&before.resource===preferred&&owned.has(preferred)
+  check(unchanged || (preferred===null&&!available.length) || available.some(m=>m.resource===preferred),
+    '请从该范围已授权或本次新增的可用模型中选择默认模型。',400)
+  check(selected.length>0 || (!unchanged && preferred),'请选择资源或更改默认模型。',400)
+  const label=snapshot.catalog.find(r=>r.kind==='model'&&r.resource===preferred)?.title
+  return {before,preferred,label,changed:!unchanged,options:available.map(m=>[m.resource,m.title])}
+}
+
+async function savePreference(db,scope,choice,employeeId,groupId,department) {
+  if(!choice?.changed)return
+  const clause=`kind='model' AND scope_kind=$1 AND employee_id IS NOT DISTINCT FROM $2
+    AND group_id IS NOT DISTINCT FROM $3 AND department IS NOT DISTINCT FROM $4`
+  const args=[scope.kind,employeeId,groupId,department]
+  await db.query('UPDATE resource_grants SET preferred_order=NULL WHERE '+clause+' AND preferred_order IS NOT NULL',args)
+  if(choice.preferred) {
+    const result=await db.query("UPDATE resource_grants SET preferred_order=nextval('model_choice_order') WHERE "+clause+
+      ' AND resource=$5',[...args,choice.preferred])
+    check(result.rowCount===1)
+  }
+  await log(db,'model_default',choice.preferred??'未指定',scope.label+(groupId?' · '+groupId:''),
+    employeeId?scope.id:null)
+}
+
 function assignment(snapshot,input) {
   const {enabled,resources}=input
-  check(typeof enabled==='boolean' && Array.isArray(resources) && resources.length>0 && resources.length<=256,
+  check(typeof enabled==='boolean' && Array.isArray(resources) && resources.length<=256 &&
+    (resources.length>0 || (enabled&&typeof input.preferred==='string')),
     '请选择 1 至 256 项资源。',400)
   const scope=subject(snapshot,input.scope,enabled)
   const catalog=new Map(snapshot.catalog.map(item=>[key(item),item]))
@@ -96,7 +141,8 @@ function assignment(snapshot,input) {
     return item
   })
   check(new Set(selected.map(key)).size===selected.length,'不能重复选择同一资源。',400)
-  return {action:'assign',scope,enabled,resources:selected,affected:scope.members}
+  const choice=preference(snapshot,scope,enabled,selected,input)
+  return {action:'assign',scope,enabled,resources:selected,affected:scope.members,choice}
 }
 
 function membership(snapshot,input) {
@@ -151,8 +197,11 @@ async function preview(cfg,db,snapshot,plan) {
     }
     return {item,gain,lose,keep,inactive}
   })
-  const proof=derive(cfg.adminKey,'authorization-preview',JSON.stringify([plan,impacts,affected.map(login=>people.get(login))]))
-  return {label:scope.label,affected,added:plan.added,removed:plan.removed,name:plan.name,renamed:!!plan.renamed,impacts,proof}
+  const relevant=plan.choice||resources.some(r=>r.kind==='model')
+  const modelSources=relevant?(await actual(db,affected)).filter(r=>r.kind==='model'):null
+  const proof=derive(cfg.adminKey,'authorization-preview',JSON.stringify([
+    plan,impacts,affected.map(login=>people.get(login)),modelSources,relevant?snapshot.defaults:null]))
+  return {label:scope.label,affected,added:plan.added,removed:plan.removed,name:plan.name,renamed:!!plan.renamed,impacts,proof,choice:plan.choice}
 }
 
 function log(db,kind,resource,source,login=null) {
@@ -211,7 +260,7 @@ async function narrowLegacyAudience(db,ids,scope,employeeId) {
   }
 }
 
-async function changeGrants(db,{scope,enabled,resources}) {
+async function changeGrants(db,{scope,enabled,resources,choice}) {
   const person=scope.kind==='person'?scope.id:null
   const employeeId=person?(await db.query('SELECT id FROM employees WHERE login=$1',[person])).rows[0].id:null
   const groupId=scope.kind==='group'?scope.id:null
@@ -236,6 +285,7 @@ async function changeGrants(db,{scope,enabled,resources}) {
     check(result.rowCount===rest.length)
     if(!enabled) await narrowLegacyAudience(db,rest.filter(r=>r.kind==='skill').map(r=>r.resource),scope,employeeId)
   }
+  await savePreference(db,scope,choice,employeeId,groupId,department)
   await auditResources(db,resources,enabled,scope.label+(groupId?' · '+groupId:''),person)
   return {ok:true}
 }
@@ -248,12 +298,21 @@ export async function manageGroups(cfg,pool,input) {
       await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
       if(action==='person') {
         check(validLogin(input.login),'请选择员工。',400)
-        const {rows:[person]}=await db.query(`SELECT e.enabled,ARRAY(
+        const {rows:[person]}=await db.query(`SELECT e.id,e.enabled,w.id AS workspace,w.volume_id,w.state,w.pending_at IS NOT NULL AS draining,
+          d.department,coalesce(policy.paused,false) AS paused,coalesce(policy.models,'all') AS models,
+          coalesce((SELECT sum(input_tokens+cached_tokens+output_tokens)::text FROM model_usage u
+            WHERE u.owner_id=e.id AND u.started_at>=`+monthStart+`),'0') AS tokens,ARRAY(
           SELECT g.name FROM user_group_members m JOIN user_groups g ON g.id=m.group_id
           WHERE m.owner_id=e.id ORDER BY g.name) AS groups
-          FROM employees e WHERE e.login=$1`,[input.login])
+          FROM employees e LEFT JOIN employee_departments d ON e.id=d.owner_id
+          LEFT JOIN workspaces w ON e.id=w.owner_id LEFT JOIN model_policy policy ON e.id=policy.owner_id
+          WHERE e.login=$1`,[input.login])
         check(person)
-        return {...person,grants:await actual(db,[input.login])}
+        const {preferred,source}=await availableModels(db,person.id)
+        const {id,workspace,volume_id,tokens,...employee}=person
+        const hostSource=person.enabled&&cfg.state&&workspace?
+          (await personalState(cfg,{id:workspace,owner_id:id,volume_id})).hostSource:null
+        return {...employee,hostSource,tokens:Number(tokens),preferred,defaultSource:source,grants:await actual(db,[input.login])}
       }
       // A confirmed preview spans multiple independently editable catalogs.
       // Serialize the brief, batched metadata change only. Do not wait for a
@@ -261,7 +320,7 @@ export async function manageGroups(cfg,pool,input) {
       if(proof!=null && action!=='list') {
         check(validToken(proof))
         await db.query(`LOCK TABLE employees,employee_departments,departments,user_groups,user_group_members,
-          skill_reviews,data_views,data_grants,mcp_services,mcp_tools,mcp_connections,resource_grants
+          skill_reviews,data_views,data_grants,mcp_services,mcp_tools,mcp_connections,model_providers,model_secrets,resource_grants
           IN SHARE ROW EXCLUSIVE MODE NOWAIT`)
       }
       const snapshot=await inventory(db)

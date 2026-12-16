@@ -22,7 +22,7 @@ RETURNS trigger SECURITY DEFINER LANGUAGE plpgsql SET search_path=pg_catalog AS 
 BEGIN
   INSERT INTO public.employee_departments(owner_id,department)
     SELECT NEW.id,department FROM public.invitations
-    WHERE login=NEW.login AND department IS NOT NULL AND expires_at>now();
+    WHERE login=NEW.login AND department IS NOT NULL AND expires_at>clock_timestamp();
   RETURN NEW;
 END $$;
 REVOKE ALL ON FUNCTION public.assign_invited_department() FROM PUBLIC;

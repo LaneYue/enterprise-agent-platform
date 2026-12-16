@@ -1,27 +1,48 @@
 'use strict'
 
 function bulkEmployees() {
-  let preview,version=0
+  let preview,version=0,readVersion=0
+  const choices=[]
   dialog('批量导入员工','预览名单',async()=>{
     const stamp=version
-    const result=await request('people',{action:'import',text:input.value,proof:preview?.proof})
+    const selected=choices.filter(choice=>choice.checked)
+    const groupIds=selected.map(choice=>choice.value)
+    let result
+    try{result=await request('people',{action:'import',text:input.value,groupIds,proof:preview?.proof})}
+    catch(error){if(input.isConnected)clear();throw error}
     if(stamp!==version||!input.isConnected)return false
     if(result.links) {
       dialog('已生成 '+result.links.length+' 份邀请','完成',async()=>'已导入员工邀请。')
       const fields=el('fields')
       fields.append(paragraph('启用链接在 24 小时内有效，仅交给对应员工。关闭后不能再次查看，可在员工列表单独重新邀请。'))
       for(const entry of result.links) {
-        const address=field(entry.login+(entry.department?' · '+entry.department:''),entry.url,'text',{readOnly:true})
+        const label=[entry.login,entry.department,...entry.groups].filter(Boolean).join(' · ')
+        const address=field(label,entry.url,'text',{readOnly:true})
         address.addEventListener('click',()=>address.select())
       }
       el('cancel').textContent='关闭'
       return false
     }
     preview=result.count?result:null
+    selected.forEach((choice,index)=>{choice.nextSibling.textContent=result.presets[index]})
     rows.replaceChildren(create('b','可邀请 '+result.count+' 人，跳过 '+(result.rows.length-result.count)+' 行'))
+    if(result.grants.length) {
+      const details=create('details')
+      const types={model:'模型',skill:'技能',data:'数据表',mcp:'MCP 工具'}
+      details.append(create('summary','核对授权来源（'+result.grants.length+' 条）'),
+        paragraph('员工启用后使用当时有效的授权。预设仅加入用户组，后续调岗、退组和撤权继续生效。'))
+      for(const g of result.grants){
+        const version=g.kind==='model'?g.resource.slice(g.resource.indexOf('/')+1):'第 '+g.revision+' 版'
+        details.append(paragraph([g.source,types[g.kind],g.title,version,
+          g.preferred_order?'该范围默认模型':'',g.enabled?'':'已停用'].filter(Boolean).join(' · ')))
+      }
+      rows.append(details)
+    }
     for(const r of result.rows) {
       const line=create('div',null,'inspect-line')
-      line.append(create('span','第 '+r.line+' 行 · '+(r.login||'无账号')),create('span',r.error||r.department||'未设置部门',r.error?'danger-text':null))
+      const assignments=[r.department||'未设置部门']
+      if(r.groups.length)assignments.push('用户组 · '+r.groups.join('、'))
+      line.append(create('span','第 '+r.line+' 行 · '+(r.login||'无账号')),create('span',r.error||assignments.join(' / '),r.error?'danger-text':null))
       rows.append(line)
     }
     if(preview)el('apply').textContent='确认邀请 '+result.count+' 人'
@@ -37,26 +58,52 @@ function bulkEmployees() {
   input.maxLength=64000
   label.append(input)
   const rows=create('div',null,'batch-preview')
-  fields.append(label,paragraph('直接粘贴两列表格，或读取 UTF-8 CSV / TSV，最多 500 行。部门选填，新部门将自动创建。已存在或已邀请的账号会跳过。'),rows)
-  input.oninput=()=>{
+  fields.append(label,paragraph('粘贴表格或导入 UTF-8 CSV / TSV，最多 500 行。部门选填，新部门自动创建。已有账号或有效邀请将跳过。'),
+    paragraph('按行指定已有用户组时，请使用表头「账号,部门,用户组」。多组用分号分隔，例如「项目组;报表组」。'))
+  if(data.userGroups.length) {
+    const options=create('div',null,'model-options')
+    for(const {name,id} of data.userGroups){
+      const label=create('label',null,'check'),choice=create('input')
+      choice.type='checkbox'
+      choice.value=id
+      choice.onchange=clear
+      choices.push(choice)
+      label.append(choice,document.createTextNode(name))
+      options.append(label)
+    }
+    fields.append(create('b','本批次预设用户组（选填）'),paragraph('勾选的组对本批次所有有效账号生效，和每行指定的组一起加入。'),options)
+  }
+  fields.append(rows)
+  function clear(){
     version++
     preview=null
     rows.replaceChildren()
     el('problem').textContent=''
     el('apply').textContent='预览名单'
   }
+  // Group changes invalidate the permission preview, not a pending CSV read.
+  // A later file or a manual edit must still win over a slow earlier read.
+  input.oninput=()=>{
+    readVersion++
+    file.value=''
+    clear()
+  }
   file.onchange=async()=>{
-    input.value=''
-    input.oninput()
-    const stamp=version
     const source=file.files[0]
     if(!source)return
+    const stamp=++readVersion
+    input.value=''
+    clear()
     try {
       if(source.size>192000)throw Error()
       const text=new TextDecoder('utf-8',{fatal:true}).decode(await source.arrayBuffer())
-      if(stamp===version)input.value=text
+      if(text.length>input.maxLength)throw Error()
+      if(stamp===readVersion&&input.isConnected)input.value=text
     }catch{
-      if(stamp===version&&input.isConnected)el('problem').textContent='请选择 192 KB 以内的 UTF-8 CSV 或 TSV 文件。'
+      if(stamp===readVersion&&input.isConnected){
+        file.value=''
+        el('problem').textContent='请选择 192 KB、64000 个字符以内的 UTF-8 CSV 或 TSV 文件。'
+      }
     }
   }
 }
@@ -81,7 +128,9 @@ function editDepartments() {
     const previous=source.value?names[Number(source.value)-1]:null
     const next=remove.checked?'':name.value.trim()
     if(!remove.checked&&!next)throw Error('请填写部门名称。')
-    const result=await request('people',{action:'department',previous,name:next,proof:preview?.proof})
+    let result
+    try {result=await request('people',{action:'department',previous,name:next,proof:preview?.proof})}
+    catch(error){if(source.isConnected)clear();throw error}
     if(result.ok)return '部门信息已更新。'
     if(!source.isConnected)return false
     preview=result

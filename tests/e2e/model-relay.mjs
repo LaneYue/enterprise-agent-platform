@@ -64,8 +64,8 @@ await withLab(async ({cfg,pool,row})=>{
     relay.listen(await relayPort(cfg),'127.0.0.1')
     await once(relay,'listening')
     assert(await relayLive(cfg))
-    await restartConfiguredWorkspace(cfg,pool,record)
-    assert.equal((await row(name)).container_id,record.container_id)
+    // The official adapter is enabled in the current container without restarting.
+    assert.equal((await row(name)).generation,record.generation)
     const page=await user.newPage()
     await page.goto('/')
     await page.locator('[data-workthink-name]').first().waitFor({timeout:45000})
@@ -84,7 +84,12 @@ await withLab(async ({cfg,pool,row})=>{
     assert(forwarded>0)
     assert(await authorizeModel(cfg,pool,lastAccess)===key)
     console.log('DSH native adapter, isolated container, relay and streamed answer passed')
+    const initialAccess=lastAccess
     await overdue({cfg,pool,row,name,page,user,observed})
+    assert.notEqual(initialAccess,lastAccess)
+    assert.equal(await authorizeModel(cfg,pool,initialAccess),undefined)
+    assert(await authorizeModel(cfg,pool,lastAccess)===key)
+    console.log('Official adapter synchronized live and rejected the previous generation after a scheduled wake')
     const previous=await configureModel(cfg,pool,name,'off')
     assert.equal(await authorizeModel(cfg,pool,lastAccess),undefined)
     await restartConfiguredWorkspace(cfg,pool,previous)

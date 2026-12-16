@@ -97,6 +97,8 @@ td .actions button:first-child{color:var(--link)}
 tr:hover td{background:var(--side)}
 tbody tr:last-child td{border-bottom:0}
 .num{text-align:right}
+.user .person-link{background:none;padding:0;min-height:22px;font-weight:600;overflow-wrap:anywhere;text-align:left}
+.user .person-link:hover,.user .person-link:focus-visible{color:var(--link);text-decoration:underline}
 .user{display:flex;align-items:center;gap:10px}
 .user .department{display:block;min-height:20px;max-width:22ch;overflow:hidden;text-overflow:ellipsis;margin-top:1px;
   border:0;border-radius:4px;padding:0;font-weight:400;background:transparent;color:var(--muted);font-size:12px;text-align:left}

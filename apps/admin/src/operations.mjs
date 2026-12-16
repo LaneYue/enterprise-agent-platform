@@ -4,7 +4,7 @@ import { event,digest,token } from '../../platform/src/shared.mjs'
 import { providerList } from '../../scheduler/src/providers.mjs'
 import { groupOptions } from './groups.mjs'
 export { metrics } from './metrics.mjs'
-import { grantFile } from '../../scheduler/src/model-relay.mjs'
+import { personalState } from '../../scheduler/src/personal-models.mjs'
 import { monthStart } from '../../scheduler/src/usage.mjs'
 import { publications } from './publications.mjs'
 import { dataCatalog } from './data.mjs'
@@ -36,14 +36,8 @@ export async function changePolicy(pool,policy) {
   await event(pool,null,'policy_changed')
 }
 
-async function grantInfo(cfg,row) {
-  try {
-    const grant=JSON.parse(await readFile(grantFile(cfg,row.workspace),'utf8'))
-    if(grant.owner===row.id && grant.volume===row.volume_id && ['local-dsh','platform','managed'].includes(grant.source))
-      return {source:grant.source,selection:grant.source==='managed'?{models:grant.models,preferred:grant.preferred}:null,
-        reload:grant.generation===row.generation}
-  } catch { /* An unprovisioned workspace has no grant. */ }
-  return {source:'off'}
+function grantInfo(cfg,row) {
+  return personalState(cfg,{id:row.workspace,owner_id:row.id,volume_id:row.volume_id},row.direct??[],row.preferred)
 }
 
 export async function dashboard(cfg,pool,readMetrics) {
@@ -57,15 +51,27 @@ export async function dashboard(cfg,pool,readMetrics) {
     SELECT e.id,e.login,e.enabled,d.department,w.id AS workspace,w.volume_id,w.container_id,w.state,w.failure,w.generation,
       w.last_active_at,w.pending_at,w.runtime_busy,w.archive_error,w.archive_pending,w.pulse_at,w.automation_at,
       u.requests,u.limited,u.tokens,u.cached,u.input,u.output,u.incomplete,v.files,v.bytes,
-      p.paused,coalesce(p.models,'all') AS models
+      p.paused,coalesce(p.models,'all') AS models,
+      direct.models AS direct,direct.preferred,resolved.effective
     FROM employees e JOIN workspaces w ON w.owner_id=e.id
     LEFT JOIN employee_departments d ON d.owner_id=e.id
     LEFT JOIN model_policy p ON p.owner_id=e.id LEFT JOIN usage u ON u.owner_id=e.id
+    LEFT JOIN (SELECT employee_id,array_agg(resource ORDER BY resource) AS models,
+      max(resource) FILTER (WHERE preferred_order IS NOT NULL) AS preferred
+      FROM resource_grants WHERE kind='model' AND scope_kind='person' GROUP BY employee_id
+    ) direct ON direct.employee_id=e.id
+    LEFT JOIN (SELECT owner_id,json_build_object('count',count(DISTINCT resource),
+      'preferred',(array_agg(resource ORDER BY priority DESC,preferred_order DESC)
+        FILTER (WHERE preferred_order IS NOT NULL))[1],
+      'source',(array_agg(source ORDER BY priority DESC,preferred_order DESC)
+        FILTER (WHERE preferred_order IS NOT NULL))[1]) AS effective
+      FROM effective_models GROUP BY owner_id
+    ) resolved ON resolved.owner_id=e.id
     LEFT JOIN versions v ON v.owner_id=e.id ORDER BY e.login`)
   const [{rows:[policy]},{rows:[worker]},{rows:pending},samples,reviews,datasets,userGroups,providers,{rows:departments}]=await Promise.all([
     pool.query('SELECT * FROM runtime_policy'),
     pool.query(`SELECT requested AND heartbeat_at>now()-interval '20 seconds' AS online FROM scheduler_state`),
-    pool.query('SELECT login,department,expires_at FROM invitations WHERE expires_at>now() ORDER BY login'),
+    pool.query('SELECT login,department,expires_at,groups FROM invitation_presets WHERE expires_at>now() ORDER BY login'),
     readMetrics(rows),
     publications(pool),
     dataCatalog(pool),groupOptions(pool),providerList(pool),pool.query('SELECT name,grant_identity FROM departments ORDER BY name'),
@@ -76,7 +82,7 @@ export async function dashboard(cfg,pool,readMetrics) {
     fresh:!!r.pulse_at && Date.now()-r.pulse_at.getTime()<10000,metrics:samples.items[r.container_id]??null,
     files:r.files??0,bytes:Number(r.bytes),requests:r.requests??0,limited:r.limited??0,tokens:Number(r.tokens),
     cached:Number(r.cached),input:Number(r.input),output:Number(r.output),incomplete:r.incomplete??0,
-    paused:!!r.paused,models:r.models,...await grantInfo(cfg,r),
+    paused:!!r.paused,models:r.models,effective:r.effective,...await grantInfo(cfg,r),
   })))
   return {employees,policy,pending,reviews,datasets,userGroups,providers,departments:departments.map(d=>d.name),
     departmentIds:Object.fromEntries(departments.map(d=>[d.name,d.grant_identity])),

@@ -215,7 +215,7 @@ async function restoreLocked(cfg,id,stack,port,project) {
       if (row.provisioned) {
         const script=await readFile(new URL('./model-profile.mjs',import.meta.url),'utf8')
         await docker([...volumeArgs(spec,true),'-e','WORKTHINK_MANAGED=1','--entrypoint','/usr/local/bin/node',
-          managedImage,'--input-type=module','-e',script],{input:'{"access":null,"port":null}'})
+          managedImage,'--input-type=module','-e',script],{input:'{"access":null,"port":null,"restore":true}'})
       }
     }
     await pool.query(`UPDATE workspaces SET state=CASE WHEN volume_registered THEN 'stopped' ELSE 'new' END,

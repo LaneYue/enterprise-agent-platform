@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 import { derive, digest, event, transaction } from './shared.mjs'
 import { HttpError } from './store.mjs'
 import { agentSkills } from './skills.mjs'
+import { availableModels } from './model-grants.mjs'
 import { serveMcp } from '../../../mcp/gateway/service.mjs'
 
 const maxBytes=64*1024*1024
@@ -96,12 +97,19 @@ export function internalServer(pool,key) {
   return createServer(async (req,res)=>{
     try {
       check(req.method==='POST' && !req.headers.origin,403)
-      const path=/^\/internal\/([0-9a-f-]{36})\/([0-9]{1,9})\/(pulse|snapshot|catalog|skill|mcp)$/.exec(req.url)
+      const path=/^\/internal\/([0-9a-f-]{36})\/([0-9]{1,9})\/(pulse|snapshot|catalog|skill|mcp|models)$/.exec(req.url)
       check(path && req.headers.authorization==='Bearer '+derive(key,'ingest',path[1]+':'+path[2]),403)
       const {rows:[row]}=await pool.query(`SELECT w.id,w.owner_id,w.generation FROM workspaces w
         JOIN employees e ON e.id=w.owner_id WHERE w.id=$1 AND w.generation=$2 AND e.enabled
         AND w.state='ready' AND w.address=$3::inet`,[path[1],path[2],req.socket.remoteAddress])
       check(row,403)
+      if(path[3]==='models') {
+        await read(req,128)
+        const {routes,preferred}=await availableModels(pool,row.owner_id)
+        res.writeHead(200,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'})
+        res.end(JSON.stringify({routes,preferred}))
+        return
+      }
       if (path[3]==='mcp') {
         await serveMcp(pool,row,req,res,await read(req,32768))
         return

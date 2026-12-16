@@ -117,9 +117,16 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
     }
     const body=await input(req,origin,256*1024)
     if(path==='/api/people') return send(res,200,await managePeople(cfg,pool,body))
-    if(path==='/api/groups') return send(res,200,await manageGroups(cfg,pool,body))
+    if(path==='/api/groups') {
+      if(body.action==='assign'&&body.enabled&&body.proof&&Array.isArray(body.resources)&&
+        body.resources.some(item=>item?.kind==='model')) await ensureRelay()
+      return send(res,200,await manageGroups(cfg,pool,body))
+    }
     if(path==='/api/mcp') return send(res,200,await manageMcp(cfg,pool,body))
-    if(path==='/api/provider') return send(res,200,await manageProvider(cfg,pool,body))
+    if(path==='/api/provider') {
+      if(['save','enable'].includes(body.action))await ensureRelay()
+      return send(res,200,await manageProvider(cfg,pool,body))
+    }
     if(path==='/api/review') return send(res,200,await review(pool,body))
     if(path==='/api/department') return send(res,200,await setDepartment(pool,body))
     if(path==='/api/data') return send(res,200,await setDataAccess(pool,body))
@@ -152,6 +159,7 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
         catch {throw new PublicError(400,'账号或模型范围无效。')}
       } else if(path==='/api/model') {
         check(['platform','local-dsh','off','managed'].includes(body.source) && typeof body.restart==='boolean')
+        check(validToken(body.previous),409,'请刷新后重新核对员工当前的授权。')
         const {rows:[workspace]}=await pool.query(`SELECT w.*,EXISTS (SELECT 1 FROM transfers WHERE workspace_id=w.id
           AND expires_at>now()) AS transferring FROM workspaces w JOIN employees e ON e.id=w.owner_id WHERE e.login=$1`,[login])
         check(workspace,404,'账号不存在。')
@@ -161,7 +169,7 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
         let record
         try {
           if (body.source!=='off') await ensureRelay()
-          record=await configureModel(cfg,pool,login,body.source,body.selection)
+          record=await configureModel(cfg,pool,login,body.source,body.selection,body.previous)
         } catch(error) {
           if(error instanceof PublicError) throw error
           throw new PublicError(409,'请确认员工工作区已启动、所选宿主凭据存在且可用。')}

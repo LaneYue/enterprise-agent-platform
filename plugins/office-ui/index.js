@@ -8,6 +8,10 @@ export async function explainModelError({provider,failure,signal},next) {
   if(failure.status===402)throw new Error('上游模型服务余额不足，请联系管理员核对。')
   if(failure.code==='AUTH')
     throw new Error('当前模型不可用或授权已变化。请重新选择已授权的模型，或联系管理员检查连接。')
+  if(['TIMEOUT','STREAM_CLOSED','TRANSPORT'].includes(failure.code)) {
+    const reason=failure.code==='TIMEOUT'?'模型响应超时':'模型连接中断'
+    throw new Error(reason+'。请在当前对话中继续，让助手先核对已有成果，再完成剩余工作。已交付的文件可在「文件记录」查看。')
+  }
 }
 
 // Keep the standard SuperDoc profile, including Linux containers, free of
@@ -25,6 +29,10 @@ export function apply(ctx) {
     })
     // Conversations remember the model they used. Never implicitly forward
     // the history of a retired workthink route to the new default provider.
+    ctx.inject(['piAiProviders','credentials','agentDefaultModel'],async fork=>{
+      const { bindModelCatalog }=await import('./models.js')
+      bindModelCatalog(fork)
+    })
     ctx.inject(['llm'],fork=>{
       fork.on('agent/request-error',explainModelError,{prepend:true})
       fork.on('agent/pre-step',async({modelSelection:{provider,model}},next)=>{

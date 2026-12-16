@@ -37,18 +37,23 @@ export async function activate(pool, invitation, password, previous) {
   return transaction(pool, async db => {
     await checkAdmission(db)
     const { rows:[invite] } = await db.query(
-      'SELECT login FROM invitations WHERE token_hash=$1 AND expires_at>now()', [digest(invitation)])
+      'SELECT login FROM invitations WHERE token_hash=$1 AND expires_at>clock_timestamp()', [digest(invitation)])
     if (!invite) throw invalidInvite()
     const hash = await hashPassword(password)
     await lockLogin(db,invite.login)
-    const { rows:[employee] } = await db.query(
-      'INSERT INTO employees(login,password_hash) VALUES ($1,$2) ON CONFLICT DO NOTHING RETURNING id', [invite.login, hash])
+    // Hashing and the login lock can outlast the ticket. now() would still
+    // report the transaction start even after the invitation has expired.
+    const { rows:[employee] } = await db.query(`INSERT INTO employees(login,password_hash)
+      SELECT login,$2 FROM invitations WHERE login=$1 AND token_hash=$3 AND expires_at>clock_timestamp()
+      ON CONFLICT DO NOTHING RETURNING id`,[invite.login,hash,digest(invitation)])
     if (!employee) throw invalidInvite()
     // Keep the invitation visible to the department assignment trigger.
     // The same transaction must consume exactly the ticket we verified.
-    const consumed=await db.query('DELETE FROM invitations WHERE token_hash=$1 AND login=$2 AND expires_at>now()',
-      [digest(invitation),invite.login])
-    if(!consumed.rowCount) throw invalidInvite()
+    // RETURNING evaluates after any row-lock wait. Failure rolls back the
+    // employee, the invitation consumption and both assignment triggers.
+    const consumed=await db.query(`DELETE FROM invitations WHERE token_hash=$1 AND login=$2
+      RETURNING expires_at>clock_timestamp() AS valid`,[digest(invitation),invite.login])
+    if(!consumed.rows[0]?.valid) throw invalidInvite()
     await db.query('INSERT INTO workspaces(owner_id) VALUES ($1)', [employee.id])
     await db.query(`INSERT INTO activity(owner_id,kind,actor,source,outcome)
       VALUES($1,'activated',$2,(SELECT department FROM employee_departments WHERE owner_id=$1),'success')`,

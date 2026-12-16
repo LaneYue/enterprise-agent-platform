@@ -4,7 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { pipeline } from 'node:stream/promises'
-import { digest } from '../../platform/src/shared.mjs'
+import { derive } from '../../platform/src/shared.mjs'
 import { UsageTap, beginUsage, finishUsage } from './usage.mjs'
 import { checkedReply } from './model-response.mjs'
 import { resolveManaged, providerHeaders } from './providers.mjs'
@@ -28,32 +28,63 @@ export async function readModelKey(cfg,source) {
   throw new Error('所选宿主凭据源没有可用的 DEEPSEEK_API_KEY。')
 }
 
-// The host holds the provider key. A personal container only receives a
-// revocable grant for its workspace, with no access to provider management.
+// The relay bearer names one owner, volume and running generation. It can
+// discover no other account and is not itself a grant to any provider.
+export function workspaceModelAccess(cfg,row,officialHash) {
+  return 'wt_'+row.id+'_'+derive(cfg.adminKey,officialHash?'official-model:'+officialHash:'workspace-model',
+    [row.id,row.owner_id,row.volume_id,row.generation].join(':'))
+}
+
+export async function officialAccess(cfg,row) {
+  let grant
+  try {grant=JSON.parse(await readFile(grantFile(cfg,row.id),'utf8'))}
+  catch(e){if(e.code==='ENOENT')return null;throw e}
+  if(grant.owner!==row.owner_id||grant.volume!==row.volume_id||
+    !['local-dsh','platform'].includes(grant.source))return null
+  return workspaceModelAccess(cfg,row,grant.hash)
+}
+
+async function liveModel(pool,cfg,access,id,resource,revision) {
+  const {rows:[row]}=await pool.query(`SELECT w.id,w.owner_id,w.volume_id,w.generation
+    FROM workspaces w JOIN effective_models m ON m.owner_id=w.owner_id
+    JOIN model_providers p ON p.binding=m.binding
+    WHERE w.id=$1 AND w.state='ready' AND w.provisioned AND m.resource=$2
+      AND ($3::int IS NULL OR p.revision=$3) LIMIT 1`,[id,resource,revision??null])
+  if(row && workspaceModelAccess(cfg,row)===access)return row
+}
+
 export async function authorizeModel(cfg,pool,access,withIdentity=false,request) {
   const match = /^wt_([a-f0-9-]{36})_([a-zA-Z0-9_-]{43})$/.exec(access ?? '')
   if (!match) return
+  if(request?.binding) {
+    if(!withIdentity || typeof request.model!=='string')return
+    const resource=request.binding+'/'+request.model
+    const row=await liveModel(pool,cfg,access,match[1],resource)
+    if(!row)return
+    const route=await resolveManaged(cfg,pool,{models:[resource]},request)
+    if(!route)return
+    const current=async()=>!!await liveModel(pool,cfg,access,match[1],resource,route.provider.revision)
+    return {...route,current,owner:row.owner_id,workspace:row.id,generation:row.generation}
+  }
+  // Only the legacy official adapter still uses a file grant. Old managed
+  // files are migration inputs, never a second authorization path.
   let grant
   try { grant = JSON.parse(await readFile(grantFile(cfg,match[1]),'utf8')) }
   catch { return }
-  if (grant.hash !== digest(access)) return
+  if (!['platform','local-dsh'].includes(grant.source) || !grant.hash) return
   const current=async()=>{
     try {
       const latest=JSON.parse(await readFile(grantFile(cfg,match[1]),'utf8'))
-      return latest.hash===grant.hash
+      if(latest.hash!==grant.hash||latest.source!==grant.source)return false
+      return !!(await pool.query(`SELECT 1 FROM workspaces w JOIN employees e ON e.id=w.owner_id
+        WHERE w.id=$1 AND w.generation=$2 AND w.state='ready' AND e.enabled`,
+      [match[1],rows[0].generation])).rowCount
     } catch {return false}
   }
-  const {rowCount,rows} = await pool.query(`SELECT w.generation FROM workspaces w JOIN employees e ON e.id=w.owner_id
+  const {rowCount,rows} = await pool.query(`SELECT w.id,w.owner_id,w.volume_id,w.generation FROM workspaces w JOIN employees e ON e.id=w.owner_id
     WHERE w.id=$1 AND w.owner_id=$2 AND w.volume_id=$3 AND e.enabled AND w.state='ready'
     AND w.provisioned`,[match[1],grant.owner,grant.volume])
-  if (!rowCount) return
-  if(grant.source==='managed') {
-    if(!withIdentity||!request?.binding)return
-    const route=await resolveManaged(cfg,pool,grant,request)
-    if(!route)return
-    return {...route,current,owner:grant.owner,workspace:match[1],generation:rows[0].generation}
-  }
-  if(request?.binding)return
+  if (!rowCount || workspaceModelAccess(cfg,rows[0],grant.hash)!==access) return
   const key=await readModelKey(cfg,grant.source)
   return withIdentity ? {key,current,owner:grant.owner,workspace:match[1],generation:rows[0].generation} : key
 }
@@ -142,7 +173,7 @@ export function modelRelay(authorize,send=fetch,pool) {
           '模型服务' + (messages[upstream.status] ?? '请求失败') + ' (HTTP ' + upstream.status + ')')
       }
       const streaming=upstream.headers.get('content-type')?.toLowerCase().includes('text/event-stream')??payload?.stream!==false
-      const source=pool?checkedReply(upstream.body,streaming,key):upstream.body
+      const source=pool?checkedReply(upstream.body,streaming,key,protocol):upstream.body
       tap=new UsageTap(streaming,protocol)
       // Write headers lazily, so even a provider error wrapped in HTTP 200
       // can be reported without forwarding an untrusted body.

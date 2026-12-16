@@ -180,12 +180,12 @@ await withLab(async lab=>{
     await click('模型授权',line(user.name))
     await dialog.getByLabel('宿主凭据来源').selectOption('managed')
     await dialog.getByLabel('月报助手 · same-id').check()
-    await dialog.getByLabel(/立即重启个人容器/).check()
+    assert(!await dialog.getByLabel(/立即重启个人容器/).isVisible())
     const ready=await row(user.name)
     await until(async()=>{const r=await row(user.name);return r.pulse_at&&!r.runtime_busy},'Missing metrics',30000)
     await saved('确认变更',145000)
     const current=await row(user.name)
-    assert(current.generation>ready.generation)
+    assert.equal(current.generation,ready.generation)
     const workspace=await user.open()
     await workspace.locator('[data-composer-input]:visible').click()
     await workspace.keyboard.insertText('使用合成数据核实结果。')
@@ -334,10 +334,11 @@ await withLab(async lab=>{
     console.log('Concurrent requests, idempotent token totals, scoped access, month boundary and token export passed')
 
     // Audit a repeatable, multi-batch export, including safe CSV handling.
+    // The direct model assignment above contributes one audited grant.
     const sensitive='sk-'+token()
     await pool.query(`INSERT INTO activity(kind,owner_id,actor,resource,source,outcome)
       SELECT 'resource_granted',$1,'admin',CASE i WHEN 2 THEN '=1+1' WHEN 3 THEN $2 ELSE 'dataset/report@'||i END,
-      'group/demo','success' FROM generate_series(1,507) AS i`,[same.owner_id,sensitive])
+      'group/demo','success' FROM generate_series(1,506) AS i`,[same.owner_id,sensitive])
     await wait('report',()=>click('操作记录'))
     await filters.getByLabel('操作类型').selectOption('resource_granted')
     await filters.getByLabel('员工账号').selectOption(user.name)
@@ -358,7 +359,9 @@ await withLab(async lab=>{
     const records=await csv()
     assert.equal(records.length,508)
     assert.equal(new Set(records.slice(1).map(r=>r.split(',').at(-1))).size,507)
-    assert(records.slice(1).every(r=>r.includes('resource_granted')&&r.includes(user.name)&&r.includes('group/demo')))
+    assert(records.slice(1).every(r=>r.includes('resource_granted')&&r.includes(user.name)))
+    assert.equal(records.filter(r=>r.includes('group/demo')).length,506)
+    assert.equal(records.filter(r=>r.includes('个人直授')&&r.includes('model/')&&r.includes('same-id')).length,1)
     assert(records.some(r=>r.includes('已隐藏')))
     assert(records.some(r=>r.includes("'=1+1")))
     for(const secret of [profile.key,password,user.password,invitation,sensitive])

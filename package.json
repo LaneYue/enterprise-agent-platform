@@ -22,6 +22,8 @@
     "test:platform:delivery": "node tests/e2e/platform-delivery.mjs",
     "test:platform:console": "node tests/e2e/platform-console.mjs",
     "test:platform:providers": "node tests/e2e/platform-providers.mjs",
+    "test:platform:model-groups": "node tests/e2e/platform-model-groups.mjs",
+    "test:platform:onboarding": "node tests/e2e/platform-onboarding.mjs --web",
     "test:platform:groups": "node tests/e2e/platform-groups.mjs",
     "test:platform:grants": "node tests/e2e/group-grants.mjs",
     "test:platform:mcp": "node tests/e2e/platform-mcp.mjs",

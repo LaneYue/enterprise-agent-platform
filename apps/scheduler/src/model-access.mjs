@@ -1,46 +1,57 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { readFile, rename, unlink, writeFile } from 'node:fs/promises'
-import { digest, event, token, validLogin } from '../../platform/src/shared.mjs'
+import { HttpError } from '../../platform/src/store.mjs'
+import { digest, token, validLogin } from '../../platform/src/shared.mjs'
 import { docker } from './deployment.mjs'
 import { inspect, resources, verifyContainer } from './docker.mjs'
-import { grantFile, readModelKey, reserveRelayPort } from './model-relay.mjs'
-import { selectionFor } from './providers.mjs'
+import { grantFile, readModelKey, reserveRelayPort, officialAccess, workspaceModelAccess } from './model-relay.mjs'
+import { replacePersonalModels } from './personal-models.mjs'
 
-export async function configureModel(cfg,pool,login,source,selection) {
+// Group membership and personal assignment are different sources. Only
+// the explicit "model" operation replaces an employee's personal choices.
+export async function configureModel(cfg,pool,login,source,selection,previous) {
   if (!validLogin(login)) throw new Error('账号格式不正确。')
   const {rows:[row]} = await pool.query(`SELECT w.*, e.enabled FROM workspaces w
     JOIN employees e ON w.owner_id=e.id WHERE e.login=$1`,[login])
   if (!row) throw new Error('账号不存在。')
   const file=grantFile(cfg,row.id)
-  let managed
-  if (source === 'off') {
-    await unlink(file).catch(error=>{if(error.code!=='ENOENT') throw error})
-    await event(pool,row.owner_id,'model_revoked')
-    if (row.state !== 'ready') return
-  } else {
-    if (!row.enabled || row.state!=='ready') throw new Error('请先进入已启用的个人工作区。')
-    if(source==='managed') managed=await selectionFor(pool,selection)
-    else await readModelKey(cfg,source)
+  const host=['platform','local-dsh'].includes(source)
+  if(host) {
+    if(!row.enabled||row.state!=='ready')throw new Error('请先进入已启用的个人工作区。')
+    await readModelKey(cfg,source)
+  } else if(source!=='off'&&(source!=='managed'||!selection)) throw new Error('请选择模型。')
+  let container
+  if(row.state==='ready'&&(host||await officialAccess(cfg,row))) {
+    const spec=resources(cfg.project,row)
+    container=await inspect('container',spec.name)
+    if(!container?.State.Running||container.Id!==row.container_id)throw new Error('工作区状态已变化，请重试。')
+    verifyContainer(container,spec)
   }
-  const spec=resources(cfg.project,row)
-  const container=await inspect('container',spec.name)
-  if (!container?.State.Running || container.Id!==row.container_id) throw new Error('工作区状态已变化，请重试。')
-  verifyContainer(container,spec)
-  const script=await readFile(new URL('./model-profile.mjs',import.meta.url),'utf8')
-  const port=source==='off' ? null : await reserveRelayPort(cfg)
-  const access=source==='off' ? null : 'wt_'+row.id+'_'+token()
-  const result=await docker(['exec','-i',container.Id,'/usr/local/bin/node','--input-type=module','-e',script],
-    {input:JSON.stringify({port,access,managed})})
-  if (result!=='configured') throw new Error('未能应用个人模型配置。')
-  if (access) {
-    const tmp=file+'.'+randomUUID()+'.tmp'
-    await writeFile(tmp, JSON.stringify({hash:digest(access),owner:row.owner_id,volume:row.volume_id,source,
-      generation:row.generation,...(managed&&{models:selection.models,preferred:managed.preferred})}),
-      {flag:'wx',mode:0o600})
-    await rename(tmp,file)
-    await pool.query(`INSERT INTO activity(owner_id,kind,resource,actor,outcome)
-      VALUES($1,'model_granted',$2,'admin','success')`,[row.owner_id,managed?.preferred??source])
+  const hash=digest(token())
+  const access=host?workspaceModelAccess(cfg,row,hash):null
+  const port=host?await reserveRelayPort(cfg):null
+  const script=container?await readFile(new URL('./model-profile.mjs',import.meta.url),'utf8'):null
+  const publish=async()=>{
+    if(host){
+      const tmp=file+'.'+randomUUID()+'.tmp'
+      await writeFile(tmp,JSON.stringify({hash,owner:row.owner_id,volume:row.volume_id,source,generation:row.generation}),
+        {flag:'wx',mode:0o600})
+      await rename(tmp,file)
+    } else await unlink(file).catch(error=>{if(error.code!=='ENOENT')throw error})
+  }
+  await replacePersonalModels(cfg,pool,row,source==='managed'?selection:null,{previous,publish,source})
+  if(container) {
+    // A container cannot reach the newly granted route before commit. No
+    // Docker call is performed while the authorization table is locked.
+    try {
+      const live=container.Config.Labels?.['io.workthink.live-models']==='1'
+      const result=await docker(['exec','-i',container.Id,'/usr/local/bin/node','--input-type=module','-e',script],
+        {input:JSON.stringify({port,access,live})})
+      if(result!=='configured')throw Error()
+    } catch {
+      throw new HttpError(409,'授权已保存，工作区同步失败。请刷新并在保存工作后重新启动该工作区。')
+    }
   }
   return row
 }

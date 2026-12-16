@@ -1,50 +1,15 @@
-// Managed Linux containers only. A successful delivery is copied at event
-// time so later edits cannot silently change an older delivery card.
-import { createHash, randomUUID } from 'node:crypto'
-import { constants, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync,
-  readlinkSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
-import { readFile, readdir } from 'node:fs/promises'
-import { drainSnapshots, nextSequence } from './outbox.js'
-import { basename, join } from 'node:path'
-import { deliveryPaths, maxFileBytes } from './delivery.js'
+// Managed Linux containers only. A committed event publishes the staged
+// snapshot so later edits cannot silently change an older delivery card.
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { drainSnapshots, interruptedBatch, queuedSnapshots, scanOriginals } from './outbox.js'
+import { join } from 'node:path'
+import { publishDelivery } from './delivery.js'
 import { activeWork, automationStatus } from './automation.js'
 
 const home=process.env.WORKTHINK_HOME
 const outbox=join(home,'archive-outbox')
 const uploads=join(home,'attachments/v1/files')
-const hash=bytes=>createHash('sha256').update(bytes).digest('hex')
-const suffix='.queued'
-const limit=maxFileBytes
-
-function snapshot(path,meta,expected) {
-  if (realpathSync(path)!==path) throw Error('noncanonical')
-  const fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
-  try {
-    const stat=fstatSync(fd)
-    if (!stat.isFile() || stat.size>limit || (!expected && stat.nlink!==1) ||
-        readlinkSync('/proc/self/fd/'+fd)!==path) throw Error('unsupported')
-    const bytes=readFileSync(fd)
-    const end=fstatSync(fd)
-    const sha256=hash(bytes)
-    if (end.mtimeMs!==stat.mtimeMs || bytes.length!==stat.size || (expected && sha256!==expected))
-      throw Error('changed')
-    const temp=join(outbox,randomUUID()+'.tmp')
-    const header=Buffer.from(JSON.stringify({...meta,name:basename(path),sha256,sequence:nextSequence(outbox)})+'\n')
-    writeFileSync(temp,Buffer.concat([header,bytes]),{flag:'wx',mode:0o600,flush:true})
-    renameSync(temp,join(outbox,hash(meta.source)+suffix))
-  } finally {closeSync(fd)}
-}
-
-async function originals() {
-  if (!existsSync(uploads)) return
-  for (const name of await readdir(uploads,{recursive:true})) {
-    const match=/^([a-f0-9]{2})\/([a-f0-9]{64})\/([^/]+)$/.exec(name)
-    if (!match || !match[2].startsWith(match[1])) continue
-    const source='upload:'+hash(name)
-    if (existsSync(join(outbox,hash(source)+'.saved')) || existsSync(join(outbox,hash(source)+suffix))) continue
-    snapshot(join(uploads,name),{kind:'original',source,size:1},match[2])
-  }
-}
 
 async function post(config,action,body,extra={},signal) {
   const url='http://'+config.host+':3091/internal/'+config.id+'/'+config.generation+'/'+action
@@ -63,8 +28,20 @@ export async function requestSkills(action,name,signal) {
 export function monitor(ctx) {
   mkdirSync(outbox,{mode:0o700,recursive:true})
   let running=false, sending=false, pending=0, retry=false, changed=true
-  let lastScan=0
+  let lastScan=0, originalError=false, legacyHints=new Map()
   const problem=join(outbox,'capture.error')
+  // An interrupted native commit is ambiguous. Preserve staged bytes for
+  // inspection and never rebuild an old delivery from a later working copy.
+  let interrupted=false
+  const markProblem=()=>{
+    try {
+      if(realpathSync(outbox)!==outbox) throw Error('unexpected outbox')
+      if(!existsSync(problem)) writeFileSync(problem,'snapshot failed\n',{flag:'wx',mode:0o600})
+      interrupted=false
+    }
+    catch {interrupted=true}
+  }
+  try {if(interruptedBatch(outbox)) markProblem()} catch {interrupted=true}
   let schedule
   ctx.inject(['schedule'],fork=>{
     schedule=fork.schedule
@@ -75,19 +52,11 @@ export function monitor(ctx) {
     changed=true
     if (event.type!=='deliverables/presented') return
     try {
-      const cwd=session.header.cwd
-      const files=event.data.files
-      const batch=session.id+':'+event.seq
-      // Recheck the whole batch before enqueuing even the first file.
-      const paths=deliveryPaths(home,cwd,files)
-      for (const [index,path] of paths.entries()) {
-        snapshot(path,{kind:'result',batch,source:batch+':'+index,size:files.length})
-        pending++
-      }
+      pending+=publishDelivery(session,event)
     } catch {
       // A failed copy must not disable DSH or be mistaken for a committed
       // version. Keep the fault visible across restarts until inspected.
-      try {writeFileSync(problem,'snapshot failed\n',{mode:0o600})} catch { retry=true }
+      markProblem()
     }
     void tick()
   })
@@ -96,7 +65,7 @@ export function monitor(ctx) {
     sending=true
     try {
       retry=!await drainSnapshots(outbox,files,(header,bytes)=>
-        post(config,'snapshot',bytes,{'x-workthink-snapshot':header.toString('base64url')}))
+        post(config,'snapshot',bytes,{'x-workthink-snapshot':header.toString('base64url')}),legacyHints)
     } catch {
       retry=true
     } finally {sending=false}
@@ -109,18 +78,25 @@ export function monitor(ctx) {
       const config=JSON.parse(await readFile('/tmp/workthink-intake.json','utf8'))
       let scanFailed=false
       if (!sending && (changed || Date.now()-lastScan>10000)) {
-        try {await originals();lastScan=Date.now()} catch {scanFailed=true}
+        legacyHints=new Map()
+        try {originalError=!await scanOriginals(outbox,uploads,legacyHints)} catch {originalError=true}
+        lastScan=Date.now()
       }
-      const files=(await readdir(outbox)).filter(file=>/^[0-9a-f]{64}\.queued$/.test(file))
-      pending=files.length
-      if (!sending && pending) void flush(config,files)
+      if(!sending) {
+        try {
+          const files=await queuedSnapshots(outbox)
+          pending=files.length
+          if(pending) void flush(config,files)
+          else retry=false
+        } catch {scanFailed=true}
+      }
       const {running:executing,occurrence}=schedule?await automationStatus(schedule):{running:false,occurrence:null}
       let busy=sending||executing
       for (const session of ctx.sessions.list()) {
         const activity=await ctx.waterfall('workspace/session-activity',{sessionId:session.id},()=>Promise.resolve([]))
         if (activeWork(activity,occurrence)) {busy=true;break}
       }
-      const pulse={busy,pending,error:retry||scanFailed||existsSync(problem),changed,occurrence}
+      const pulse={busy,pending,error:retry||originalError||scanFailed||interrupted||existsSync(problem),changed,occurrence}
       changed=false
       await post(config,'pulse',JSON.stringify(pulse))
     } catch {

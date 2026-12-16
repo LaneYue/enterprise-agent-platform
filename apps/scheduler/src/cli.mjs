@@ -103,16 +103,19 @@ export async function invite(pool, login, previous) {
     // Only an explicit resend of a still-current invitation can carry
     // organizational access. An expired ticket is always a fresh invite.
     const result=previous
-      ? await db.query(`UPDATE invitations SET token_hash=$2,expires_at=now()+interval '24 hours'
+      ? await db.query(`UPDATE invitations SET token_hash=$2,expires_at=clock_timestamp()+interval '24 hours'
           WHERE login=$1 AND date_trunc('milliseconds',expires_at)=$3 AND expires_at>clock_timestamp()
-          AND department IS NOT DISTINCT FROM $4 RETURNING department`,
-        [login,digest(value),previous.expires_at,previous.department])
+          AND department IS NOT DISTINCT FROM $4
+          AND (SELECT groups FROM invitation_presets WHERE login=$1)=$5::jsonb RETURNING department`,
+        [login,digest(value),previous.expires_at,previous.department,JSON.stringify(previous.groups??[])])
       : await db.query(`INSERT INTO invitations (login,token_hash,expires_at)
-          SELECT $1,$2,now()+interval '24 hours' WHERE NOT EXISTS(SELECT 1 FROM employees WHERE login=$1)
-          ON CONFLICT(login) DO UPDATE SET token_hash=excluded.token_hash,expires_at=excluded.expires_at,department=NULL
-          WHERE invitations.expires_at<=clock_timestamp() OR invitations.department IS NULL RETURNING department`,
+          SELECT $1,$2,clock_timestamp()+interval '24 hours' WHERE NOT EXISTS(SELECT 1 FROM employees WHERE login=$1)
+          ON CONFLICT(login) DO UPDATE SET token_hash=excluded.token_hash,expires_at=excluded.expires_at,
+            department=NULL,preset_groups='{}'
+          WHERE invitations.expires_at<=clock_timestamp()
+            OR (invitations.department IS NULL AND cardinality(invitations.preset_groups)=0) RETURNING department`,
         [login,digest(value)])
-    if (!result.rowCount) throw new Error('账号已启用或存在有效的部门邀请，请在管理后台刷新后核对。')
+    if (!result.rowCount) throw new Error('账号已启用或邀请包含部门、用户组或已失效，请在管理后台刷新后核对。')
     await db.query(`INSERT INTO activity(kind,actor,resource,source,outcome)
       VALUES ('invitation_issued','admin',$1,$2,'success')`,[login,result.rows[0].department])
   })
@@ -252,12 +255,12 @@ async function run([action, arg, source, option]) {
         await launchScheduler(cfg,pool)
         if (!await relayLive(cfg)) throw new Error('模型代理未能监听，请检查调度器日志。')
       }
-      console.log(source==='off' ? '已撤销模型授权。' : '已设置工作区专属的模型授权。')
+      console.log(source==='off' ? '已撤销个人模型直授，保留其他授权来源。' : '已设置工作区专属的模型授权。')
       if (row && option==='--restart') {
         if (!await workerLive(pool)) throw new Error('调度器不在线，未重启工作区。')
         await restartConfiguredWorkspace(cfg,pool,row)
         console.log('个人工作区已恢复，请从统一入口重新进入。')
-      } else if (row) console.log('请保存工作，重新启动该个人容器使配置生效。')
+      } else if (row) console.log('新版在线工作区将自动同步，旧版静态镜像需保存工作后重启。')
       return
     }
     if (action === 'restart-scheduler') {

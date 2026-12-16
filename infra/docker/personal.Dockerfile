@@ -13,6 +13,7 @@ COPY plugins/office-ui/ ./plugins/office-ui/
 RUN WORKTHINK_HOME=/tmp/workthink-build node dsh/scripts/setup.mjs
 
 FROM base AS personal
+LABEL io.workthink.live-models="1"
 RUN apt-get update && apt-get install -y --no-install-recommends git build-essential pkg-config \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m pip install --no-cache-dir --disable-pip-version-check pipx==1.8.0
@@ -32,6 +33,7 @@ COPY templates/reports/workthink.json ./templates/reports/workthink.json
 COPY --chmod=755 skills/common/wt-office /usr/local/bin/wt-office
 COPY infra/docker/personal.mjs ./infra/docker/personal.mjs
 COPY infra/docker/permissions.yml ./infra/docker/permissions.yml
+COPY infra/docker/managed-models.yml ./infra/docker/managed-models.yml
 COPY --chmod=755 infra/docker/entrypoint.sh ./infra/docker/entrypoint.sh
 USER workthink
 EXPOSE 3080

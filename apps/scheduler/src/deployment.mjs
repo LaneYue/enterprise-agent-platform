@@ -5,12 +5,13 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
 import { transaction } from '../../platform/src/shared.mjs'
+import { importPersonalModels } from './personal-models.mjs'
 
 export const root = fileURLToPath(new URL('../../../', import.meta.url))
 // Versioned tags let us build a release alongside the previous pilot.
-export const managedImage = 'workthink-managed:stage4-packages'
-export const gatewayImage = 'workthink-control:stage4-packages'
-const schema = ['schema','admin','mcp','groups','maintenance'].map(name=>
+export const managedImage = 'workthink-managed:v0.1.0'
+export const gatewayImage = 'workthink-control:v0.1.0'
+const schema = ['schema','admin','mcp','groups','onboarding','maintenance'].map(name=>
   readFileSync(new URL('../../platform/src/'+name+'.sql',import.meta.url),'utf8')).join('\n')
 const secret = () => randomBytes(32).toString('hex')
 const keyNames = ['dbOwner', 'dbWeb', 'userKey', 'adminKey']
@@ -91,5 +92,6 @@ export async function migrate(pool, cfg) {
       await db.query("CREATE ROLE wt_web LOGIN PASSWORD '" + cfg.dbWeb + "'")
     }
     await db.query(schema)
+    await importPersonalModels(db,cfg)
   })
 }

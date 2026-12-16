@@ -121,7 +121,7 @@ async function serve() {
   const cfg = deployment()
   const pool = await database(cfg)
   const lock = await pool.connect()
-  const host = new RuntimeHost(cfg)
+  const host = new RuntimeHost(cfg,pool)
   const jobs = new Set()
   const instance = randomUUID()
   let relay
@@ -147,6 +147,9 @@ async function serve() {
     relay = await startRelay(cfg,pool).catch(error=>{
       console.error('Model relay unavailable:',error.code ?? 'configuration_error')
     })
+    // Reserve the port before the first wake. A later grant must be usable
+    // in the existing DSH process, even for a previously unconfigured stack.
+    await reserveRelayPort(cfg)
     admin=await startAdmin(cfg,pool,host,ensureRelay)
     stopMaintenance=startMaintenance(cfg,pool)
     let lastCheck = 0

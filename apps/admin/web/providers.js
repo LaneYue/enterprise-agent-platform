@@ -130,8 +130,10 @@ function editProvider(prior) {
 }
 
 function modelDescription(row) {
-  if(row.source!=='managed')return sources[row.source]
-  const preferred=row.selection.preferred
+  if(!row.effective&&row.source!=='managed')return sources[row.source]
+  if(!row.enabled)return '账号已停用'
+  if(row.effective&&!row.effective.preferred)return '请指定默认模型'
+  const preferred=row.effective?.preferred??row.selection?.preferred
   const p=data.providers.find(p=>preferred?.startsWith(p.binding+'/'))
   const model=p?.models.find(m=>p.binding+'/'+m.id===preferred)
   if(!model)return '原模型已失效，请重新授权'
@@ -142,9 +144,10 @@ function grant(row) {
   dialog('模型授权 · '+row.login,'确认变更',async()=>{
     const selection=source.value==='managed'?{models:choices.filter(c=>c.input.checked).map(c=>c.id),preferred:preferred.value}:undefined
     if(selection&&!selection.models.includes(preferred.value))throw Error('请先选择员工可用的模型及默认值。')
-    const change={login:row.login,source:source.value,restart:restart.checked,selection}
+    const change={login:row.login,source:source.value,restart:restart.checked,selection,previous:row.grantRevision}
     await request('model',change)
-    return change.source==='off'?'授权已撤销。':change.restart?'授权已更新，工作区已恢复。':'授权已更新，下次启动工作区时生效。'
+    return change.source==='off'?'已撤销个人直授，其他授权来源保持不变。':change.restart?'授权已更新，工作区已恢复。':
+      '授权已更新，在线工作区将自动同步。'
   })
   const source=select('宿主凭据来源',sources,row.source)
   const fields=el('fields')
@@ -171,6 +174,10 @@ function grant(row) {
       catalog.append(label)
     }
   }
+  const inactive=data.providers.flatMap(p=>p.enabled&&p.configured?[]:p.models
+    .filter(m=>row.selection?.models.includes(p.binding+'/'+m.id)).map(m=>p.label+' · '+m.name))
+  if(inactive.length)catalog.append(paragraph('已停用的个人授权将保留（'+inactive.join('、')+'）。可在「下发资源」中单独撤销。'))
+  if(row.hostSource)catalog.append(paragraph('保存后将移除原有宿主 DeepSeek 直授（'+sources[row.hostSource]+'）。'))
   if(!choices.length)catalog.append(paragraph('暂无可授权的模型，请先在「模型供应商」中登记并启用。'))
   refresh()
   fields.append(catalog,preferred.parentElement)
@@ -178,13 +185,16 @@ function grant(row) {
   restart.type='checkbox'
   agree.append(restart,document.createTextNode('已确认员工保存编辑，立即重启个人容器'))
   const hint=paragraph('')
-  fields.append(hint,agree,paragraph('工作区在线时可启用。撤销会立即拒绝后续请求。正在工作时请勿重启。'))
+  fields.append(hint,agree)
   source.onchange=()=>{
     const registered=source.value==='managed'
     catalog.hidden=preferred.parentElement.hidden=!registered
-    restart.disabled=row.state!=='ready'
-    hint.textContent=registered?'仅所选模型可用。默认值用于新会话，已撤权的旧会话须重新选择模型。请确认允许向所选服务发送的内容。':
-      source.value==='off'?'撤销后仍保留员工的文件和历史对话。':'员工请求将通过所选宿主凭据发往 DeepSeek，请核对可发送的数据范围。'
+    restart.disabled=row.state!=='ready'||source.value==='off'
+    if(restart.disabled)restart.checked=false
+    agree.hidden=registered||source.value==='off'||row.state!=='ready'
+    if(registered)restart.checked=false
+    hint.textContent=registered?'个人授权与部门、用户组、全员授权合并。在线工作区自动同步，默认模型仅用于新会话。请确认可发送的内容。':
+      source.value==='off'?'取消个人授权不会移除组织授权。暂停所有调用请在「模型用量」中调整范围。':'将替换本人的模型直授，保留组织授权。请求可发往 DeepSeek。在线工作区自动同步，通常无需重启。'
   }
   source.onchange()
 }

@@ -10,7 +10,7 @@ const pages={
   home:['管理首页','查看工作区运行情况与本月模型消耗。','员工列表','导入数据表'],
   providers:['模型供应商','管理接口、模型和服务端密钥。'],
   ledger:['Token 明细','按员工、供应商、模型和日期核对每次请求的 Token 用量。'],
-  groups:['用户组与授权','跨部门管理成员，分配技能、工具与数据表。'],
+  groups:['用户组与授权','跨部门管理成员，分配模型、技能、工具与数据表。'],
   mcp:['MCP 服务','登记企业只读工具，按需向员工开放。'],
   maintenance:['系统设置','查看平台配置，管理加密备份和独立恢复。'],
   people:['员工与工作区','员工首次进入时，平台会自动创建独立的工作区。','员工列表','导入数据表'],
@@ -22,7 +22,7 @@ const pages={
 const stateNames={new:'未进入',starting:'启动中',queued:'等待中',ready:'运行中',failed:'异常',stopped:'已停止',
   disabled:'已停用',waiting:'待启用'}
 const eventNames={admin_login:'管理员登录',admin_logout:'管理员退出',invitation_issued:'发出邀请',login:'登录',
-  logout:'退出登录',activated:'启用账号',model_granted:'授予模型访问',model_revoked:'撤销模型访问',enabled:'恢复账号',
+  logout:'退出登录',activated:'启用账号',model_default:'设置默认模型',model_granted:'授予模型访问',model_revoked:'撤销模型访问',enabled:'恢复账号',
   skill_save:'保存个人技能',skill_restore:'恢复技能版本',skill_toggle:'更新技能状态',skill_delete:'删除个人技能',
   skill_share:'申请共享技能',skill_cancel:'撤回共享申请',skill_approved:'发布团队技能',skill_revoked:'下架团队技能',skill_rejected:'退回共享申请',
   scheduled_wake:'定时任务唤醒工作区',
@@ -164,7 +164,7 @@ function invite(previous) {
   const login=previous?.login??''
   dialog(login?'重新邀请':'邀请员工','生成启用链接',async()=>{
     const {url}=await request('invite',{login:name.value.trim().toLowerCase(),
-      previous:previous&&{department:previous.department,expires_at:previous.expires_at}})
+      previous:previous&&{department:previous.department,expires_at:previous.expires_at,groups:previous.groups}})
     dialog('启用链接已生成','复制链接',async()=>{
       try {await navigator.clipboard.writeText(url)} catch {
         address.focus();address.select();throw Error('请按 Ctrl+C 复制选中的链接。')
@@ -184,6 +184,7 @@ function invite(previous) {
   el('fields').append(paragraph(login?'生成后原邀请将失效。'+(previous.department?
     '新链接将保留部门「'+previous.department+'」及其权限。':'此邀请未设置部门。'):
     '使用小写字母、数字、下划线或连字符，开头须为字母或数字。'))
+  if(previous?.groups?.length)el('fields').append(paragraph('新链接将保留用户组「'+previous.groups.map(g=>g.name).join('」「')+'」。权限按启用时的配置生效。'))
   name.focus()
 }
 const departments=()=>data.departments
@@ -216,7 +217,7 @@ function modelScope(row) {
   })
   const state=select('模型调用',{active:'按现有授权使用',paused:'暂停调用'},row.paused?'paused':'active')
   const family=select('允许的模型',families,row.models)
-  family.parentElement.hidden=row.source==='managed'
+  family.parentElement.hidden=row.source==='managed'&&!row.hostSource
   el('fields').append(paragraph('恢复调用仅使用已有授权。需调整供应商或具体模型时，请使用「授权」。'))
 }
 function importTable() {
@@ -424,7 +425,14 @@ function stack(top,bottom) {
 function rowFor(row) {
   const person=create('div',null,'user')
   const identity=create('div')
-  identity.append(create('b',row.login))
+  if(row.state==='waiting')identity.append(create('b',row.login))
+  else {
+    const link=button(row.login,()=>navigate('groups','',row.login))
+    link.title='查看资源与授权来源'
+    link.setAttribute('aria-label','查看资源 '+row.login)
+    link.className='person-link'
+    identity.append(link)
+  }
   if(tableView()&&row.state!=='waiting') {
     const edit=button(row.department||'设置部门',()=>changeDepartment(row))
     edit.className='department'
@@ -438,8 +446,10 @@ function rowFor(row) {
   const tag=create('span',state==='ready'&&row.draining?'即将休眠':stateNames[state]||state,'tag '+state)
   const actions=create('div',null,'actions')
   if(state==='waiting') return cells([person,tag,'—',num('—'),'有效至 '+date(row.expires_at),num(button('重新邀请',()=>invite(row)))])
-  const model=stack(modelDescription(row),row.reload?'待重启生效':row.source==='managed'?'已选 '+row.selection.models.length+' 个模型':null)
+  const model=stack(modelDescription(row),row.reload?'待重启生效':row.effective?
+    row.effective.count+' 个模型'+(row.effective.source?' · '+row.effective.source:''):null)
   model.className='model-name'
+  if(row.hostSource&&row.effective)model.append(create('small','另有 DeepSeek · '+sources[row.hostSource]))
   if(row.paused)model.append(create('small','调用已暂停','danger-text'))
   if(tableView()) {
     actions.append(button('模型授权',()=>grant(row)))
@@ -453,7 +463,7 @@ function rowFor(row) {
   }
   if(view==='models') {
     actions.append(button('授权',()=>grant(row)),button('范围',()=>modelScope(row)))
-    const source=row.source==='managed'||row.paused?model:stack(sources[row.source],families[row.models])
+    const source=row.effective||row.source==='managed'||row.paused?model:stack(sources[row.source],families[row.models])
     return cells([person,source,num(stack(fmt(row.requests),row.limited?'已拦截 '+fmt(row.limited)+' 次':'')),
       num(fmt(row.input)),num(fmt(row.cached)),num(fmt(row.output)),
       num(stack(fmt(row.tokens),row.incomplete?'缺失 '+fmt(row.incomplete)+' 次':'')),num(actions)])
@@ -555,7 +565,7 @@ function renderTable(){
     view==='resources'?'每个工作区最多使用 2 个 CPU、2 GiB 内存和 512 个进程。个人卷用量定期采样，文件存档单独计量。降低运行上限不会打断正在执行的任务。':''
 }
 
-function render() {
+function render(personLogin) {
   if(!data)return
   const [title,desc,list,action]=pages[view]
   document.title=title+' · workthink'
@@ -584,7 +594,7 @@ function render() {
   if(extension) {
     el('metrics').hidden=el('states').hidden=true
     el('note').textContent=''
-    Promise.resolve(extension(root,data,signal)).catch(error=>{
+    Promise.resolve(extension(root,data,signal,personLogin)).catch(error=>{
       if(!signal.aborted) root.replaceChildren(paragraph(error.message))
     })
     return
@@ -614,11 +624,11 @@ async function load() {
 function revealCurrentPage(){
   document.querySelector('nav [aria-current]')?.scrollIntoView({block:'nearest',inline:'nearest'})
 }
-function navigate(id,filter=''){
+function navigate(id,filter='',personLogin){
   view=id
   el('search').value=''
   el('filter').value=filter
-  render()
+  render(personLogin)
   revealCurrentPage()
   el('heading').focus({preventScroll:true})
   document.querySelector('main').scrollTop=0

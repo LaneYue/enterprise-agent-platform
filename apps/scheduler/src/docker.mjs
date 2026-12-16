@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { derive } from '../../platform/src/shared.mjs'
 import { internalPassword } from '../../platform/src/internal-login.mjs'
+import { availableModels } from '../../platform/src/model-grants.mjs'
+import { officialAccess, relayPort, workspaceModelAccess } from './model-relay.mjs'
 import { compose, docker, managedImage } from './deployment.mjs'
 
 const bootstrapSource = readFileSync(new URL('./bootstrap.mjs', import.meta.url), 'utf8')
@@ -87,8 +89,27 @@ export async function createPersonal(spec, resolveImage=currentImage, run=docker
   }
 }
 
+// Rollback may revive an image that predates live provider registration.
+// Render *today's* effective grants into that image's static format before
+// starting it. Never revive the bearer or the permissions from an old file.
+async function prepareLegacyProfile(cfg,pool,row,spec) {
+  if(!row.provisioned)return
+  const managed=await availableModels(pool,row.owner_id)
+  const official=await officialAccess(cfg,row)
+  const options=managed.preferred?
+    {access:workspaceModelAccess(cfg,row),managed:{preferred:managed.preferred,routes:managed.routes}}:
+    {access:official}
+  const script=readFileSync(new URL('./model-profile.mjs',import.meta.url),'utf8')
+  const reply=await docker(['run','--rm','-i','--network','none','--user','workthink','--pull=never',
+    '--read-only','--cap-drop','ALL','--security-opt','no-new-privileges:true',
+    '--mount','type=volume,source='+spec.volume+',target=/home/workthink',
+    '-e','WORKTHINK_MANAGED=1','--entrypoint','/usr/local/bin/node',managedImage,
+    '--input-type=module','-e',script],{input:JSON.stringify({...options,port:await relayPort(cfg)})})
+  if(reply!=='configured')throw problem('account_check')
+}
+
 export class RuntimeHost {
-  constructor(cfg) { this.cfg = cfg }
+  constructor(cfg,pool) { this.cfg = cfg; this.pool=pool }
 
   async initialize() {
     this.gateway = await compose(this.cfg, ['ps', '-q', 'gateway'])
@@ -139,13 +160,18 @@ export class RuntimeHost {
       // image. An unregistered container must match the current build.
       if (container.Id !== row.container_id && container.Image !== await currentImage()) throw problem('image_changed')
     } else {
-      const image = await createPersonal(spec)
+      const port=await relayPort(this.cfg)
+      if(!port)throw problem('account_check')
+      const image = await createPersonal(spec,currentImage,args=>docker([
+        ...args.slice(0,-1),'-e','WORKTHINK_RELAY_PORT='+port,args.at(-1)]))
       container = await inspect('container', spec.name)
       verifyContainer(container, spec)
       if (container.Image !== image) throw problem('image_changed')
       await this.volume(row, spec)
     }
     const starting = !container.State.Running
+    if(starting&&container.Config.Labels?.['io.workthink.live-models']!=='1')
+      await prepareLegacyProfile(this.cfg,this.pool,row,spec)
     if (starting) await docker(['start', container.Id])
     try {
       return await this.ready(row,spec,container.Id)
@@ -179,7 +205,9 @@ export class RuntimeHost {
     }
     const first = !row.provisioned
     const data = {
+      official:await officialAccess(this.cfg,row),
       intake:{host:this.cfg.project+'-gateway-1',id:row.id,generation:row.generation,
+        models:{access:workspaceModelAccess(this.cfg,row),port:await relayPort(this.cfg)},
         key:derive(this.cfg.userKey,'ingest',row.id+':'+row.generation)},
       first, employee:{username:row.login, password:internalPassword(this.cfg.userKey,row)},
       ...(first && {admin:{username:'sys_' + row.id.replaceAll('-', '').slice(0,24),

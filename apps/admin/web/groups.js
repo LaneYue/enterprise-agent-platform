@@ -1,7 +1,7 @@
 'use strict'
 // Uses the native admin dialog, table, request and theme helpers. Keep draft
 // scopes in this page only; the server recomputes the preview at submission.
-async function renderGroups(root,data,signal) {
+async function renderGroups(root,data,signal,initialLogin) {
   const screen=create('section',null,'org')
   root.replaceChildren(screen)
   const groupApi=body=>request('groups',body)
@@ -13,9 +13,10 @@ async function renderGroups(root,data,signal) {
   }
   if(!live()) return
   const {groups,people,catalog,grants,departments}=state
-  const category={skill:'团队技能',mcp:'MCP 工具',data:'只读数据表'}
+  const category={model:'模型',skill:'团队技能',mcp:'MCP 工具',data:'只读数据表'}
   const resourceKey=item=>JSON.stringify([item.kind,item.resource,item.revision])
-  const subtitle=item=>category[item.kind]+' · 第 '+item.revision+' 版'+
+  const modelId=item=>item.resource.slice(item.resource.indexOf('/')+1)
+  const subtitle=item=>item.kind==='model'?'模型 · '+modelId(item):category[item.kind]+' · 第 '+item.revision+' 版'+
     (item.kind==='skill'?'':' · '+item.resource)
   const toolbar=create('div',null,'org-tabs')
   const main=create('div')
@@ -143,6 +144,10 @@ async function renderGroups(root,data,signal) {
     const mode=dropdown('授权操作')
     mode.add(new Option('下发','grant'))
     mode.add(new Option('撤销','revoke'))
+    const preferred=dropdown('本范围新会话默认模型')
+    const defaults=create('div',null,'org-default')
+    defaults.append(create('b','本范围新会话默认模型'),preferred,
+      paragraph('优先顺序为个人、用户组、部门、全员。加入多个组时，采用最近一次明确设置的组默认值。更改只影响新会话。'))
     const box=create('div')
     const summary=create('small')
     const problem=create('p',null,'danger-text')
@@ -151,7 +156,8 @@ async function renderGroups(root,data,signal) {
     const verify=action('预览影响',async()=>{
       const payload={action:'assign',scope:scope(),enabled:mode.value==='grant',
         resources:[...selected].map(({kind,resource,revision})=>({kind,resource,revision}))}
-      verify.disabled=target.disabled=mode.disabled=true
+      if(choiceChanged||[...selected].some(r=>r.kind==='model'))payload.preferred=preferred.value||null
+      verify.disabled=target.disabled=mode.disabled=preferred.disabled=true
       box.inert=true
       try {
         const preview=await groupApi(payload)
@@ -160,12 +166,39 @@ async function renderGroups(root,data,signal) {
       finally {target.disabled=mode.disabled=false;box.inert=false;update()}
     },'primary')
     const scope=()=>target.value===''?null:options[Number(target.value)]
+    let choiceChanged=false,manualChoice=null
+    const current=()=>state.defaults.find(d=>d.scope_kind===scope()?.kind&&d.scope_id===scope()?.id)?.resource
     const update=()=>{
-      summary.textContent='已选 '+selected.size+' 项'
-      verify.disabled=!selected.size || selected.size>256
+      const subject=scope()
+      const applied=new Set(subject?grants.filter(g=>g.kind==='model'&&g.scope_kind===subject.kind&&g.scope_id===subject.id)
+        .map(g=>g.resource):[])
+      const before=current()
+      let touched=false
+      for(const item of selected)if(item.kind==='model') {
+        touched=true
+        if(mode.value==='grant')applied.add(item.resource)
+        else applied.delete(item.resource)
+      }
+      const choices=catalog.filter(item=>item.kind==='model'&&applied.has(item.resource)&&item.enabled)
+      const keep=manualChoice||before
+      preferred.replaceChildren(...choices.map(item=>new Option(item.title+' · '+modelId(item),item.resource)))
+      if(choices.some(item=>item.resource===keep))preferred.value=keep
+      else {
+        manualChoice=null
+        if(!touched&&before!==preferred.value)preferred.add(new Option('选择默认模型','',true,true),0)
+      }
+      defaults.hidden=!choices.length
+      const withdrawing=mode.value==='revoke'
+      preferred.disabled=withdrawing&&!touched
+      choiceChanged=!preferred.disabled&&!!preferred.value&&preferred.value!==before
+      summary.textContent='已选 '+selected.size+' 项'+(choiceChanged?' · 更改默认模型':'')
+      verify.disabled=(!selected.size&&!choiceChanged)||selected.size>256
     }
+    preferred.onchange=()=>{manualChoice=preferred.value;update()}
     function draw() {
+      manualChoice=null
       selected.clear()
+      preferred.replaceChildren()
       problem.textContent=''
       update()
       const subject=scope()
@@ -179,7 +212,9 @@ async function renderGroups(root,data,signal) {
           const choice=create('input')
           choice.type='checkbox'
           choice.disabled=enabled && (!item.enabled||unavailable)
-          choice.onchange=()=>{if(choice.checked) selected.add(item);else selected.delete(item);update()}
+          choice.onchange=()=>{if(choice.checked) selected.add(item);else selected.delete(item)
+            if(item.kind==='model'&&mode.value==='revoke')manualChoice=null
+            update()}
           const label=create('label',null,'org-choice')
           label.append(choice,stack(item.title,subtitle(item)))
           const status=choice.disabled?'暂不可下发':granted.has(resourceKey(item))?'本范围已授权':'本范围未授权'
@@ -188,8 +223,8 @@ async function renderGroups(root,data,signal) {
       box.append(table(['选择资源','当前授权'],rows,enabled?'暂无可新增的资源。新技能须先审核发布。':'此范围暂未直接获得资源。'))
     }
     target.onchange=mode.onchange=draw
-    main.append(row(target,mode,summary,verify),problem,box,
-      paragraph('可同时选择团队技能、只读表格和 MCP 工具。只下发技能不会开放数据。撤销只影响所选来源。'))
+    main.append(row(target,mode,summary,verify),problem,defaults,box,
+      paragraph('可同时选择模型、团队技能、只读表格和 MCP 工具。只下发技能不会开放数据。撤销只影响所选来源。'))
     draw()
   }
   function inspectPerson() {
@@ -197,7 +232,7 @@ async function renderGroups(root,data,signal) {
     const output=create('div')
     person.add(new Option('选择员工账号',''))
     for(const p of people) person.add(new Option(p.login+' · '+(p.department||'无部门'),p.login))
-    main.append(row(person),output,paragraph('此处列出企业资源的当前有效来源，个人技能、内置技能和模型授权独立管理。'))
+    main.append(row(person),output,paragraph('个人技能和内置技能由工作台管理。模型授权按来源合并，默认模型只用于新会话。'))
     person.onchange=async()=>{
       const token=++lookup,login=person.value
       output.replaceChildren()
@@ -205,6 +240,19 @@ async function renderGroups(root,data,signal) {
       try {
         const result=await groupApi({action:'person',login})
         if(!live() || token!==lookup) return
+        const employee=result
+        if(employee) {
+          const stats=create('div',null,'org-facts')
+          const route=result.grants.find(g=>g.kind==='model'&&g.resource===result.preferred)
+          const direct=!!employee.hostSource
+          const label=route?.title??(direct?sources[employee.hostSource]:'未指定')
+          stats.append(stack(employee.department||'未设部门','部门'),
+            stack(stateNames[status(employee)]||employee.state,'工作区'),
+            stack(fmt(employee.tokens),'本月 Token'),
+            stack(employee.enabled?label:'账号已停用',employee.paused?'调用已暂停':
+              result.defaultSource?'新会话默认 · '+result.defaultSource:'新会话默认模型'))
+          output.append(stats)
+        }
         output.append(paragraph(result.groups.length?'所在用户组 · '+result.groups.join('、'):'暂未加入用户组'))
         const byResource=new Map()
         for(const grant of result.grants) {
@@ -213,9 +261,18 @@ async function renderGroups(root,data,signal) {
           byResource.get(id).sources.push(grant.source)
         }
         const rows=[...byResource.values()].map(({item,sources})=>[stack(item.title,subtitle(item)),sources.join('、')])
+        if(employee?.enabled&&employee.hostSource)
+          rows.unshift([stack('DeepSeek · '+families[employee.models],'个人直授'),sources[employee.hostSource]])
+        if(result.grants.some(g=>g.kind==='model'))output.append(paragraph(
+          '默认模型按个人、用户组、部门、全员依次选取。多组冲突时采用最近一次设置的组默认值。'))
         output.append(table(['可用资源','授权来源'],rows,
           result.enabled?'没有生效的企业授权。':'账号已停用，所有企业授权均不生效。'))
       } catch(error){if(live() && token===lookup) output.append(paragraph(error.message))}
+    }
+    if(initialLogin){
+      person.value=initialLogin
+      initialLogin=null
+      void person.onchange()
     }
   }
   function confirm(payload,preview) {
@@ -233,6 +290,7 @@ async function renderGroups(root,data,signal) {
     if(!preview.added && !preview.removed) add('当前成员',preview.affected)
     if(payload.action==='assign' && payload.scope.kind!=='person')
       content.append(paragraph('范围会随成员变化，后续加入的员工同样适用。'))
+    if(preview.choice) content.append(paragraph('本范围新会话默认模型 · '+(preview.choice.label??'无')))
     for(const impact of preview.impacts) {
       content.append(stack(impact.item.title,subtitle(impact.item)))
       add('新增可用',impact.gain)
@@ -243,5 +301,5 @@ async function renderGroups(root,data,signal) {
     if(remove||preview.removed?.length) content.append(paragraph('撤权会阻止后续读取，已导出的副本仍会保留。'))
     el('fields').append(content)
   }
-  show('groups')
+  show(initialLogin?'person':'groups')
 }
