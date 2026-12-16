@@ -252,9 +252,15 @@ await withLab(async lab=>{
     // simultaneous requests are independent of the size of the context.
     const subject={workspace:same.id,owner:same.owner_id,generation:same.generation,provider,profile:provider.models[0]}
     const begin=()=>beginUsage(pool,subject,{model:profile.defaultModel,max_completion_tokens:1000})
-    const pause=async paused=>assert.equal((await request('model-scope',{login:user.name,models:'all',paused})).status,200)
+    const pause=async paused=>assert.equal((await request('model-scope',{
+      login:user.name,models:'all',paused,previous:{models:'all',paused:!paused}
+    })).status,200)
     assert.equal((await request('budget',{login:user.name,models:'all',monthlyFen:25})).status,404)
     await pause(true)
+    // Outdated or missing state must not clear another operator's pause.
+    const change={login:user.name,models:'flash',paused:false}
+    assert.equal((await request('model-scope',change)).status,409)
+    assert.equal((await request('model-scope',{...change,previous:{models:'all',paused:false}})).status,409)
     assert.equal((await begin()).denied,403)
     await pause(false)
     const [a,b,c]=await Promise.all([begin(),begin(),begin()])
