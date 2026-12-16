@@ -53,6 +53,35 @@ npm run platform -- model demo local-dsh
 
 升级后停用旧的金额预算和 `budget` 命令。原本设为 0 的账号维持暂停状态，原来设有正数上限的账号继续按原有模型授权使用，不再按金额拦截，也不折算为 Token 上限。旧库保留历史数据，新请求只写 Token 和请求元数据。若仍需限制支出，升级前先在供应商处核对额度。真实调用仍按供应商规则结算。
 
+### 模型断流诊断
+
+宿主中继在 `.local/platform/<stack>/relay-diagnostics.ndjson` 记录已进入用量台账的请求。每次请求一行，按 `requestId` 对应 `model_usage.id`。不保存对话、工具参数、上游地址、账号名称、请求头、密钥或原始异常消息。单文件约 4 MiB，保留最近一份轮转文件 `.1`。日志写入故障不改变模型响应。诊断只覆盖启用后的请求。
+
+在部署目录按实际部署名读取最近记录。以下命令不调用模型。
+
+```powershell
+Get-Content -LiteralPath '.local/platform/dev/relay-diagnostics.ndjson' -Tail 20 |
+  ForEach-Object { $_ | ConvertFrom-Json } |
+  Select-Object startedAt,requestId,status,result,code,firstTokenMs,lastPacketAt,tailMs,terminal,usage
+```
+
+- 时间从本机开始登记请求起算，单位为毫秒。上游请求发出、收到响应头、首个非空数据块分别看 `sentMs`、`headersMs`、`firstPacketMs`。`firstTokenMs` 表示首次可识别的正文、推理或工具参数增量，`firstTextMs` 只看正文。纯工具请求没有正文是正常现象。
+- `lastPacketAt` 是上游响应体最后一块数据在中继被读到的 UTC 时间。`maxGapMs` 统计响应头到第一块以及相邻数据块间最长间隔。`tailMs` 为末块到本次处理结束的时长。这些读数包含本地调度和背压，不能视作网络抓包时间。`terminal` 表示收到协议结束标记或有效非流式回复，`eof` 表示上游响应体正常读完。
+- `status` 为中继记录的状态。已有 HTTP 200 时仍可能中断。先看 `result`，再结合 `code`、时间、用量和终止标记。499 表示转发前客户端已离开。未收到上游响应头时可能没有状态码。
+
+| 结果 | 含义 |
+|---|---|
+| `upstream_before_headers`、`upstream_transport` | 上游响应头前失败，或读取上游响应体时发生传输故障。传输错误只能定位到这一段连接，单独的连接重置无法证明是哪台设备断开。 |
+| `upstream_timeout`、`relay_timeout` | 上游传输超时，或中继自身的请求总时限到达。 |
+| `downstream_closed` | 中继观察到 DSH 一侧连接先关闭，可能是客户端取消或连接丢失。 |
+| `eof_without_terminal` | 响应体读到结尾，但缺少 Chat Completions 的 `[DONE]` 或 Messages 的 `message_stop`。 |
+| `provider_error`、`upstream_http` | 供应商返回错误事件、错误对象或非成功状态。 |
+| `protocol_error`、`invalid_json`、`invalid_utf8`、`unsafe_response`、`frame_limit`、`held_limit` | 响应校验拒绝。不要关闭校验或记录敏感片段来排查。 |
+| `usage_missing`、`usage_invalid` | 用量缺失或格式错误。即使传输完整也可能出现，不据此推定断流。 |
+| `output_limit`、`complete` | 正常触及输出上限或完成。用 `stop` 核对原因，`usage` 和 `settled` 分别表示用量可用性与结算操作状态。 |
+
+单测使用合成长输出，无需真实账号与供应商。运行 `node --test tests/platform/relay-diagnostics.test.mjs`。需要复现约 25 秒后上游断开时，在该测试进程设置 `WORKTHINK_SLOW_STREAM=1`。使用 `npm run test:platform:providers` 在临时部署核对原生 DSH、两种协议、脱敏和台账关联。人工注入的故障不能替代真实上游的历史证据。
+
 ## 运维命令
 
 | 命令 | 效果 |
