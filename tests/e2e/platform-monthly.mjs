@@ -6,7 +6,6 @@ import { strFromU8,unzipSync } from 'fflate'
 import { chromium } from 'playwright-core'
 import { configureModel,restartConfiguredWorkspace } from '../../apps/scheduler/src/model-access.mjs'
 import { reserveRelayPort,relayLive } from '../../apps/scheduler/src/model-relay.mjs'
-import { setBudget } from '../../apps/scheduler/src/usage.mjs'
 import { digest } from '../../apps/platform/src/shared.mjs'
 import { employee,sendSheet } from './employee.mjs'
 import { withLab,until } from './platform-lab.mjs'
@@ -64,7 +63,6 @@ await withLab(async lab=>{
   try {
     const user=await employee(browser,lab,name)
     const {owner_id}=await row(name)
-    await setBudget(pool,name,3000,'all')
     const record=await configureModel(cfg,pool,name,source)
     enabled=true
     await restartConfiguredWorkspace(cfg,pool,record)
@@ -84,7 +82,7 @@ await withLab(async lab=>{
     const entries=await page.evaluate(async()=>(await (await fetch('/platform/files')).json()).files)
     assert(entries.some(f=>f.kind==='original' && f.sha256===digest(sheet)))
     await check(page,entries)
-    const {rows:[info]}=await pool.query(`SELECT count(*)::int AS calls,sum(estimate)/100000000.0 AS yuan FROM model_usage WHERE owner_id=$1`,[owner_id])
+    const {rows:[info]}=await pool.query(`SELECT count(*)::int AS calls,sum(input_tokens+cached_tokens+output_tokens) AS tokens FROM model_usage WHERE owner_id=$1`,[owner_id])
     console.log('Native slash task, one unchanged upload, three verified Office files, net 2366.09 CNY',info)
   } finally {
     if(page) await page.screenshot({path:folder+'/delivery.png'}).catch(()=>{})

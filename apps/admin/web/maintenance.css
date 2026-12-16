@@ -1,0 +1,21 @@
+.maintenance{min-width:0;margin-top:26px}
+.maintenance h2{margin:28px 0 12px}
+.maintenance .maintenance-list{border:1px solid var(--line);border-radius:12px}
+.maintenance .maintenance-line{display:flex;justify-content:space-between;gap:16px;align-items:center;padding:14px 18px;min-width:0;overflow-wrap:anywhere}
+.maintenance .maintenance-list>.maintenance-line+.maintenance-line{border-top:1px solid var(--line)}
+.maintenance .maintenance-list>.maintenance-line>div:not(.actions){flex:1;min-width:0}
+.maintenance .maintenance-list>.maintenance-line>div:not(.actions):last-child{text-align:right}
+.maintenance b{font-weight:500}
+.maintenance small{margin:3px 0 0;line-height:1.6}
+.maintenance>small{margin:12px 0}
+.maintenance p,.maintenance summary{font-size:13px;color:var(--muted)}
+.maintenance summary{cursor:pointer;color:var(--link)}
+.maintenance code{white-space:pre-wrap;font-size:12px}
+.maintenance .actions button.text:last-child{color:var(--link)}
+.maintenance details{max-width:min(350px,100%)}
+@media(max-width:760px){
+  .maintenance .maintenance-list>.maintenance-line{align-items:flex-start;flex-direction:column;gap:8px;padding:14px}
+  .maintenance .maintenance-list>.maintenance-line>div:not(.actions):last-child{text-align:left}
+  .maintenance .actions{flex-wrap:wrap}
+  .maintenance .actions button{font-size:13px}
+}

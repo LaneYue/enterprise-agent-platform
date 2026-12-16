@@ -1,0 +1,339 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { test } from 'node:test'
+import { mkdtemp, mkdir, writeFile, readdir, readFile, rename, realpath, rm, link, symlink, truncate } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { deliveryPaths, maxFileBytes, publishDelivery, registerDelivery } from '../../plugins/office-ui/delivery.js'
+import { captureOriginal, drainSnapshots, interruptedBatch, prepareBatch, queuedSnapshots, scanOriginals } from '../../plugins/office-ui/outbox.js'
+
+const hash=bytes=>createHash('sha256').update(bytes).digest('hex')
+
+async function fixture(t) {
+  const home=await mkdtemp(join(await realpath(tmpdir()),'wt-present-'))
+  t.after(async()=>{
+    assert.equal(await realpath(home),home)
+    await rm(home,{recursive:true})
+  })
+  const cwd=join(home,'workspaces','test')
+  await mkdir(join(cwd,'成果'),{recursive:true})
+  await writeFile(join(cwd,'成果','报告.txt'),'sample')
+  await writeFile(join(home,'outside.txt'),'sample')
+  const outbox=join(home,'archive-outbox')
+  await mkdir(outbox)
+  return {home,cwd,outbox}
+}
+
+test('only ordinary final files in the exact session directory can form a batch',async t=>{
+  const {home,cwd,outbox}=await fixture(t)
+  const valid=join(cwd,'成果','报告.txt')
+  assert.deepEqual(deliveryPaths(home,cwd,[{path:valid},{path:'成果/报告.txt'}]),[valid,valid])
+  await mkdir(cwd+'-other')
+  await writeFile(cwd+'-other/file','test')
+  const big=join(cwd,'large')
+  await writeFile(big,'')
+  await truncate(big,maxFileBytes+1)
+  await link(join(home,'outside.txt'),join(cwd,'linked'))
+  await mkdir(join(home,'other'))
+  await writeFile(join(home,'other','outside.txt'),'sample')
+  await symlink(join(home,'other'),join(cwd,'alias'),'junction')
+  for(const path of [join(home,'outside.txt'),'../../outside.txt','../test-other/file',
+    'alias/outside.txt','linked','large','missing','成果','',null,'bad\0path']){
+    assert.throws(()=>deliveryPaths(home,cwd,[{path:valid},{path}]))
+  }
+  assert.throws(()=>deliveryPaths(home,join(home,'workspaces','..'),[{path:'outside.txt'}]))
+  assert.throws(()=>deliveryPaths(home,cwd,[]))
+  assert.throws(()=>deliveryPaths(home,cwd,Array(101).fill({path:valid})))
+  const alias=join(home,'outbox-alias')
+  await symlink(outbox,alias,'junction')
+  assert.throws(()=>prepareBatch(alias,[valid]))
+  await assert.rejects(queuedSnapshots(alias))
+  await symlink(join(home,'other'),join(outbox,'a.2.batch'),'junction')
+  const unsafe=await queuedSnapshots(outbox)
+  assert.equal(await drainSnapshots(outbox,unsafe,async()=>assert.fail('never enter a linked batch')),false)
+})
+
+test('model gets session-specific instructions and can retry without changing native failures',async t=>{
+  const {home,cwd,outbox}=await fixture(t)
+  let guide
+  const hooks={}
+  registerDelivery({
+    workingDirectory:{get:s=>s.currentDirectory},
+    systemPrompt:{context:c=>{guide=c},getContextOrder:()=>100},
+    on:(key,fn)=>{hooks[key]=fn}
+  },home)
+  // DSH keeps the initial directory in the header after a workspace root change.
+  const agent={session:{id:'session-one',header:{cwd:join(home,'workspaces','old')},currentDirectory:cwd}}
+  const after=hooks['tools/post-execute']
+  assert.equal(guide.text({}),'')
+  assert(guide.required&&guide.text({agent}).includes(JSON.stringify(cwd)))
+  const accept=async()=>({kind:'accept'})
+  const files=[{path:'成果/报告.txt'}]
+  const exec={agent,name:'present',callId:'call-id',arguments:{files}}
+  const ok={value:{files}}
+  const outside={value:{files:[{path:join(home,'outside.txt')}]}}
+  const block=await after(exec,outside,accept)
+  assert.equal(block.kind,'block')
+  assert.match(block.feedback[0].text,/重新调用 present/)
+  assert(!block.feedback[0].text.includes('outside.txt'))
+  assert.equal((await after(exec,ok,accept)).kind,'accept')
+  assert.deepEqual(await queuedSnapshots(outbox),[])
+  hooks['tools/result'](exec,{isError:true})
+  assert.deepEqual(await readdir(outbox),['sequence'])
+  assert.equal((await after(exec,ok,accept)).kind,'accept')
+  await writeFile(join(cwd,files[0].path),'later edit')
+  const event={seq:71,data:{callId:exec.callId,files:[{path:join(cwd,files[0].path)}]}}
+  assert.equal(publishDelivery(agent.session,event),1)
+  assert.throws(()=>publishDelivery(agent.session,event),/missing prepared batch/)
+  assert(await drainSnapshots(outbox,await queuedSnapshots(outbox),async(header,bytes)=>{
+    assert.equal(JSON.parse(header).source,'session-one:71:0')
+    assert.equal(bytes.toString(),'sample')
+  }))
+  await writeFile(join(outbox,'sequence'),'invalid')
+  const saveFailed=await after(exec,ok,accept)
+  assert.equal(saveFailed.kind,'block')
+  assert.match(saveFailed.feedback[0].text,/本批未交付，保存快照失败/)
+  assert.deepEqual(await readdir(outbox),['sequence'])
+  assert.equal((await after({...exec,name:'bash'},outside,accept)).kind,'accept')
+  assert.equal((await after(exec,{isError:true},accept)).kind,'accept')
+  const earlier={kind:'block',feedback:[{type:'text',text:'earlier'}]}
+  assert.equal(await after(exec,ok,async()=>earlier),earlier)
+})
+
+test('a failure on the last snapshot leaves no queued fragment and a later retry publishes the whole batch',async t=>{
+  const {cwd,outbox}=await fixture(t)
+  const paths=[join(cwd,'成果','报告.txt'),join(cwd,'数据.csv')]
+  assert.throws(()=>prepareBatch(outbox,paths))
+  assert.deepEqual(await readdir(outbox),['sequence'])
+  await writeFile(paths[1],'42')
+  const batch=prepareBatch(outbox,paths)
+  assert.deepEqual(await queuedSnapshots(outbox),[])
+  batch.publish('alpha',11)
+  const files=await queuedSnapshots(outbox)
+  assert.equal(files.length,2)
+  const sent=[]
+  const sink=async(header,bytes)=>{
+    const meta=JSON.parse(header)
+    assert.equal(meta.size,2)
+    assert.equal(meta.batch,'alpha:11')
+    sent.push([meta.source,bytes.toString()])
+  }
+  assert.equal(await drainSnapshots(outbox,files,async(header,bytes)=>{
+    if(bytes.toString()==='42') throw Error('offline')
+    await sink(header,bytes)
+  }),false)
+  await writeFile(paths[1],'999')
+  assert.equal((await queuedSnapshots(outbox)).length,1)
+  assert(await drainSnapshots(outbox,await queuedSnapshots(outbox),sink))
+  assert.deepEqual(sent,[['alpha:11:0','sample'],['alpha:11:1','42']])
+  assert.deepEqual(await readdir(outbox),['sequence'])
+})
+
+test('damaged receipt keeps its later revisions back but unrelated results are still available',async t=>{
+  const {cwd,outbox}=await fixture(t)
+  const same=join(cwd,'成果','报告.txt')
+  const other=join(cwd,'另一份.txt')
+  await writeFile(other,'independent')
+  prepareBatch(outbox,[same]).publish('alpha',1)
+  const [first]=await queuedSnapshots(outbox)
+  await writeFile(join(outbox,first),'damaged')
+  prepareBatch(outbox,[same]).publish('alpha',2)
+  prepareBatch(outbox,[other]).publish('beta',3)
+  const sent=[]
+  assert.equal(await drainSnapshots(outbox,await queuedSnapshots(outbox),async header=>{
+    sent.push(JSON.parse(header).source)
+  }),false)
+  assert.deepEqual(sent,['beta:3:0'])
+  assert.equal((await queuedSnapshots(outbox)).length,2)
+})
+
+test('after an interrupted commit, keep unconfirmed bytes private and remove only empty staging directories',async t=>{
+  const {cwd,outbox}=await fixture(t)
+  await mkdir(join(outbox,'.present-abcdef'))
+  await mkdir(join(outbox,'empty.5.batch'))
+  assert.equal(interruptedBatch(outbox),false)
+  assert.deepEqual(await queuedSnapshots(outbox),[])
+  assert.deepEqual(await readdir(outbox),[])
+  const batch=prepareBatch(outbox,[join(cwd,'成果','报告.txt')])
+  assert.throws(()=>batch.publish('../other',1))
+  assert.equal(interruptedBatch(outbox),true)
+  assert.deepEqual(await queuedSnapshots(outbox),[])
+  assert((await readdir(outbox)).some(file=>file.startsWith('.present-')))
+})
+
+test('same-name documents keep their sequence and source across an interrupted acknowledgement',async t=>{
+  const {cwd,outbox}=await fixture(t)
+  const paths=[join(cwd,'成果','报告.txt'),join(cwd,'报告.txt')]
+  await writeFile(paths[1],'second')
+  prepareBatch(outbox,paths).publish('shared-name',41)
+  const files=await queuedSnapshots(outbox)
+  assert.equal(files.length,2)
+  const seen=[]
+  const sink=async(header,bytes)=>{
+    const meta=JSON.parse(header)
+    seen.push([meta.source,bytes.toString()])
+    if(seen.length===1) throw Error('lost acknowledgement')
+  }
+  assert.equal(await drainSnapshots(outbox,files.reverse(),sink),false)
+  assert.equal(seen.length,1)
+  assert(await drainSnapshots(outbox,await queuedSnapshots(outbox),sink))
+  assert.deepEqual(seen,[['shared-name:41:0','sample'],['shared-name:41:0','sample'],['shared-name:41:1','second']])
+  assert.deepEqual(await queuedSnapshots(outbox),[])
+})
+
+test('chunked capture handles binary boundaries, original digest mismatches and empty files',async t=>{
+  const {cwd,outbox}=await fixture(t)
+  const binary=Buffer.alloc(2*1024*1024+3,0xc1)
+  binary.writeUInt32BE(0x12345678,1024*1024-2)
+  binary.set([1,2,3],binary.length-3)
+  const input=join(cwd,'合成.bin')
+  const empty=join(cwd,'empty.txt')
+  await writeFile(input,binary)
+  await writeFile(empty,'')
+  assert.throws(()=>captureOriginal(outbox,input,'upload:one',hash('stale')))
+  assert.deepEqual(await queuedSnapshots(outbox),[])
+  captureOriginal(outbox,input,'upload:one',hash(binary))
+  prepareBatch(outbox,[empty]).publish('empty',3)
+  const seen=[]
+  assert(await drainSnapshots(outbox,await queuedSnapshots(outbox),async(header,bytes)=>{
+    const meta=JSON.parse(header)
+    seen.push(meta.source)
+    assert.equal(meta.sha256,hash(bytes))
+    assert(bytes.equals(meta.kind==='original'?binary:Buffer.alloc(0)))
+  }))
+  assert.deepEqual(seen,['upload:one','empty:3:0'])
+  assert((await readdir(outbox)).includes(hash('upload:one')+'.saved'))
+  assert.deepEqual(await queuedSnapshots(outbox),[])
+})
+
+test('one invalid attachment cannot starve a healthy upload or replace the original bytes',async t=>{
+  const {home,outbox}=await fixture(t)
+  const uploads=join(home,'attachments','v1','files')
+  const [first,second]=['first','second'].sort((a,b)=>hash(a).localeCompare(hash(b)))
+  const put=async (value,content)=>{
+    const folder=join(uploads,hash(value).slice(0,2),hash(value))
+    await mkdir(folder,{recursive:true})
+    const path=join(folder,value+'.txt')
+    await writeFile(path,content)
+    return path
+  }
+  const bad=await put(first,'late edit')
+  await put(second,second)
+  const received=[]
+  const drain=async()=>drainSnapshots(outbox,await queuedSnapshots(outbox),async(header,bytes)=>{
+    const meta=JSON.parse(header)
+    assert.equal(meta.kind,'original')
+    assert.equal(meta.sha256,hash(bytes))
+    received.push(bytes.toString())
+  })
+  assert.equal(await scanOriginals(outbox,uploads),false)
+  assert(await drain())
+  assert.deepEqual(received,[second])
+  assert.equal(await readFile(bad,'utf8'),'late edit')
+  assert.equal(await scanOriginals(outbox,uploads),false)
+  await writeFile(bad,first)
+  assert(await scanOriginals(outbox,uploads))
+  assert(await drain())
+  assert.deepEqual(received,[second,first])
+  assert(await scanOriginals(outbox,uploads))
+  assert.deepEqual(await queuedSnapshots(outbox),[])
+})
+
+test('damaged original receipts preserve their bytes, withhold same-name uploads and allow independent results',async t=>{
+  const {cwd,outbox}=await fixture(t)
+  const report=join(cwd,'成果','报告.txt')
+  captureOriginal(outbox,report,'upload:one',hash('sample'))
+  const [queued]=await queuedSnapshots(outbox)
+  const path=join(outbox,queued),copy=await readFile(path)
+  const legacy=join(outbox,hash('legacy')+'.queued')
+  await writeFile(path,'broken')
+  await writeFile(legacy,'broken legacy')
+  await writeFile(report,'second')
+  captureOriginal(outbox,report,'upload:two',hash('second'))
+  prepareBatch(outbox,[report]).publish('other',1)
+  const received=[]
+  const drain=async()=>drainSnapshots(outbox,await queuedSnapshots(outbox),async header=>{
+    received.push(JSON.parse(header).source)
+  })
+  assert.equal(await drain(),false)
+  assert.deepEqual(received,['other:1:0'])
+  assert.equal(await readFile(path,'utf8'),'broken')
+  assert.equal(await readFile(legacy,'utf8'),'broken legacy')
+  await writeFile(path,copy)
+  assert.equal(await drain(),false)
+  assert.deepEqual(received,['other:1:0','upload:one','upload:two'])
+  assert.equal(await readFile(legacy,'utf8'),'broken legacy')
+})
+
+test('unknown entries quarantine their batch and dependent names, leaving other sessions available',async t=>{
+  const {home,cwd,outbox}=await fixture(t)
+  const [a,b,c,d]=['a','b','c','d'].map(name=>join(cwd,name+'.txt'))
+  for(const path of [a,b,c,d])await writeFile(path,'data')
+  prepareBatch(outbox,[a,b]).publish('pending',1)
+  const unknown=join(outbox,'pending.1.batch','unexpected.file')
+  await writeFile(unknown,'retain')
+  prepareBatch(outbox,[b,c]).publish('later',2)
+  prepareBatch(outbox,[c]).publish('later',3)
+  prepareBatch(outbox,[d]).publish('other',4)
+  const sent=[]
+  const drain=async()=>drainSnapshots(outbox,await queuedSnapshots(outbox),async header=>{
+    sent.push(JSON.parse(header).source)
+  })
+  assert.equal(await drain(),false)
+  assert.deepEqual(sent,['other:4:0'])
+  assert.equal(await readFile(unknown,'utf8'),'retain')
+  await rename(unknown,join(home,'inspected.file'))
+  assert(await drain())
+  assert.deepEqual(sent,['other:4:0','pending:1:0','pending:1:1','later:2:0','later:2:1','later:3:0'])
+})
+
+test('a failed upload holds back the rest of its batch but not another session',async t=>{
+  const {cwd,outbox}=await fixture(t)
+  const a=join(cwd,'a.txt'),b=join(cwd,'b.txt'),other=join(cwd,'成果','报告.txt')
+  for(const path of [a,b])await writeFile(path,'data')
+  prepareBatch(outbox,[a,b]).publish('one',7)
+  prepareBatch(outbox,[other]).publish('two',8)
+  const sent=[]
+  const drain=async()=>drainSnapshots(outbox,await queuedSnapshots(outbox),async header=>{
+    sent.push(JSON.parse(header).source)
+    if(sent.length===1)throw Error('offline')
+  })
+  assert.equal(await drain(),false)
+  assert.deepEqual(sent,['one:7:0','two:8:0'])
+  assert(await drain())
+  assert.deepEqual(sent,['one:7:0','two:8:0','one:7:0','one:7:1'])
+})
+
+test('a pre-upgrade queued upload uses its surviving attachment to hold back same-name changes',async t=>{
+  const {home,cwd,outbox}=await fixture(t)
+  const uploads=join(home,'uploads')
+  const digest=hash('first'),shard=digest.slice(0,2),folder=join(uploads,shard,digest)
+  const source='upload:'+hash(shard+'/'+digest+'/order.txt')
+  await mkdir(folder,{recursive:true})
+  const file=join(folder,'order.txt')
+  await writeFile(file,'first')
+  captureOriginal(outbox,file,source,digest)
+  const [current]=await queuedSnapshots(outbox)
+  const old=join(outbox,hash(source)+'.queued')
+  await rename(join(outbox,current),old)
+  const copy=await readFile(old)
+  await writeFile(old,'bad header')
+  const other=join(cwd,'order.txt')
+  await writeFile(other,'second')
+  captureOriginal(outbox,other,'upload:second',hash('second'))
+  prepareBatch(outbox,[other]).publish('separate',2)
+  const hints=new Map()
+  assert(await scanOriginals(outbox,uploads,hints))
+  const sent=[]
+  const drain=async()=>drainSnapshots(outbox,await queuedSnapshots(outbox),async(header,bytes)=>{
+    sent.push(JSON.parse(header).kind+' '+bytes.toString())
+  },hints)
+  assert.equal(await drain(),false)
+  assert.deepEqual(sent,['result second'])
+  assert.equal(await readFile(old,'utf8'),'bad header')
+  await writeFile(old,copy)
+  assert(await drain())
+  assert.deepEqual(sent,['result second','original first','original second'])
+  assert(await scanOriginals(outbox,uploads))
+  assert.deepEqual(await queuedSnapshots(outbox),[])
+})

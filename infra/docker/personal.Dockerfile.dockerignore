@@ -28,6 +28,7 @@
 !skills/**/references/*.md
 !skills/catalog.json
 !skills/definitions.mjs
+!skills/package.mjs
 !skills/common/requirements.txt
 !skills/common/wt-office
 !skills/common/workthink_office/*.py
@@ -37,6 +38,7 @@
 !infra/docker/entrypoint.sh
 !infra/docker/personal.mjs
 !infra/docker/permissions.yml
+!infra/docker/managed-models.yml
 **/node_modules/
 **/.env*
 **/.credentials.*

@@ -6,14 +6,17 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { compose, database, deployment, docker, gatewayImage, managedImage, migrate, root } from './deployment.mjs'
 import { digest, event, lockLogin, token, transaction, validLogin } from '../../platform/src/shared.mjs'
 import { RuntimeHost } from './docker.mjs'
+import { keepBeforeBuild } from './image-history.mjs'
+import { withDeploymentLock } from './deployment-lock.mjs'
 import { configureModel, restartConfiguredWorkspace } from './model-access.mjs'
 import { relayLive } from './model-relay.mjs'
 import { issueAdminFile } from '../../admin/src/operations.mjs'
 import { publishTable } from '../../admin/src/data.mjs'
-import { setBudget } from './usage.mjs'
+import { setModelScope } from './usage.mjs'
 
 export async function build() {
   for (const [file, image] of [['personal', managedImage], ['platform', gatewayImage]]) {
+    await keepBeforeBuild(image)
     await docker(['build','--tag',image,'--file','infra/docker/' + file + '.Dockerfile','.'],
       {timeout:1200000, stream:true})
   }
@@ -48,13 +51,30 @@ async function launchScheduler(cfg, pool) {
   throw new Error('调度器启动超时，请检查本机部署目录下的 scheduler.log。')
 }
 
-export async function up(cfg, rebuild) {
+// A model switch or operator startup must not race an independent
+// maintenance child. The session's shared lock also drains after a crash.
+async function beginChange(pool) {
+  const db=await pool.connect()
+  try {
+    const {rows:[lock]}=await db.query('SELECT pg_try_advisory_lock_shared(803411) AS owned')
+    if(!lock.owned) throw Error('维护操作进行中，请稍后重试。')
+    return ()=>db.release(true)
+  } catch(error) {db.release(true);throw error}
+}
+
+export function up(cfg,rebuild) {
+  return withDeploymentLock(cfg,()=>startDeployment(cfg,rebuild))
+}
+
+async function startDeployment(cfg, rebuild) {
   if (existsSync(join(cfg.state,'restore-in-progress'))) throw Error('此部署尚未完整恢复，已阻止启动。')
   if (rebuild) await build()
   const start = ['up','-d','--no-build','--wait','--wait-timeout','90']
   await compose(cfg, [...start,'db'], {timeout:130000})
   const pool = await database(cfg)
+  let release
   try {
+    release=await beginChange(pool)
     await migrate(pool,cfg)
     await compose(cfg, [...start,'gateway'], {timeout:130000})
     // A healthy process inside Docker does not by itself prove that the
@@ -62,7 +82,7 @@ export async function up(cfg, rebuild) {
     await waitForEntry(cfg)
     await launchScheduler(cfg,pool)
     console.log('workthink 平台入口', cfg.origin)
-  } finally { await pool.end() }
+  } finally {release?.();await pool.end()}
 }
 
 async function waitForEntry(cfg) {
@@ -77,14 +97,30 @@ async function waitForEntry(cfg) {
   throw new Error('容器已启动，但本机无法连接平台入口。请检查网关网络与端口绑定。')
 }
 
-export async function invite(pool, login) {
+export async function invite(pool, login, previous) {
   if (!validLogin(login)) throw new Error('账号由 1 至 32 位小写字母、数字、下划线或连字符组成，以字母或数字开头。')
   const value = token()
-  const result = await pool.query(`INSERT INTO invitations (login,token_hash,expires_at)
-    SELECT $1,$2, now()+interval '24 hours' WHERE NOT EXISTS(SELECT 1 FROM employees WHERE login=$1)
-    ON CONFLICT (login) DO UPDATE SET token_hash=excluded.token_hash, expires_at=excluded.expires_at`,
-  [login,digest(value)])
-  if (!result.rowCount) throw new Error('账号已启用。')
+  await transaction(pool,async db=>{
+    await lockLogin(db,login)
+    // Only an explicit resend of a still-current invitation can carry
+    // organizational access. An expired ticket is always a fresh invite.
+    const result=previous
+      ? await db.query(`UPDATE invitations SET token_hash=$2,expires_at=clock_timestamp()+interval '24 hours'
+          WHERE login=$1 AND date_trunc('milliseconds',expires_at)=$3 AND expires_at>clock_timestamp()
+          AND department IS NOT DISTINCT FROM $4
+          AND (SELECT groups FROM invitation_presets WHERE login=$1)=$5::jsonb RETURNING department`,
+        [login,digest(value),previous.expires_at,previous.department,JSON.stringify(previous.groups??[])])
+      : await db.query(`INSERT INTO invitations (login,token_hash,expires_at)
+          SELECT $1,$2,clock_timestamp()+interval '24 hours' WHERE NOT EXISTS(SELECT 1 FROM employees WHERE login=$1)
+          ON CONFLICT(login) DO UPDATE SET token_hash=excluded.token_hash,expires_at=excluded.expires_at,
+            department=NULL,preset_groups='{}'
+          WHERE invitations.expires_at<=clock_timestamp()
+            OR (invitations.department IS NULL AND cardinality(invitations.preset_groups)=0) RETURNING department`,
+        [login,digest(value)])
+    if (!result.rowCount) throw new Error('账号已启用或邀请包含部门、用户组或已失效，请在管理后台刷新后核对。')
+    await db.query(`INSERT INTO activity(kind,actor,resource,source,outcome)
+      VALUES ('invitation_issued','admin',$1,$2,'success')`,[login,result.rows[0].department])
+  })
   return value
 }
 
@@ -118,7 +154,14 @@ export async function setEnabled(pool, login, enabled) {
 }
 
 async function stopScheduler(pool) {
-  await pool.query('UPDATE scheduler_state SET requested=false')
+  await transaction(pool,async db=>{
+    await db.query('SELECT 1 FROM scheduler_state FOR UPDATE')
+    // Upgrades may stop a deployment whose schema predates maintenance.
+    if((await db.query("SELECT to_regclass('public.maintenance_runs') IS NOT NULL AS journal")).rows[0].journal &&
+       (await db.query('SELECT 1 FROM maintenance_runs WHERE finished_at IS NULL')).rowCount)
+      throw Error('备份或恢复尚未结束，请在系统设置核对进度后重试。')
+    await db.query('UPDATE scheduler_state SET requested=false')
+  })
   const timeout = Date.now() + 130000
   for (;;) {
     // An advisory lock disappears even if the old process crashed and left
@@ -139,7 +182,16 @@ export async function stopStack(cfg, pool) {
     WHERE state IN ('queued','starting','ready') OR failure IN ('runtime_check','disabled')`)
 }
 
-async function main([action, arg, source, option]) {
+function main(args) {
+  if(['up','stop','restart-scheduler','publish-data','invite','model','model-scope','disable','enable'].includes(args[0])) {
+    const project='wt-'+(process.env.WORKTHINK_STACK||'dev')
+    return withDeploymentLock({project},()=>run(args))
+  }
+  return run(args)
+}
+
+async function run([action, arg, source, option]) {
+  if (action === 'budget') throw Error('已停止按金额设置预算。请用 model-scope 设置模型范围或暂停调用。')
   if (action === 'build') return build()
   if (['upgrade','rollback','check-upgrade'].includes(action)) {
     const {upgrade,rollback,preflightUpgrade}=await import('./upgrade.mjs')
@@ -165,9 +217,9 @@ async function main([action, arg, source, option]) {
     }
     return
   }
-  if (!['up','status','invite','disable','enable','restart-scheduler','model','stop','admin','budget','publish-data'].includes(action)) {
+  if (!['up','status','invite','disable','enable','restart-scheduler','model','stop','admin','model-scope','publish-data'].includes(action)) {
     console.log('npm run platform -- publish-data <JSON 文件> [要替换的当前版本号]')
-    console.log('npm run platform -- admin | budget <账号> <每月元数|off> [all|flash|pro]')
+    console.log('npm run platform -- admin | model-scope <账号> <all|flash|pro> <active|paused>')
     console.log('npm run platform -- backup | verify-backup <编号> | restore <编号> <新部署名> <端口>')
     console.log('npm run platform -- check-upgrade | upgrade | rollback <升级备份编号>')
     console.log('npm run platform -- build | up [--no-build] | status | invite <账号> | disable <账号> | enable <账号> | model <账号> local-dsh|platform|off [--restart] | restart-scheduler | stop')
@@ -176,7 +228,9 @@ async function main([action, arg, source, option]) {
   const cfg = deployment(process.env, action === 'up')
   if (action === 'up') return up(cfg, arg !== '--no-build')
   const pool = await database(cfg)
+  let release
   try {
+    if(['publish-data','invite','model','model-scope','disable','enable'].includes(action)) release=await beginChange(pool)
     if(action==='publish-data') {
       if(!arg||option) throw Error('请指定 JSON 文件。替换时还需提供当前版本号。')
       const saved=await publishTable(pool,arg,source)
@@ -188,10 +242,10 @@ async function main([action, arg, source, option]) {
       console.log('管理入口文件仅供本机管理员使用，15 分钟有效',await issueAdminFile(cfg,pool))
       return
     }
-    if (action==='budget') {
-      if(source!=='off' && !/^\d{1,7}(?:\.\d{1,2})?$/.test(source??'')) throw Error('请输入金额或 off。')
-      await setBudget(pool,arg,source==='off'?null:Math.round(Number(source)*100),option??'all')
-      console.log('模型范围和预算已更新。')
+    if (action==='model-scope') {
+      if(!['active','paused'].includes(option)) throw Error('请选择 active 或 paused。')
+      await setModelScope(pool,arg,source,option==='paused')
+      console.log('模型范围已更新。')
       return
     }
     if (action === 'model') {
@@ -203,12 +257,12 @@ async function main([action, arg, source, option]) {
         await launchScheduler(cfg,pool)
         if (!await relayLive(cfg)) throw new Error('模型代理未能监听，请检查调度器日志。')
       }
-      console.log(source==='off' ? '已撤销模型授权。' : '已设置工作区专属的模型授权。')
+      console.log(source==='off' ? '已撤销个人模型直授，保留其他授权来源。' : '已设置工作区专属的模型授权。')
       if (row && option==='--restart') {
         if (!await workerLive(pool)) throw new Error('调度器不在线，未重启工作区。')
         await restartConfiguredWorkspace(cfg,pool,row)
         console.log('个人工作区已恢复，请从统一入口重新进入。')
-      } else if (row) console.log('请保存工作，重新启动该个人容器使配置生效。')
+      } else if (row) console.log('新版在线工作区将自动同步，旧版静态镜像需保存工作后重启。')
       return
     }
     if (action === 'restart-scheduler') {
@@ -230,7 +284,7 @@ async function main([action, arg, source, option]) {
       await setEnabled(pool, arg, action === 'enable')
       console.log('账号状态已更新。')
     }
-  } finally { await pool.end() }
+  } finally {release?.();await pool.end()}
   if (action === 'stop') {
     await compose(cfg, ['stop'])
     console.log('平台已停止，个人卷和数据库已保留。')

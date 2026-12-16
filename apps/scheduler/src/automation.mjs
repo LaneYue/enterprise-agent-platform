@@ -8,7 +8,7 @@ export async function wakeScheduled(pool) {
       SELECT w.id FROM workspaces w JOIN employees e ON e.id=w.owner_id
       WHERE e.enabled AND w.volume_registered AND w.provisioned
         AND (w.state='stopped' OR (w.state='failed' AND w.automation_key=w.last_wake_key
-          AND w.failure IN ('docker_timeout','docker_failed','start_failed','startup_timeout','gateway_missing')
+          AND w.failure IN ('docker_timeout','docker_failed','network_capacity','network_config','start_failed','startup_timeout','gateway_missing')
           AND w.updated_at<=now()-interval '30 seconds'))
         AND w.automation_at<=now()+interval '60 seconds' AND w.automation_key IS NOT NULL
         AND (w.sleep_until IS NULL OR w.sleep_until<=now()) AND (SELECT requested FROM scheduler_state)

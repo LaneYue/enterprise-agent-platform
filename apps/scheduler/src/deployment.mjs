@@ -4,13 +4,16 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
+import { networkError } from './network-pool.mjs'
 import { transaction } from '../../platform/src/shared.mjs'
+import { importPersonalModels } from './personal-models.mjs'
 
 export const root = fileURLToPath(new URL('../../../', import.meta.url))
 // Versioned tags let us build a release alongside the previous pilot.
-export const managedImage = 'workthink-managed:stage3.1'
-export const gatewayImage = 'workthink-control:stage3.1'
-const schema = readFileSync(new URL('../../platform/src/schema.sql', import.meta.url), 'utf8')
+export const managedImage = 'workthink-managed:v0.1.0'
+export const gatewayImage = 'workthink-control:v0.1.0'
+const schema = ['schema','admin','mcp','groups','onboarding','maintenance'].map(name=>
+  readFileSync(new URL('../../platform/src/'+name+'.sql',import.meta.url),'utf8')).join('\n')
 const secret = () => randomBytes(32).toString('hex')
 const keyNames = ['dbOwner', 'dbWeb', 'userKey', 'adminKey']
 
@@ -51,7 +54,7 @@ export function docker(args, { env = process.env, timeout = 45000, input, stream
       // Raw docker errors may contain arguments or environment values.
       const missing = /no such (object|volume|container|network|image)|(?:network|volume) \S+ not found/i.test(stderr)
       const failure = new Error('Docker ' + args[0] + ' 操作失败。')
-      failure.code = missing ? 'not_found' : 'docker_failed'
+      failure.code = networkError(args,stderr) ?? (missing ? 'not_found' : 'docker_failed')
       if (error.killed) failure.code = 'docker_timeout'
       reject(failure)
     })
@@ -90,5 +93,6 @@ export async function migrate(pool, cfg) {
       await db.query("CREATE ROLE wt_web LOGIN PASSWORD '" + cfg.dbWeb + "'")
     }
     await db.query(schema)
+    await importPersonalModels(db,cfg)
   })
 }

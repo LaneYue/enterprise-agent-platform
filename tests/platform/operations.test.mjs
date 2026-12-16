@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { Readable } from 'node:stream'
 import { test } from 'node:test'
 import { byteRange, validMeta } from '../../apps/platform/src/files.mjs'
-import { UsageTap,isPeak,estimate,modelFamily } from '../../apps/scheduler/src/usage.mjs'
+import { UsageTap,modelFamily } from '../../apps/scheduler/src/usage.mjs'
 import { idleMinutes,onlyRuntime } from '../../apps/scheduler/src/idle.mjs'
 import { modelRelay } from '../../apps/scheduler/src/model-relay.mjs'
 import { changePolicy } from '../../apps/admin/src/operations.mjs'
@@ -33,21 +33,13 @@ test('a nonstreaming response accounts for cached and ordinary input separately'
   const data={type:'message',usage:{input_tokens:92,cache_creation_input_tokens:8,cache_read_input_tokens:300,output_tokens:70}}
   const result=await streamed([Buffer.from(JSON.stringify(data))],false)
   assert.deepEqual(result,{input:100,cached:300,output:70})
-  assert.equal(estimate('flash',false,result),38600)
-  assert.equal(estimate('flash',true,result),77200)
-  assert.equal(estimate('pro',false,result),144000)
   assert.equal(modelFamily('deepseek-flash'),'flash')
   assert.equal(modelFamily('deepseek-v4-pro'),'pro')
   assert.equal(modelFamily('unknown'),undefined)
 })
-test('peak rate windows and office idle schedule use the deployment time zone',()=>{
+test('office idle schedule uses the deployment time zone',()=>{
   const p={idle_minutes:120,after_hours_minutes:30,zone:'Asia/Shanghai'}
   const at=utc=>new Date('2026-12-14T'+utc+':00Z')
-  assert.equal(isPeak(at('01:00')),true)
-  assert.equal(isPeak(at('04:00')),false)
-  assert.equal(isPeak(at('06:00')),true)
-  assert.equal(isPeak(at('10:00')),false)
-  assert.equal(isPeak(new Date('2026-12-13T02:00:00Z')),false)
   assert.equal(idleMinutes(p,at('01:00')),120)
   assert.equal(idleMinutes(p,at('10:00')),30)
   assert.equal(idleMinutes(p,at('06:00'),true),5)

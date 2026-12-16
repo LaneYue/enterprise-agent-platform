@@ -5,7 +5,8 @@ import { chromium } from 'playwright-core'
 import { token } from '../../apps/platform/src/shared.mjs'
 import { database,docker } from '../../apps/scheduler/src/deployment.mjs'
 import { inspect } from '../../apps/scheduler/src/docker.mjs'
-import { configureModel } from '../../apps/scheduler/src/model-access.mjs'
+import { configureModel,restartConfiguredWorkspace } from '../../apps/scheduler/src/model-access.mjs'
+import { replacePersonalModels } from '../../apps/scheduler/src/personal-models.mjs'
 import { grantFile,relayLive } from '../../apps/scheduler/src/model-relay.mjs'
 import { upgrade,rollback,preflightUpgrade } from '../../apps/scheduler/src/upgrade.mjs'
 import { employee } from './employee.mjs'
@@ -48,7 +49,34 @@ await withLab(async lab=>{
     await rollback(cfg,id)
     const previous=await inspectOnline()
     assert.equal(previous.container_id,current.container_id)
+    assert(previous.generation>current.generation)
     await docker(['exec',previous.container_id,'test','-e','/home/workthink/post-upgrade-test'])
     console.log('Verified backup, upgrade and rollback with preserved session, model grant and before/after files')
+
+    // Rollback reuses the Docker ID. An older operation must not touch the
+    // grant file, profile or running process of this later generation.
+    const db=await database(cfg)
+    try {
+      const stale={...previous,generation:current.generation}
+      await assert.rejects(replacePersonalModels(cfg,db,stale,null,{
+        source:'platform',publish:async()=>assert.fail('Stale grant attempted to publish'),
+      }),{status:409})
+      const script=await readFile(new URL('../../apps/scheduler/src/model-profile.mjs',import.meta.url),'utf8')
+      await assert.rejects(docker(['exec','-i',previous.container_id,'node','--input-type=module','-e',script],
+        {input:JSON.stringify({access:'stale',live:true,expected:{id:stale.id,generation:stale.generation}})}),
+      {code:'docker_failed'})
+      await assert.rejects(restartConfiguredWorkspace(cfg,db,stale),{status:409})
+      const {rows:[sample]}=await db.query(`INSERT INTO model_usage(owner_id,workspace_id,generation,model,outcome)
+        VALUES($1,$2,$3,'synthetic','pending') RETURNING id`,[previous.owner_id,previous.id,previous.generation])
+      await assert.rejects(restartConfiguredWorkspace(cfg,db,previous),{status:409})
+      const stillRunning=await inspect('container',previous.container_id)
+      assert(stillRunning.State.Running)
+      assert.equal(stillRunning.State.StartedAt,previous.started_at)
+      await db.query("UPDATE model_usage SET outcome='incomplete',completed_at=now() WHERE id=$1",[sample.id])
+      await restartConfiguredWorkspace(cfg,db,previous)
+      const fresh=(await db.query('SELECT state,generation FROM workspaces WHERE id=$1',[previous.id])).rows[0]
+      assert.deepEqual(fresh,{state:'ready',generation:previous.generation+1})
+      console.log('Reused ID retained its running generation on stale and busy requests. Idle restart claimed exactly one generation.')
+    } finally {await db.end()}
   } finally {await browser.close()}
 })

@@ -55,36 +55,45 @@ async function exportData(view,exec) {
   }
 }
 
-export function registerDataBridge(ctx,signal) {
+async function discoverTools(signal) {
+  return withDataClient(await intake(),signal,client=>client.listTools())
+}
+
+export function registerDataBridge(ctx,signal,discover=discoverTools) {
   const registered=new Map()
   const remove=name=>{registered.get(name)?.();registered.delete(name)}
   signal.addEventListener('abort',()=>{for(const key of registered.keys())remove(key)},{once:true})
   return async keys=>{
     for(const key of registered.keys()) if(!keys.includes(key)) remove(key)
     if(!keys.some(key=>!registered.has(key))) return
-    const {tools}=await withDataClient(await intake(),signal,client=>client.listTools())
+    const {tools}=await discover(signal)
     for(const tool of tools) {
-      const version=tool.inputSchema.properties.revision.const
-      const key=tool.name+'@'+version
+      // External aliases include a service and catalog revision. They cannot
+      // collide with the [a-z][a-z0-9_]* names of local table snapshots.
+      const remote=tool.name.startsWith('x-')
+      const version=remote?null:tool.inputSchema.properties.revision.const
+      const key=remote?keys.find(id=>id.startsWith(tool.name+'@')):tool.name+'@'+version
       if(signal.aborted || !keys.includes(key) || registered.has(key)) continue
       const definition=createMcpToolDefinition(ctx,{
         name:'mcp__workthink__'+tool.name,rawName:tool.name,description:tool.description,inputSchema:tool.inputSchema,
         async call(args,exec) {
-          if(args.revision!==version) return failure('请选择当前授权的数据版本。')
+          if(!remote&&args.revision!==version) return failure('请选择当前授权的数据版本。')
           try {
             const response=await withDataClient(await intake(),exec.signal,client=>
               client.callTool({name:tool.name,arguments:args},{signal:exec.signal}))
-            if(response.isError) return response
+            if(remote||response.isError) return response
             const view=response.structuredContent
             if(view.name!==tool.name||view.revision!==version) return failure('数据版本已变更。')
             return await exportData(view,exec)
           } catch(error) {
             if(exec.signal?.aborted) throw error
-            return failure('暂时无法取得数据，请核对授权、版本和工作区可用空间。')
+            return failure(remote?'暂时无法使用该工具，请检查授权或稍后重试。':'暂时无法取得数据，请核对授权、版本和工作区可用空间。')
           }
         },
       })
-      registered.set(key,ctx.tools.register(definition))
+      // A personal extension can occupy one name. Leave that registration
+      // intact, publish the rest and retry missing entries on the next poll.
+      try { registered.set(key,ctx.tools.register(definition)) } catch { continue }
     }
   }
 }

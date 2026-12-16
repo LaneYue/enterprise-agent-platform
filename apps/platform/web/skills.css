@@ -41,6 +41,9 @@ dialog[data-workthink-skills] .wt-summary span{font-size:13px;display:-webkit-bo
 dialog[data-workthink-skills] small{font-size:12px;color:var(--muted);display:block;overflow-wrap:anywhere}
 dialog[data-workthink-skills] .wt-use{margin-left:auto}
 dialog[data-workthink-skills] .wt-actions{flex-wrap:wrap;gap:6px}
+dialog[data-workthink-skills] .wt-library-top{flex-wrap:wrap;gap:6px}
+dialog[data-workthink-skills] .wt-library-top input{flex:1 1 150px}
+dialog[data-workthink-skills] details small{margin:5px 0}
 dialog[data-workthink-skills] .wt-actions button{font-size:13px;padding:6px 9px}
 dialog[data-workthink-skills] .wt-notice:not(:empty){padding:0 24px 14px;font-size:13px}
 dialog[data-workthink-skills] .wt-empty{padding:36px 8px;justify-content:center;color:var(--muted)}
@@ -52,6 +55,8 @@ dialog[data-workthink-skills] summary{cursor:pointer;margin:16px 0}
 dialog[data-workthink-skills] details{margin-top:16px;border-top:1px solid var(--line)}
 dialog[data-workthink-skills] :is(small,label)+.wt-line{margin-top:16px;justify-content:flex-end}
 @media(max-width:520px){
+  dialog[data-workthink-skills] .wt-library-top input{flex-basis:100%}
+  dialog[data-workthink-skills] .wt-library-top button{flex:1}
   dialog[data-workthink-skills] :is(.wt-main,.wt-notice),dialog[data-workthink-skills]>.wt-line{padding-inline:16px}
   dialog[data-workthink-skills] .wt-line{gap:6px}
   dialog[data-workthink-skills] .wt-tabs button{min-height:36px;padding-inline:6px}

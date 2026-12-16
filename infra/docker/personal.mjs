@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
 import { initProfile, settings } from '../../dsh/scripts/runtime.mjs'
 import { startWeb } from '../../dsh/scripts/start.mjs'
@@ -14,4 +15,23 @@ const addresses = Object.values(networkInterfaces()).flat().filter(n => !n.inter
 if (addresses.length !== 1) throw new Error('个人容器需要一个独立的 IPv4 网络。')
 const config = { ...settings(), personal: true, host: addresses[0].address }
 initProfile(config)
+// Only hot-reloadable images use this overlay. Strip the legacy static
+// section from a temporary copy, including the high-precedence default:
+// otherwise DSH cannot save a changed default for a migrated employee.
+if(process.env.WORKTHINK_MANAGED==='1'){
+  const port=Number(process.env.WORKTHINK_RELAY_PORT)
+  if(!Number.isInteger(port)||port<1024||port>65535)throw Error('模型中继端口无效。')
+  const input=join(config.home,'profiles/web/workthink-local.yml')
+  const text=readFileSync(input,'utf8')
+  const marker='# workthink managed model begin\n'
+  const at=text.indexOf(marker)
+  if(at!==-1&&(text.lastIndexOf(marker)!==at||!text.endsWith('# workthink managed model end\n')))
+    throw Error('原模型配置段不完整，个人配置保持不变。')
+  const base=at<0?text:text.slice(0,at)
+  const generated=join(mkdtempSync('/tmp/workthink-runtime-'),'personal.yml')
+  const adapters=readFileSync(new URL('./managed-models.yml',import.meta.url),'utf8')
+    .replace('{RELAY_PORT}',String(port))
+  writeFileSync(generated,base.trimEnd()+'\n'+adapters,{flag:'wx',mode:0o600})
+  config.localOverlay=generated
+}
 await startWeb(config)

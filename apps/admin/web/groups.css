@@ -1,0 +1,40 @@
+.org{margin-top:28px;min-width:0}
+.org-tabs,.org-line{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.org-tabs{border-bottom:1px solid var(--line);margin-bottom:20px}
+.org-tabs button{border-radius:0;margin-bottom:-1px;border-bottom:2px solid transparent;padding:8px 12px}
+.org-tabs button[aria-pressed=true]{color:var(--ink);border-bottom-color:currentColor;font-weight:600}
+.org-line{margin:14px 0}
+.org-line>:first-child{margin-right:auto}
+.org-line select{max-width:100%;min-width:0}
+.org p{color:var(--muted);font-size:13px;margin:12px 0;overflow-wrap:anywhere}
+.org p.danger-text{color:var(--danger)}
+.org .org-empty{padding:42px 12px;background:var(--side);border-radius:12px;text-align:center}
+.org td{white-space:normal;overflow-wrap:anywhere}
+.org td:first-child{max-width:36ch}
+.org td .actions{flex-wrap:wrap}
+.org-choice{display:flex;align-items:center;gap:12px;cursor:pointer}
+.org-choice:has(input:disabled){color:var(--muted);cursor:default}
+.org-choice input{width:16px;height:16px;min-height:0;accent-color:var(--link);flex-shrink:0}
+.org-members{max-height:32dvh}
+#fields .org-line{margin:0}
+#fields .org-preview{max-height:55dvh;overflow:auto;display:grid;gap:6px}
+.org-preview>div{border-top:1px solid var(--line);margin-top:6px;padding-top:12px}
+@media(max-width:680px){
+  .org-tabs{gap:3px}
+  .org-tabs button{padding:8px}
+  .org-line select:first-child{width:100%}
+  .org-line small{margin-left:auto}
+  .org td:first-child{max-width:none}
+  .org td>div:not(.actions){max-width:100%}
+  .org td::before{flex-shrink:0;margin-right:12px}
+  .org .actions{gap:5px}
+  .org .actions button.text{padding-inline:6px;font-size:12px}
+}
+
+.org-default:not([hidden]){margin:14px 0;padding:14px 16px;border-radius:12px;background:var(--side)}
+.org-default select{margin:0 0 0 16px;max-width:100%}
+.org-default p{margin-bottom:0}
+.org-facts{display:flex;gap:16px 32px;flex-wrap:wrap;padding:16px 0;border-block:1px solid var(--line)}
+.org-facts>div{min-width:8em;overflow-wrap:anywhere}
+.org-facts small{display:block;margin-top:5px;color:var(--muted)}
+@media(max-width:680px){.org-default select{display:block;margin:8px 0 0;width:100%}}

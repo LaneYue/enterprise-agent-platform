@@ -1,0 +1,43 @@
+// Synthetic personal model. Learn tool aliases only from DSH's advertised
+// catalog, then request the two independently authorized upstream services.
+import { LlmAdapter } from '@deepseek-ai/dsh-llm'
+
+function* call(name,id) {
+  const args=JSON.stringify({period:'2026-12'})
+  yield {type:'block-start',index:0,blockType:'tool-call'}
+  yield {type:'tool-call-delta',index:0,id,name,argumentsDelta:args}
+  yield {type:'block-end',index:0,block:{type:'tool-call',id,name,arguments:args}}
+  yield {type:'finish',reason:{kind:'tool-calls'}}
+}
+export const inject=['llm']
+export function apply(ctx) {
+  ctx.llm.registerAdapter(['test-plan'],new class extends LlmAdapter {
+    async listModels(provider){return [{provider,id:'local',name:'MCP 验收'}]}
+    async *stream({purpose,messages,tools=[]}) {
+      const prompt=JSON.stringify(messages.findLast(message=>message.role==='user'))
+      const find=service=>tools.find(tool=>tool.name.startsWith('mcp__workthink__x-'+service+'-sales-'))
+      const result=id=>messages.findLast(message=>message.role==='tool'&&message.toolCallId===id)
+      let text='测试会话已打开。'
+      if(!purpose && prompt.includes('MCP-WAKE')) {
+        const east=find('east')
+        if(!find('west') && east && !result('wake-east')) return yield* call(east.name,'wake-east')
+        text=!find('west') && /合成净额为 120 元/.test(JSON.stringify(result('wake-east')))?
+          '本次定时核对仅可读取东区，净额 120 元。':'定时核对未取得正确授权。'
+      } else if(!purpose && prompt.includes('MCP-CHECK')) {
+        for(const service of ['east','west']) {
+          const tool=find(service)
+          if(tool && !result(service)) return yield* call(tool.name,service)
+        }
+        const value=id=>/合成净额为 (\d+) 元/.exec(JSON.stringify(result(id)))?.[1]
+        const east=value('east'),west=value('west')
+        text=east&&west?'东区 '+east+' 元，西区 '+west+' 元。':'未发现两项工具或数据缺失。'
+      } else if(!purpose && prompt.includes('MCP-OFFLINE')) {
+        text='其他会话功能正常。'
+      }
+      yield {type:'block-start',index:0,blockType:'text'}
+      yield {type:'text-delta',index:0,text}
+      yield {type:'block-end',index:0,block:{type:'text',text}}
+      yield {type:'finish',reason:{kind:'stop'}}
+    }
+  })
+}

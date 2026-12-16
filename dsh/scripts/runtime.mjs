@@ -136,7 +136,7 @@ export function patchFiles(options) {
   const dir = checkProfile(options)
   const overlay = options.existing
     ? join(project, 'plugins/office-ui/cordis.patch.yml')
-    : join(dir, 'workthink-local.yml')
+    : options.localOverlay ?? join(dir, 'workthink-local.yml')
   const files = [overlay]
   if (options.personal) {
     if (options.existing) throw new Error('个人容器不能沿用共享 Web 数据。')

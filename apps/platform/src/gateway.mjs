@@ -1,7 +1,7 @@
 import { request } from 'node:http'
 import { isIPv4 } from 'node:net'
 import { pipeline } from 'node:stream'
-import { derive } from './shared.mjs'
+import { internalPassword } from './internal-login.mjs'
 import { HttpError, activeSessions } from './store.mjs'
 
 // Validate both sides independently. Never turn a browser Host, URL, cookie
@@ -31,7 +31,7 @@ export function forwardedHeaders(headers, address, cookie, upgrade = false) {
   if (headers.origin) result.origin = 'http://' + host
   for (const name of ['accept','accept-language','content-type','content-length','range','if-range',
     'if-match','if-none-match','if-modified-since','content-encoding','user-agent','sec-fetch-site',
-    'sec-fetch-mode','sec-fetch-dest','x-workthink-office']) {
+    'sec-fetch-mode','sec-fetch-dest','x-workthink-office','x-workthink-package']) {
     if (headers[name] !== undefined) result[name] = headers[name]
   }
   if (upgrade) {
@@ -64,7 +64,7 @@ async function signIn(row, key) {
   })
   const login = await call('/api/auth/login', {
     method:'POST', headers:{origin, 'content-type':'application/json'},
-    body:JSON.stringify({username:row.login,password:derive(key, 'employee', row.id)}),
+    body:JSON.stringify({username:row.login,password:internalPassword(key,row)}),
   })
   const cookie = login.headers.getSetCookie().find(c => c.startsWith('dsh_session='))?.split(';')[0]
   await login.body?.cancel()

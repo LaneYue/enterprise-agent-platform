@@ -6,32 +6,38 @@ import { mkdtemp, writeFile, rm, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { digest, token } from '../../apps/platform/src/shared.mjs'
-import { authorizeModel, grantFile, modelRelay, readModelKey, relayPort, reserveRelayPort, startRelay } from '../../apps/scheduler/src/model-relay.mjs'
+import { authorizeModel, workspaceModelAccess, grantFile, modelRelay, readModelKey, relayPort, reserveRelayPort, startRelay } from '../../apps/scheduler/src/model-relay.mjs'
 
 async function lab(t) {
   const state = await mkdtemp(join(tmpdir(),'workthink-model-'))
   t.after(()=>rm(state,{recursive:true}))
-  return {state,port:3090}
+  return {state,port:3090,adminKey:token()}
 }
 
 test('only a valid, enabled, matching employee, workspace and volume may use a model grant',async t=>{
   const cfg=await lab(t)
   const id=randomUUID(), owner=randomUUID(), volume=randomUUID()
-  const secret=token(), access='wt_'+id+'_'+token()
+  const secret=token(), hash=digest(token())
+  const row={id,owner_id:owner,volume_id:volume,generation:1}
+  const access=workspaceModelAccess(cfg,row,hash)
   const grant=grantFile(cfg,id)
   let enabled=true
   const pool={async query(sql,values){
     assert.match(sql,/e.enabled AND w.state='ready'/)
     assert.deepEqual(values,[id,owner,volume])
-    return {rowCount:Number(enabled)}
+    return {rowCount:Number(enabled),rows:enabled?[row]:[]}
   }}
   assert.equal(await startRelay(cfg,pool),undefined)
   assert.equal(await authorizeModel(cfg,pool,access),undefined)
-  await writeFile(grant,JSON.stringify({hash:digest(access),source:'platform',owner,volume}))
+  await writeFile(grant,JSON.stringify({hash,source:'platform',owner,volume}))
   await writeFile(join(cfg.state,'.credentials.yaml'),'version: 1\nrefs:\n  DEEPSEEK_API_KEY: "'+secret+'"\n')
   assert(await authorizeModel(cfg,pool,access)===secret)
   assert.equal(await authorizeModel(cfg,pool,access.replace(id,randomUUID())),undefined)
   assert.equal(await authorizeModel(cfg,pool,'wt_'+id+'_'+token()),undefined)
+  row.generation++
+  assert.equal(await authorizeModel(cfg,pool,access),undefined)
+  assert(await authorizeModel(cfg,pool,workspaceModelAccess(cfg,row,hash))===secret)
+  row.generation--
   enabled=false
   assert.equal(await authorizeModel(cfg,pool,access),undefined)
   enabled=true

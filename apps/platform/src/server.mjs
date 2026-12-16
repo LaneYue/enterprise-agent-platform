@@ -5,7 +5,7 @@ import pg from 'pg'
 import { activate, login, revoke, session, status, ensure, issueTicket, redeem, HttpError } from './store.mjs'
 import { Gateway, allowedPath } from './gateway.mjs'
 import { internalServer, listFiles, serveFile, touch, transfer } from './files.mjs'
-import { library, modifySkill } from './skills.mjs'
+import { library, modifySkill, personalNameTaken } from './skills.mjs'
 import { InvalidSkill } from '../../../skills/definitions.mjs'
 
 const asset = file => readFileSync(new URL(file, import.meta.url), 'utf8')
@@ -123,6 +123,14 @@ export function platform(pool, {port,key}) {
   const portalName = 'wt_portal_' + port
   const workspaceName = 'wt_space_' + port
   const authenticate = throttle()
+  // The two catalogs use separate stores. A package installation and a
+  // single-file save for one workspace cannot both pass a stale check.
+  const changingSkills=new Set()
+  async function changeSkills(row,operation) {
+    if(changingSkills.has(row.id)) throw new HttpError(409,'技能库正在更新，请稍后重试。')
+    changingSkills.add(row.id)
+    try {return await operation()} finally {changingSkills.delete(row.id)}
+  }
 
   async function handle(req,res) {
     res.setHeader('cache-control','no-store')
@@ -133,8 +141,10 @@ export function platform(pool, {port,key}) {
     const path = url.pathname
     const method = req.method
     if (path === '/healthz' && method === 'GET') {
-      await pool.query('SELECT singleton FROM scheduler_state')
-      return send(res,200,{ok:true})
+      const {rows:[state]}=await pool.query('SELECT maintenance_id IS NOT NULL AS paused FROM scheduler_state')
+      // A healthy gateway can still have live proxied sessions. Confirm
+      // their drain only while the employee ingress gate is closed.
+      return send(res,200,state?.paused?{ok:true,paused:gateway.entries.size===0}:{ok:true})
     }
     if (req.headers.host === 'localhost:' + port && method === 'GET') return redirect(res,origin + '/')
     const {portal,workspace} = destination(req.headers.host,port)
@@ -255,10 +265,22 @@ export function platform(pool, {port,key}) {
       return send(res,200,{...await listFiles(pool,current.owner_id,Number(url.searchParams.get('offset')||0)),
         pending:current.archive_pending,error:current.archive_error})
     }
+    if(path==='/workthink/skill-packages') {
+      if(method!=='POST'||req.headers['x-workthink-package']!=='1') throw new HttpError(403,'请从技能库操作。')
+      return changeSkills(current,async()=>{
+        await transfer(pool,current,res)
+        await gateway.forward(current,req,res)
+        // forward() starts the proxy. The install ends at the reply.
+        if(!res.destroyed&&!res.writableEnded) await new Promise(resolve=>res.once('close',resolve))
+      })
+    }
     if (path==='/platform/skills' && (method==='GET' || method==='POST')) {
       await touch(pool,current)
       if (method==='GET') return send(res,200,await library(pool,current,url.searchParams.get('history')))
-      return send(res,200,await modifySkill(pool,current,await read(req,'application/json',65536)))
+      const body=await read(req,'application/json',65536)
+      const saved=await changeSkills(current,()=>modifySkill(pool,current,body,
+        (name,sessionId)=>personalNameTaken(gateway,current,name,sessionId)))
+      return send(res,200,saved)
     }
     if (method==='GET' || method==='HEAD') {
       const download=/^\/platform\/files\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.exec(path)

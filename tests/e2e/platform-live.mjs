@@ -5,7 +5,6 @@ import { unzipSync, strFromU8 } from 'fflate'
 import { chromium } from 'playwright-core'
 import { configureModel, restartConfiguredWorkspace } from '../../apps/scheduler/src/model-access.mjs'
 import { reserveRelayPort, relayLive } from '../../apps/scheduler/src/model-relay.mjs'
-import { setBudget } from '../../apps/scheduler/src/usage.mjs'
 import { withLab, until } from './platform-lab.mjs'
 import { employee,sendSheet } from './employee.mjs'
 import { workbook } from '../office/fixtures.mjs'
@@ -44,7 +43,6 @@ async function run(lab,browser,[name,marker,...numbers]) {
   const {cfg,pool,row}=lab
   const user=await employee(browser,lab,name)
   const id=(await row(name)).owner_id
-  await setBudget(pool,name,3000,'all')
   const record=await configureModel(cfg,pool,name,source)
   await restartConfiguredWorkspace(cfg,pool,record)
   const page=await user.open()
@@ -56,7 +54,7 @@ async function run(lab,browser,[name,marker,...numbers]) {
   try {
     await until(async()=>{
       const {rows:[usage]}=await pool.query(`SELECT count(*)::int AS calls,
-        coalesce(sum(estimate),0) AS used,count(*) FILTER (WHERE outcome='pending')::int AS active,
+        count(*) FILTER (WHERE outcome='pending')::int AS active,
         max(http_status) AS status FROM model_usage WHERE owner_id=$1`,[id])
       const {rows:files}=await pool.query("SELECT kind,name FROM file_versions WHERE owner_id=$1",[id])
       if (usage.calls!==printed || files.length!==prior) {
@@ -79,7 +77,7 @@ async function run(lab,browser,[name,marker,...numbers]) {
     console.log(name,'verified all three formats, total',total)
   } finally {
     const {rows}=await pool.query(`SELECT model,outcome,count(*) AS requests,sum(input_tokens) AS input,sum(cached_tokens) AS cached,
-      sum(output_tokens) AS output,sum(estimate)/100000000.0 AS estimated_yuan FROM model_usage WHERE owner_id=$1 GROUP BY model,outcome`,[id])
+      sum(output_tokens) AS output,sum(input_tokens+cached_tokens+output_tokens) AS tokens FROM model_usage WHERE owner_id=$1 GROUP BY model,outcome`,[id])
     console.log(name,rows)
     await configureModel(cfg,pool,name,'off')
     await user.context.close()

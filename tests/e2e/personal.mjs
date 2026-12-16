@@ -4,8 +4,11 @@ import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { pythonFixture, wheel } from './fixtures.mjs'
 import { chromium } from 'playwright-core'
+import { managedImage } from '../../apps/scheduler/src/deployment.mjs'
 
 const composeFile = fileURLToPath(new URL('../../infra/docker/compose.yaml', import.meta.url))
+const overlay = process.argv.includes('--candidate')
+  ? ['-f', fileURLToPath(new URL('./personal-candidate.yaml', import.meta.url))] : []
 const suffix = randomBytes(10).toString('hex')
 const projects = new Set()
 
@@ -14,8 +17,8 @@ const projects = new Set()
 function project(person) {
   const name = 'workthink-' + person
   function run(args, input) {
-    return execFileSync('docker', ['compose', '-p', name, '-f', composeFile, ...args], {
-      env: { ...process.env, WORKTHINK_PERSON:person, WORKTHINK_HTTP_PORT:'0' },
+    return execFileSync('docker', ['compose', '-p', name, '-f', composeFile, ...overlay, ...args], {
+      env: { ...process.env, WT_CANDIDATE_IMAGE:managedImage, WORKTHINK_PERSON:person, WORKTHINK_HTTP_PORT:'0' },
       input, timeout:120000, encoding:'utf8', windowsHide:true,
     }).trim()
   }

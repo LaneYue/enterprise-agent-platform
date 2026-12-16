@@ -6,9 +6,10 @@ import { join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { invite } from '../../apps/scheduler/src/cli.mjs'
 import { configureModel, restartConfiguredWorkspace } from '../../apps/scheduler/src/model-access.mjs'
-import { authorizeModel, modelRelay, relayLive, relayPort } from '../../apps/scheduler/src/model-relay.mjs'
+import { authorizeModel, modelRelay, relayLive, reserveRelayPort, workspaceCatalog } from '../../apps/scheduler/src/model-relay.mjs'
 import { until, withLab } from './platform-lab.mjs'
 import { post } from './platform-access.mjs'
+import { setModelScope } from '../../apps/scheduler/src/usage.mjs'
 import { overdue } from './overdue.mjs'
 
 function stream(model,late) {
@@ -25,11 +26,16 @@ function stream(model,late) {
     {headers:{'content-type':'text/event-stream'}})
 }
 
+// Reserve the QA port before the scheduler. Only this in-process fake can
+// receive the synthetic official calls, including during the second boot.
+let authorize,upstream,catalog
+const relay=modelRelay(access=>authorize?.(access),(...args)=>upstream(...args),undefined,key=>catalog?.(key))
+try {
 await withLab(async ({cfg,pool,row})=>{
   const browser = await chromium.launch({channel:process.env.WORKTHINK_BROWSER || 'chrome',headless:true})
   const name='pilot-model'
   const key='test-'+randomBytes(25).toString('hex')
-  let relay, lastAccess, forwarded = 0, received = 0
+  let lastAccess, forwarded = 0, received = 0
   try {
     const user=await browser.newContext({locale:'zh-CN',baseURL:cfg.origin})
     const invitation=await invite(pool,name)
@@ -39,10 +45,12 @@ await withLab(async ({cfg,pool,row})=>{
     await until(async()=>(await row(name)).state==='ready','No personal container',90000)
     await writeFile(join(cfg.state,'.credentials.yaml'),'version: 1\nrefs:\n  DEEPSEEK_API_KEY: '+key+'\n',{flag:'wx',mode:0o600})
     const record=await configureModel(cfg,pool,name,'platform')
+    await setModelScope(pool,name,'pro',false)
     console.log('Applied scoped model configuration')
     // Only a synthetic provider, bound to this lab. Never contact a cloud service.
     const observed=[]
-    relay = modelRelay(async access=>{
+    catalog=access=>workspaceCatalog(cfg,pool,access)
+    authorize=async access=>{
       received++
       assert(access && access!==key)
       lastAccess=access
@@ -50,7 +58,8 @@ await withLab(async ({cfg,pool,row})=>{
       const authorized=await authorizeModel(cfg,pool,access)
       observed.push({state,allowed:!!authorized})
       return authorized
-    },async (url,options)=>{
+    }
+    upstream=async (url,options)=>{
       assert.equal(url,'https://api.deepseek.com/anthropic/v1/messages')
       assert(options.headers['x-api-key']===key)
       const data=[]
@@ -58,14 +67,13 @@ await withLab(async ({cfg,pool,row})=>{
       const payload=JSON.parse(Buffer.concat(data))
       assert(payload.messages.length>0)
       assert(!JSON.stringify(payload).includes(key))
+      assert.equal(payload.model,'deepseek-v4-pro')
       forwarded++
       return stream(payload.model,JSON.stringify(payload.messages).includes('CHECK-LATE-WAKE'))
-    })
-    relay.listen(await relayPort(cfg),'127.0.0.1')
-    await once(relay,'listening')
+    }
     assert(await relayLive(cfg))
-    await restartConfiguredWorkspace(cfg,pool,record)
-    assert.equal((await row(name)).container_id,record.container_id)
+    // The official adapter is enabled in the current container without restarting.
+    assert.equal((await row(name)).generation,record.generation)
     const page=await user.newPage()
     await page.goto('/')
     await page.locator('[data-workthink-name]').first().waitFor({timeout:45000})
@@ -73,6 +81,7 @@ await withLab(async ({cfg,pool,row})=>{
       const button=page.getByRole('dialog',{name:title}).getByRole('button',{name:title==='开始使用'?'关闭':'继续',exact:true})
       if(await button.waitFor({timeout:1400}).then(()=>true,()=>false)) await button.click()
     }
+    await page.getByText('DeepSeek-V4-Pro',{exact:true}).first().waitFor({timeout:15000})
     await page.locator('[data-composer-input]:visible').click()
     await page.keyboard.insertText('请回答模型是否已连接。')
     await page.getByRole('button',{name:'发送消息',exact:true}).click()
@@ -84,15 +93,32 @@ await withLab(async ({cfg,pool,row})=>{
     assert(forwarded>0)
     assert(await authorizeModel(cfg,pool,lastAccess)===key)
     console.log('DSH native adapter, isolated container, relay and streamed answer passed')
+    const late=await authorizeModel(cfg,pool,lastAccess,true,{model:'deepseek-v4-pro'})
+    await setModelScope(pool,name,'flash',false)
+    assert(!await late.current())
+    await setModelScope(pool,name,'pro',true)
+    assert(!await late.current())
+    await setModelScope(pool,name,'pro',false)
+    assert(await late.current())
+    const initialAccess=lastAccess
     await overdue({cfg,pool,row,name,page,user,observed})
+    assert.notEqual(initialAccess,lastAccess)
+    assert.equal(await authorizeModel(cfg,pool,initialAccess),undefined)
+    assert(await authorizeModel(cfg,pool,lastAccess)===key)
+    console.log('Official adapter synchronized live and rejected the previous generation after a scheduled wake')
     const previous=await configureModel(cfg,pool,name,'off')
     assert.equal(await authorizeModel(cfg,pool,lastAccess),undefined)
     await restartConfiguredWorkspace(cfg,pool,previous)
     assert.equal((await row(name)).volume_id,record.volume_id)
     console.log('Revocation invalidated the workspace grant')
   } finally {
-    relay?.close()
-    relay?.closeAllConnections()
     await browser.close()
   }
-})
+},{beforeUp:async cfg=>{
+  relay.listen(await reserveRelayPort(cfg),'127.0.0.1')
+  await once(relay,'listening')
+}})
+}finally{
+  relay.close()
+  relay.closeAllConnections()
+}

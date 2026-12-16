@@ -95,13 +95,13 @@ window.__ModuleLoader__.load({
           button('下一页',()=>setOffset(offset+50),!data?.more)))
     }
     const composers=new Map()
-    function insertSkill(item) {
+    function activeComposer() {
       const visible=[...composers.entries()].filter(([node])=>{
         const pane=node.closest('[data-content-phase]')
         return pane && pane.dataset.conversationVariant!=='embedded' && pane.getClientRects().length
       })
       if(visible.length!==1) throw Error('请先打开一个对话，再使用技能。')
-      visible[0][1](item)
+      return visible[0][1]
     }
     function PlatformAccount({ wide }) {
       const { useState, useEffect } = require('react')
@@ -113,7 +113,7 @@ window.__ModuleLoader__.load({
       async function library() {
         try {
           const {openLibrary}=await import('/platform/skills.js')
-          openLibrary(insertSkill)
+          openLibrary(item=>activeComposer()(item),()=>activeComposer()())
           setLibraryFailed(false)
         } catch {setLibraryFailed(true)}
       }
@@ -184,11 +184,12 @@ window.__ModuleLoader__.load({
       useEffect(()=>{
         const node=entry.current
         composers.set(node,item=>{
+          if(!item) return sessionId
           const binding=context.sessions.binding(sessionId)
           if(!binding || state==='busy') throw Error('请先回到可编辑的对话。')
           if(state==='slash') throw Error('草稿里已有命令，请先确认原来的内容。')
           const input=context.conversation.input.for(binding.ctx)
-          const prompt='/'+item.name+' '+(item.prefix??'')+(state==='empty'?item.prompt??'':'')
+          const prompt=item.instruction??('/'+item.name+' '+(item.prefix??'')+(state==='empty'?item.prompt??'':''))
           const span={...inputActions.captureInsertion(),start:0,end:0}
           if(!inputActions.insertText(prompt,span)) throw Error('草稿已变化，请再试一次。')
           requestAnimationFrame(()=>input.focus())

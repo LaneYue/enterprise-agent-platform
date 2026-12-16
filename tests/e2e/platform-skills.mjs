@@ -79,7 +79,8 @@ async function scenario(lab,browser) {
     await nativeMenu(a,'wt-monthly','按销售明细生成月报')
     console.log('Five bundled skills, native slash discovery, draft preservation and no implicit send passed')
     await click(a,'技能库')
-    await click(d,'新建')
+    await click(d,'创建技能')
+    await click(d,'手动编写')
     for(const [label,value] of [['技能名称',sample.title],['命令名',sample.name],['适用场景',sample.description],['技能内容',sample.content]])
       await d.getByLabel(label).fill(value)
     await click(d,'保存')
@@ -241,6 +242,26 @@ async function publication(lab,browser,a,b,sample) {
     await click(page,'审核发布')
     await dialog.getByLabel('可用范围').selectOption('department/销售部')
     await snap(page,'department')
+    // Another administrator replaces the department while this approval
+    // dialog is open. Even an identical name and roster require a new review.
+    const drop={action:'department',previous:'销售部',name:''}
+    const {proof}=await settings(page,drop,200,'/api/people')
+    await settings(page,{...drop,proof},200,'/api/people')
+    await settings(page,{login:'sales-bb',department:'销售部',previous:null},200,'/api/department')
+    await settings(page,{...drop,proof},409,'/api/people')
+    const stale=page.waitForResponse(r=>r.url().endsWith('/api/review'))
+    await click(dialog,'确认发布')
+    assert.equal((await stale).status(),409)
+    await dialog.getByText('请刷新后重新确认',{exact:false}).waitFor()
+    await click(dialog,'取消')
+    await dialog.waitFor({state:'hidden'})
+    assert(!(await list(b)).some(s=>s.name===command))
+    const refreshed=page.waitForResponse(r=>r.url().endsWith('/api/overview'))
+    await click(page,'刷新')
+    const {departmentIds}=await (await refreshed).json()
+    await page.locator('#refresh:enabled').waitFor()
+    await click(page,'审核发布')
+    await dialog.getByLabel('可用范围').selectOption('department/销售部')
     await click(dialog,'确认发布')
     await button(page,'查看与下架').waitFor()
     assert.equal((await agentSkills(pool,user,command)).skill.content,'仅本人可见的第二版')
@@ -252,7 +273,9 @@ async function publication(lab,browser,a,b,sample) {
     await settings(page,{id:publication,decision:'revoke'},200,'/api/review')
     await settings(a,{action:'share',name:sample.name,revision:2})
     const replacement=(await list(a)).find(s=>s.name===sample.name).requestId
-    await settings(page,{id:replacement,decision:'approve',audience:{department:'销售部'}},200,'/api/review')
+    await settings(page,{id:replacement,decision:'approve',audience:{department:'销售部'}},409,'/api/review')
+    await settings(page,{id:replacement,decision:'approve',
+      audience:{department:'销售部',departmentIdentity:departmentIds['销售部']}},200,'/api/review')
     await click(d,'使用 '+entry)
     await changed()
     await click(d,'查看 '+entry)
@@ -268,7 +291,7 @@ async function publication(lab,browser,a,b,sample) {
     assert(!(await list(b)).some(s=>s.name===command))
     assert(!(await agentSkills(pool,user)).skills.some(s=>s.name===command))
     assert.equal((await row('sales-bb')).generation,user.generation)
-    console.log('Department publication, join, live transfer and stale membership update checks passed')
+    console.log('Department replacement rejected both a stale deletion and an open approval. Fresh approval and live transfer passed.')
   } catch(error) {
     await snap(page,'failure-admin').catch(()=>{})
     throw error
@@ -293,8 +316,9 @@ async function history(page) {
   assert(!item.enabled)
   await click(d,'删除')
   await click(d,'确认删除')
-  await button(d,'导入').waitFor()
+  await button(d,'创建技能').waitFor()
   assert(!(await list(page)).some(s=>s.name==='my-check'))
+  await click(d,'创建技能')
   await click(d,'导入')
   await d.getByLabel('选择 SKILL.md').setInputFiles({name:'SKILL.md',mimeType:'text/markdown',
     buffer:Buffer.from('---\nname: my-import\ntitle: 导入示例\ndescription: 检查本地样本\n---\n显示纯文本 <em>示例</em>')})

@@ -1,10 +1,11 @@
 import { readFile,writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { event,digest,token } from '../../platform/src/shared.mjs'
-import { docker } from '../../scheduler/src/deployment.mjs'
-import { memoryAvailable } from '../../scheduler/src/idle.mjs'
-import { grantFile } from '../../scheduler/src/model-relay.mjs'
-import { monthStart, unitsPerYuan } from '../../scheduler/src/usage.mjs'
+import { providerList } from '../../scheduler/src/providers.mjs'
+import { groupOptions } from './groups.mjs'
+export { metrics } from './metrics.mjs'
+import { personalState } from '../../scheduler/src/personal-models.mjs'
+import { monthStart } from '../../scheduler/src/usage.mjs'
 import { publications } from './publications.mjs'
 import { dataCatalog } from './data.mjs'
 
@@ -35,35 +36,9 @@ export async function changePolicy(pool,policy) {
   await event(pool,null,'policy_changed')
 }
 
-async function grantSource(cfg,row) {
-  try {
-    const grant=JSON.parse(await readFile(grantFile(cfg,row.workspace),'utf8'))
-    return grant.owner===row.id && grant.volume===row.volume_id && ['local-dsh','platform'].includes(grant.source)
-      ? grant.source:'off'
-  } catch { return 'off' }
-}
-
-export function metrics(host) {
-  let last=0, reading
-  return rows=>{
-    if (reading && Date.now()-last<12000) return reading
-    last=Date.now()
-    reading=(async()=>{
-      const ids=rows.filter(r=>r.state==='ready' && /^[0-9a-f]{64}$/.test(r.container_id)).map(r=>r.container_id)
-      const availableMiB=await memoryAvailable(host.gateway)
-      const items={}
-      if (ids.length) {
-        const info=await docker(['stats','--no-stream','--no-trunc','--format',
-          '{{.ID}}|{{.CPUPerc}}|{{.MemUsage}}|{{.PIDs}}',...ids],{timeout:8000}).catch(()=>'')
-        for(const line of info.split('\n')) {
-          const [id,cpu,mem,pids]=line.split('|')
-          if(ids.includes(id)) items[id]={cpu,mem:mem.split('/')[0].trim(),pids}
-        }
-      }
-      return {availableMiB,items}
-    })()
-    return reading
-  }
+function grantInfo(cfg,row,available) {
+  return personalState(cfg,{id:row.workspace,owner_id:row.id,volume_id:row.volume_id},row.direct??[],row.preferred,
+    (row.direct??[]).filter(id=>available.has(id)))
 }
 
 export async function dashboard(cfg,pool,readMetrics) {
@@ -71,33 +46,48 @@ export async function dashboard(cfg,pool,readMetrics) {
       SELECT owner_id,count(*) FILTER(WHERE outcome<>'limited')::int AS requests,
         count(*) FILTER(WHERE outcome='limited')::int AS limited,
         sum(input_tokens+cached_tokens+output_tokens) AS tokens,sum(cached_tokens) AS cached,
-        sum(estimate) AS amount,sum(reserved) AS held FROM model_usage WHERE started_at>=`+monthStart+` GROUP BY owner_id
+        sum(input_tokens) AS input,sum(output_tokens) AS output,
+        count(*) FILTER(WHERE outcome='incomplete')::int AS incomplete FROM model_usage WHERE started_at>=`+monthStart+` GROUP BY owner_id
     ),versions AS (SELECT owner_id,count(*)::int AS files,sum(size_bytes) AS bytes FROM file_versions GROUP BY owner_id)
     SELECT e.id,e.login,e.enabled,d.department,w.id AS workspace,w.volume_id,w.container_id,w.state,w.failure,w.generation,
       w.last_active_at,w.pending_at,w.runtime_busy,w.archive_error,w.archive_pending,w.pulse_at,w.automation_at,
-      u.requests,u.limited,u.tokens,u.cached,u.amount,u.held,v.files,v.bytes,
-      p.monthly_fen,coalesce(p.models,'all') AS models
+      u.requests,u.limited,u.tokens,u.cached,u.input,u.output,u.incomplete,v.files,v.bytes,
+      p.paused,coalesce(p.models,'all') AS models,
+      direct.models AS direct,direct.preferred,resolved.effective
     FROM employees e JOIN workspaces w ON w.owner_id=e.id
     LEFT JOIN employee_departments d ON d.owner_id=e.id
     LEFT JOIN model_policy p ON p.owner_id=e.id LEFT JOIN usage u ON u.owner_id=e.id
+    LEFT JOIN (SELECT employee_id,array_agg(resource ORDER BY resource) AS models,
+      max(resource) FILTER (WHERE preferred_order IS NOT NULL) AS preferred
+      FROM resource_grants WHERE kind='model' AND scope_kind='person' GROUP BY employee_id
+    ) direct ON direct.employee_id=e.id
+    LEFT JOIN (SELECT owner_id,json_build_object('count',count(DISTINCT resource),
+      'preferred',(array_agg(resource ORDER BY priority DESC,preferred_order DESC)
+        FILTER (WHERE preferred_order IS NOT NULL))[1],
+      'source',(array_agg(source ORDER BY priority DESC,preferred_order DESC)
+        FILTER (WHERE preferred_order IS NOT NULL))[1]) AS effective
+      FROM effective_models GROUP BY owner_id
+    ) resolved ON resolved.owner_id=e.id
     LEFT JOIN versions v ON v.owner_id=e.id ORDER BY e.login`)
-  const [{rows:[policy]},{rows:[worker]},{rows:events},{rows:pending},samples,reviews,datasets]=await Promise.all([
+  const [{rows:[policy]},{rows:[worker]},{rows:pending},samples,reviews,datasets,userGroups,providers,{rows:departments}]=await Promise.all([
     pool.query('SELECT * FROM runtime_policy'),
     pool.query(`SELECT requested AND heartbeat_at>now()-interval '20 seconds' AS online FROM scheduler_state`),
-    pool.query(`SELECT kind,login,occurred_at,resource FROM activity a LEFT JOIN employees e ON e.id=a.owner_id
-      ORDER BY seq DESC LIMIT 100`),
-    pool.query('SELECT login,expires_at FROM invitations WHERE expires_at>now() ORDER BY login'),
+    pool.query('SELECT login,department,expires_at,groups FROM invitation_presets WHERE expires_at>now() ORDER BY login'),
     readMetrics(rows),
     publications(pool),
-    dataCatalog(pool),
+    dataCatalog(pool),groupOptions(pool),providerList(pool),pool.query('SELECT name,grant_identity FROM departments ORDER BY name'),
   ])
+  const available=new Set(providers.filter(p=>p.enabled&&p.configured)
+    .flatMap(p=>p.models.map(model=>p.binding+'/'+model.id)))
   const employees=await Promise.all(rows.map(async r=>({
     login:r.login,enabled:r.enabled,department:r.department,state:r.state,generation:r.generation,failure:r.failure,lastActive:r.last_active_at,
     busy:r.runtime_busy,draining:!!r.pending_at,archiveError:r.archive_error,pending:r.archive_pending,nextRun:r.automation_at,
     fresh:!!r.pulse_at && Date.now()-r.pulse_at.getTime()<10000,metrics:samples.items[r.container_id]??null,
     files:r.files??0,bytes:Number(r.bytes),requests:r.requests??0,limited:r.limited??0,tokens:Number(r.tokens),
-    cached:Number(r.cached),amount:Number(r.amount)/unitsPerYuan,held:Number(r.held)/unitsPerYuan,
-    monthlyFen:r.monthly_fen,models:r.models,source:await grantSource(cfg,r),
+    cached:Number(r.cached),input:Number(r.input),output:Number(r.output),incomplete:r.incomplete??0,
+    paused:!!r.paused,models:r.models,effective:r.effective,...await grantInfo(cfg,r,available),
   })))
-  return {employees,events,policy,pending,reviews,datasets,online:!!worker.online,availableMiB:samples.availableMiB,origin:cfg.origin,stack:cfg.stack}
+  return {employees,policy,pending,reviews,datasets,userGroups,providers,departments:departments.map(d=>d.name),
+    departmentIds:Object.fromEntries(departments.map(d=>[d.name,d.grant_identity])),
+    machine:samples.machine,online:!!worker.online,availableMiB:samples.availableMiB,origin:cfg.origin,stack:cfg.stack}
 }

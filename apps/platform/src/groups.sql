@@ -1,0 +1,181 @@
+-- A department is the existing employee attribute. A project group has a
+-- durable identity independent of its name and can span many departments.
+CREATE TABLE IF NOT EXISTS user_groups (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name text UNIQUE NOT NULL CHECK(length(name) BETWEEN 1 AND 48),
+  revision integer NOT NULL DEFAULT 1 CHECK(revision>0)
+);
+CREATE TABLE IF NOT EXISTS user_group_members (
+  group_id uuid NOT NULL REFERENCES user_groups(id) ON DELETE CASCADE,
+  owner_id uuid NOT NULL REFERENCES employees(id),
+  PRIMARY KEY(group_id,owner_id)
+);
+CREATE INDEX IF NOT EXISTS group_lookup ON user_group_members(owner_id,group_id);
+
+-- Department labels are reusable. Bind a grant preview to this particular
+-- department even if a replacement has the same name and members.
+ALTER TABLE departments ADD COLUMN IF NOT EXISTS grant_identity uuid NOT NULL DEFAULT gen_random_uuid();
+
+-- Preserve each authorization path. Direct data access still comes from
+-- data_grants, so changing a personal grant cannot affect a group grant.
+CREATE TABLE IF NOT EXISTS resource_grants (
+  kind text NOT NULL CHECK(kind IN ('skill','data','mcp')),
+  resource text NOT NULL CHECK(length(resource) BETWEEN 1 AND 200),
+  revision integer NOT NULL CHECK(revision>0),
+  scope_kind text NOT NULL CHECK(scope_kind IN ('all','person','department','group')),
+  employee_id uuid REFERENCES employees(id),
+  group_id uuid REFERENCES user_groups(id) ON DELETE CASCADE,
+  department text REFERENCES departments(name) ON UPDATE CASCADE ON DELETE CASCADE
+    DEFERRABLE INITIALLY DEFERRED,
+  CHECK ((scope_kind='person')=(employee_id IS NOT NULL)),
+  CHECK ((scope_kind='group')=(group_id IS NOT NULL)),
+  CHECK ((scope_kind='department')=(department IS NOT NULL)),
+  CHECK (kind<>'data' OR scope_kind<>'person'),
+  UNIQUE NULLS NOT DISTINCT(kind,resource,revision,scope_kind,employee_id,group_id,department)
+);
+CREATE INDEX IF NOT EXISTS resource_by_group ON resource_grants(group_id) WHERE group_id IS NOT NULL;
+
+-- The route binding changes when an endpoint, protocol, model or limits
+-- are retired. A key rotation leaves the binding and model grants intact.
+ALTER TABLE resource_grants DROP CONSTRAINT IF EXISTS resource_grants_kind_check;
+ALTER TABLE resource_grants ADD CONSTRAINT resource_grants_kind_check
+  CHECK(kind IN ('skill','data','mcp','model'));
+CREATE SEQUENCE IF NOT EXISTS model_choice_order;
+ALTER TABLE resource_grants ADD COLUMN IF NOT EXISTS preferred_order bigint
+  CHECK(preferred_order IS NULL OR kind='model');
+CREATE UNIQUE INDEX IF NOT EXISTS one_route_default
+  ON resource_grants(scope_kind,employee_id,group_id,department) NULLS NOT DISTINCT
+  WHERE preferred_order IS NOT NULL;
+CREATE TABLE IF NOT EXISTS imported_model_grants (
+  workspace_id uuid PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+  fingerprint text NOT NULL
+);
+
+-- Include display metadata only. Secrets and upstream addresses stay out
+-- of web-role queries, employee volumes and model grant previews.
+CREATE OR REPLACE VIEW managed_models AS
+  SELECT p.binding,p.label,p.protocol,m.id,m.name,m."contextWindow",m."maxTokens",
+    p.binding::text||'/'||m.id AS resource,p.enabled AND s.provider_id IS NOT NULL AS enabled
+  FROM model_providers p LEFT JOIN model_secrets s ON p.id=s.provider_id
+  CROSS JOIN LATERAL jsonb_to_recordset(p.models)
+    AS m(id text,name text,"contextWindow" integer,"maxTokens" integer);
+
+-- Import previous approvals once. Keep their audience available on rollback.
+-- The compatibility projection is narrowed on withdrawal, never widened
+-- by a group assignment. An older gateway can still only see older scopes.
+ALTER TABLE skill_reviews ADD COLUMN IF NOT EXISTS scope_managed boolean NOT NULL DEFAULT false;
+INSERT INTO resource_grants(kind,resource,revision,scope_kind,department)
+  SELECT 'skill',id::text,revision,'department',department FROM skill_reviews
+  WHERE state='approved' AND NOT scope_managed AND department IS NOT NULL ON CONFLICT DO NOTHING;
+INSERT INTO resource_grants(kind,resource,revision,scope_kind)
+  SELECT 'skill',id::text,revision,'all' FROM skill_reviews
+  WHERE state='approved' AND NOT scope_managed AND audience IS NULL AND department IS NULL ON CONFLICT DO NOTHING;
+INSERT INTO resource_grants(kind,resource,revision,scope_kind,employee_id)
+  SELECT 'skill',r.id::text,r.revision,'person',e.id FROM skill_reviews r
+  JOIN employees e ON e.id=ANY(r.audience)
+  WHERE r.state='approved' AND NOT r.scope_managed AND r.department IS NULL ON CONFLICT DO NOTHING;
+UPDATE skill_reviews SET scope_managed=true WHERE state='approved' AND NOT scope_managed;
+
+-- Read only metadata when computing/displaying authorizations. A team skill
+-- is identified by the approved request UUID (not the reusable command).
+CREATE OR REPLACE VIEW resource_catalog AS
+  SELECT 'data'::text AS kind,name AS resource,revision,title,true AS enabled FROM data_views
+  UNION ALL
+  SELECT 'skill',r.id::text,r.revision,v.title||' /'||r.shared_name,true
+    FROM skill_reviews r JOIN skill_versions v USING(owner_id,name,revision) WHERE r.state='approved'
+  UNION ALL
+  SELECT 'mcp',resource,revision,title,enabled FROM mcp_catalog
+  UNION ALL
+  SELECT 'model',resource,1,label||' · '||name,enabled FROM managed_models;
+
+CREATE OR REPLACE VIEW resource_scopes AS
+  SELECT c.*,g.scope_kind,COALESCE(e.login,g.department,g.group_id::text,'') AS scope_id,
+    CASE g.scope_kind WHEN 'all' THEN '全体员工' WHEN 'person' THEN '个人直授'
+      WHEN 'department' THEN '部门 · '||g.department ELSE '用户组 · '||u.name END AS source
+  FROM resource_grants g JOIN resource_catalog c USING(kind,resource,revision)
+  LEFT JOIN employees e ON e.id=g.employee_id
+  LEFT JOIN user_groups u ON u.id=g.group_id
+  UNION ALL
+  SELECT 'data',g.name,g.revision,v.title,true,'person',e.login,'个人直授'
+    FROM data_grants g JOIN data_views v USING(name,revision) JOIN employees e ON e.id=g.owner_id;
+
+-- Discovery and invocation must agree even after transfers, group deletion
+-- or service disablement. There is one row per remaining authorization.
+CREATE OR REPLACE VIEW effective_grants AS
+  SELECT e.id AS owner_id,s.kind,s.resource,s.revision,s.source,s.scope_kind,s.scope_id,s.title
+  FROM (
+    SELECT id AS owner_id,'person'::text AS scope_kind,login AS scope_id FROM employees
+    UNION ALL SELECT id,'all','' FROM employees
+    UNION ALL SELECT owner_id,'department',department FROM employee_departments
+    UNION ALL SELECT owner_id,'group',group_id::text FROM user_group_members
+  ) member JOIN employees e ON e.id=member.owner_id
+    JOIN resource_scopes s USING(scope_kind,scope_id)
+  WHERE e.enabled AND s.enabled;
+GRANT SELECT ON effective_grants TO wt_web;
+
+-- Keep the choice on the granting scope. Membership, service and account
+-- changes take effect on the next read without copying grants per employee.
+CREATE OR REPLACE VIEW model_scope_defaults AS
+  SELECT g.scope_kind,COALESCE(e.login,g.department,g.group_id::text,'') AS scope_id,
+    g.resource,g.preferred_order
+  FROM resource_grants g LEFT JOIN employees e ON e.id=g.employee_id
+  WHERE g.kind='model' AND g.preferred_order IS NOT NULL;
+CREATE OR REPLACE VIEW effective_models AS
+  SELECT a.owner_id,a.source,a.scope_kind,a.scope_id,m.*,d.preferred_order,
+    CASE a.scope_kind WHEN 'person' THEN 4 WHEN 'group' THEN 3 WHEN 'department' THEN 2 ELSE 1 END AS priority
+  FROM effective_grants a JOIN managed_models m ON a.resource=m.resource
+  LEFT JOIN model_scope_defaults d ON a.scope_kind=d.scope_kind AND a.scope_id=d.scope_id AND a.resource=d.resource
+  WHERE a.kind='model' AND m.enabled;
+REVOKE ALL ON effective_models FROM wt_web;
+
+-- Retire old assignments in the same transaction as the provider change.
+-- Turning a service off temporarily keeps the assignments for reactivation.
+CREATE OR REPLACE FUNCTION retire_provider_models()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN
+  IF TG_OP='UPDATE' AND OLD.binding=NEW.binding THEN RETURN NEW; END IF;
+  INSERT INTO public.activity(owner_id,kind,resource,actor,source,outcome)
+    SELECT e.id,'resource_revoked','model/'||s.resource||'@1','admin',
+      s.source||CASE WHEN s.scope_kind='group' THEN ' · '||s.scope_id ELSE '' END,'success'
+    FROM public.resource_scopes s LEFT JOIN public.employees e ON s.scope_kind='person' AND s.scope_id=e.login
+    WHERE s.kind='model' AND split_part(s.resource,'/',1)=OLD.binding::text;
+  DELETE FROM public.resource_grants WHERE kind='model' AND split_part(resource,'/',1)=OLD.binding::text;
+  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER old_provider_scopes BEFORE UPDATE OF binding OR DELETE ON model_providers
+  FOR EACH ROW EXECUTE FUNCTION retire_provider_models();
+
+-- Snapshot the old scope labels before replacing the live catalog entry.
+-- The same behavior applies to CLI table updates and to the admin UI.
+CREATE OR REPLACE FUNCTION purge_old_resource_scopes()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+DECLARE
+  old_kind text;
+  old_resource text;
+BEGIN
+  IF TG_TABLE_NAME='skill_reviews' THEN
+    old_kind:='skill';
+    old_resource:=OLD.id::text;
+  ELSE
+    IF TG_OP='UPDATE' AND OLD.revision=NEW.revision THEN RETURN NEW; END IF;
+    old_kind:='data';
+    old_resource:=OLD.name;
+  END IF;
+  INSERT INTO public.activity(owner_id,kind,resource,actor,source,outcome)
+    SELECT e.id,'resource_revoked',s.kind||'/'||s.resource||'@'||s.revision,'admin',
+      s.source||CASE WHEN s.scope_kind='group' THEN ' · '||s.scope_id ELSE '' END,'success'
+    FROM public.resource_scopes s LEFT JOIN public.employees e ON s.scope_kind='person' AND s.scope_id=e.login
+    WHERE s.kind=old_kind AND s.resource=old_resource AND s.revision=OLD.revision;
+  DELETE FROM public.resource_grants WHERE kind=old_kind AND resource=old_resource AND revision=OLD.revision;
+  IF old_kind='data' THEN
+    DELETE FROM public.data_grants WHERE name=old_resource AND revision=OLD.revision;
+  END IF;
+  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER old_data_scopes BEFORE UPDATE OF revision OR DELETE ON data_views
+  FOR EACH ROW EXECUTE FUNCTION purge_old_resource_scopes();
+CREATE OR REPLACE TRIGGER old_skill_scopes BEFORE UPDATE OF state ON skill_reviews
+  FOR EACH ROW WHEN (OLD.state='approved' AND NEW.state<>'approved')
+  EXECUTE FUNCTION purge_old_resource_scopes();
