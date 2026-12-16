@@ -57,7 +57,7 @@ npm run platform -- model demo local-dsh --restart
 
 | 命令 | 效果 |
 |---|---|
-| `npm run platform -- build` | 构建 `workthink-managed:stage3.1` 和 `workthink-control:stage3.1`，不替换正在使用的个人容器 |
+| `npm run platform -- build` | 构建 `workthink-managed:stage4-packages` 和 `workthink-control:stage4-packages`，不替换正在使用的个人容器 |
 | `npm run platform -- up` | 构建镜像，启动数据库，初始化或复核表结构，启动网关，检查本机可达性并启动调度器 |
 | `npm run platform -- up --no-build` | 使用已构建的镜像启动或恢复。调度器已在线时复用它 |
 | `npm run platform -- restart-scheduler` | 更新宿主调度器代码后，只重启调度器。现有容器、网关、数据库和登录保持运行 |

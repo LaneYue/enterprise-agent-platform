@@ -257,6 +257,11 @@ export function platform(pool, {port,key}) {
       return send(res,200,{...await listFiles(pool,current.owner_id,Number(url.searchParams.get('offset')||0)),
         pending:current.archive_pending,error:current.archive_error})
     }
+    if(path==='/workthink/skill-packages') {
+      if(method!=='POST'||req.headers['x-workthink-package']!=='1') throw new HttpError(403,'请从技能库操作。')
+      await transfer(pool,current,res)
+      return gateway.forward(current,req,res)
+    }
     if (path==='/platform/skills' && (method==='GET' || method==='POST')) {
       await touch(pool,current)
       if (method==='GET') return send(res,200,await library(pool,current,url.searchParams.get('history')))

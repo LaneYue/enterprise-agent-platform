@@ -17,6 +17,11 @@ export function apply(ctx) {
     ctx.inject(['systemPrompt','workingDirectory','tools'],async fork=>{
       const { registerDelivery }=await import('./delivery.js')
       registerDelivery(fork,process.env.WORKTHINK_HOME)
+      fork.systemPrompt.context({
+        name:'workthink:personal-skills',interpolate:false,required:true,
+        order:fork.systemPrompt.getContextOrder('WORKING_DIRECTORY')+2,
+        text:'员工提出保存流程，或发现稳定、可复用的办公方法时，可在普通对话中直接创建个人技能包，无需额外确认或专门口令。使用未占用的命令名，优先 my- 开头，保存在 $DSH_HOME/skills/<命令名>/。SKILL.md 写明 name、description、步骤和校验方法，可带 scripts、assets 空白模板和 references。仅提炼通用方法，不要带入原始业务数据、个人信息或凭据。用合成数据验证并确认 DSH 已发现该技能后，再说明用途和 /命令。只供本人使用。'
+      })
     })
     // Conversations remember the model they used. Never implicitly forward
     // the history of a retired workthink route to the new default provider.
@@ -27,6 +32,18 @@ export function apply(ctx) {
           throw new Error('原模型已不可用。请重新选择已获授权的模型，或新建会话。')
         return next()
       })
+    })
+    ctx.inject(['webServer','workthinkOfficeLogin','dshLoginOwnership','sessionSkillCatalog'],async fork=>{
+      const { registerPackages }=await import('./packages.js')
+      registerPackages(fork)
+      // The browser caches slash completions independently of the native
+      // filesystem catalog. Invalidate after a provider change.
+      let timer
+      fork.on('skills/change',()=>{
+        clearTimeout(timer)
+        timer=setTimeout(()=>fork.emit('plugin-manager/changed',{reason:'plugin'}),200)
+      })
+      fork.effect(()=>()=>clearTimeout(timer))
     })
     ctx.inject(['skills','tools'],async fork=>{
       const { provider,bindDiscovery }=await import('./skills.js')
