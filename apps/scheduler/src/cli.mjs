@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { compose, database, deployment, docker, gatewayImage, managedImage, migrate, root } from './deployment.mjs'
 import { digest, event, lockLogin, token, transaction, validLogin } from '../../platform/src/shared.mjs'
 import { RuntimeHost } from './docker.mjs'
+import { keepBeforeBuild } from './image-history.mjs'
 import { withDeploymentLock } from './deployment-lock.mjs'
 import { configureModel, restartConfiguredWorkspace } from './model-access.mjs'
 import { relayLive } from './model-relay.mjs'
@@ -15,6 +16,7 @@ import { setModelScope } from './usage.mjs'
 
 export async function build() {
   for (const [file, image] of [['personal', managedImage], ['platform', gatewayImage]]) {
+    await keepBeforeBuild(image)
     await docker(['build','--tag',image,'--file','infra/docker/' + file + '.Dockerfile','.'],
       {timeout:1200000, stream:true})
   }
