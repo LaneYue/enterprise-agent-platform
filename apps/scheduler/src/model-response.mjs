@@ -10,7 +10,9 @@ function checkedJSON(text,key) {
   let result
   try {result=JSON.parse(text)} catch {invalid('invalid_json')}
   if(!result || typeof result!=='object' || Array.isArray(result)) invalid()
-  if(result.error || result.type==='error' || result.choices?.some?.(c=>c?.error)) invalid('provider_error')
+  if(result.error || result.type==='error')invalid('provider_error')
+  if(result.choices!=null&&!Array.isArray(result.choices))invalid()
+  if(result.choices?.some(c=>c?.error))invalid('provider_error')
   // JSON.stringify canonicalizes escaped provider text (including \u escapes).
   if(text.includes(key)||JSON.stringify(result).includes(JSON.stringify(key).slice(1,-1)))invalid('unsafe_response')
   return result
@@ -122,7 +124,10 @@ async function* decodeReply(body,streaming,key,protocol,trace) {
       for(const raw of frames){
         if(raw.length>2097152)invalid('frame_limit')
         const safe=frame(raw,key,state)
-        if(safe)yield safe
+        if(safe){
+          yield safe
+          if(state.complete)trace?.terminalForwarded()
+        }
       }
     }
     if(pending.length>(streaming?2097152:16777216))invalid('frame_limit')
@@ -133,11 +138,15 @@ async function* decodeReply(body,streaming,key,protocol,trace) {
     const result=checkedJSON(pending,key)
     trace?.frame(result,true)
     yield Buffer.from(pending)
+    trace?.terminalForwarded()
     return
   }
   if(pending.trim()){
     const safe=frame(pending,key,state)
-    if(safe)yield safe
+    if(safe){
+      yield safe
+      if(state.complete)trace?.terminalForwarded()
+    }
   }
   // A clean HTTP EOF can still be a truncated model turn. Do not close the
   // downstream response successfully on incomplete tool arguments or text.

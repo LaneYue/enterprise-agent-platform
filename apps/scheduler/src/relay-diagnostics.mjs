@@ -18,7 +18,7 @@ export function beginTrace(protocol,sink,requestedStream) {
   const d={startedAt:new Date().toISOString(),protocol,requestedStream,stream:null,
     sentMs:null,headersMs:null,firstPacketMs:null,firstTokenMs:null,firstTextMs:null,
     lastPacketMs:null,maxGapMs:0,bytes:0,packets:0,frames:0,stop:null,terminal:false,eof:false,clientClose:null}
-  let fault,code
+  let fault,code,forwarded=false
   function fail(kind,error) {
     // pipeline() destroys the downstream socket when the reader fails.
     // Preserve the initial cause, never recategorize cleanup as a client abort.
@@ -45,7 +45,10 @@ export function beginTrace(protocol,sink,requestedStream) {
   }
   return {
     fail,
-    clientClosed(forwarded){
+    // The response generator resumes after handing the validated end marker
+    // to the pipeline, even if invalid token counts stopped usage parsing.
+    terminalForwarded(){forwarded=true},
+    clientClosed(){
       if(fault)return
       // DSH can stop consuming immediately after [DONE] / message_stop.
       // Aborting the still-open HTTP body then is local cleanup, not a lost turn.

@@ -54,7 +54,8 @@ async function exercise(t,produce,{protocol='openai-completions',disconnect=fals
     const reader=response.body.getReader()
     if(disconnect==='after_terminal'){
       let seen=''
-      while(!seen.includes('[DONE]')){
+      const end=openai?'[DONE]':'"message_stop"'
+      while(!seen.includes(end)){
         const next=await reader.read()
         assert(!next.done)
         seen+=Buffer.from(next.value).toString()
@@ -138,6 +139,19 @@ test('DSH can stop reading after DONE without waiting for HTTP EOF',async t=>{
   assert(diag.terminal&&!diag.eof)
 })
 
+test('invalid usage before a forwarded terminal cannot turn a normal close into cancellation',async t=>{
+  for(const [protocol,stream] of [
+    ['openai-completions',data+frame({usage:{prompt_tokens:7,completion_tokens:-1}})+done],
+    ['anthropic-messages',frame({type:'message_delta',usage:{output_tokens:-1}})+frame({type:'message_stop'})]
+  ]){
+    const {diag}=await exercise(t,res=>res.write(stream),{protocol,disconnect:'after_terminal'})
+    assert.equal(diag.clientClose,'after_terminal',protocol)
+    assert.equal(diag.result,'usage_invalid',protocol)
+    assert.equal(diag.usage,'invalid')
+    assert(diag.terminal&&!diag.eof)
+  }
+})
+
 test('usage missing after a valid terminal is separate from transport failure',async t=>{
   const {diag,text}=await exercise(t,res=>res.end(data+done))
   assert.equal(text,data+done)
@@ -158,7 +172,8 @@ test('Messages and tool arguments set timing without retaining fragments',async 
 
 test('errors and malformed replies only produce safe codes',async t=>{
   for(const [chunk,reason] of [[frame({error:{message:'other-secret'}}),'provider_error'],
-    ['data: broken\n\n','invalid_json'],[frame({choices:[{delta:{content:key}}]}),'unsafe_response']]){
+    [frame({choices:{some:1}}),'protocol_error'],['data: broken\n\n','invalid_json'],
+    [frame({choices:[{delta:{content:key}}]}),'unsafe_response']]){
     const {diag,status}=await exercise(t,res=>res.end(chunk))
     assert.equal(status,502)
     assert.equal(diag.result,reason)

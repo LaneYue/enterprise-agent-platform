@@ -55,7 +55,7 @@ npm run platform -- model demo local-dsh
 
 ### 模型断流诊断
 
-宿主中继在 `.local/platform/<stack>/relay-diagnostics.ndjson` 记录已进入用量台账的请求。每次请求一行，按 `requestId` 对应 `model_usage.id`。不保存对话、工具参数、上游地址、账号名称、请求头、密钥或原始异常消息。单文件约 4 MiB，保留最近一份轮转文件 `.1`。日志写入故障不改变模型响应。诊断只覆盖启用后的请求。
+宿主中继在 `.local/platform/<stack>/relay-diagnostics.ndjson` 记录获准且已取得用量台账 ID 的请求。被策略拒绝的 `limited` 记录只在台账中保留。每次请求一行，按 `requestId` 对应 `model_usage.id`。不保存对话、工具参数、上游地址、账号名称、请求头、密钥或原始异常消息。单文件约 4 MiB，保留最近一份轮转文件 `.1`。日志写入故障不改变模型响应。诊断只覆盖启用后的请求。
 
 在部署目录按实际部署名读取最近记录。以下命令不调用模型。
 
