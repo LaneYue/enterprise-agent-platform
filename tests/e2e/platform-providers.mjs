@@ -164,6 +164,24 @@ await withLab(async lab=>{
     state.mode='normal'
     await until(async()=>(await ledger()).filter(x=>x.outcome==='incomplete'&&x.tokens===0).length===3,
       'Incomplete requests must be flagged without estimated usage')
+    const failed=(await pool.query("SELECT id FROM model_usage WHERE provider_id=$1 AND outcome='incomplete'",
+      [provider.id])).rows
+    const traceFile=join(cfg.state,'relay-diagnostics.ndjson')
+    await until(async()=>{
+      const lines=(await readFile(traceFile,'utf8')).split('\n').slice(0,-1)
+      const entries=lines.map(line=>JSON.parse(line))
+      return failed.every(u=>entries.some(row=>row.requestId===u.id))
+    },'No diagnostic for an incomplete request',10000)
+    const reports=await readFile(traceFile,'utf8')
+    const events=reports.trim().split('\n').map(line=>JSON.parse(line))
+    assert.equal(new Set(events.map(r=>r.requestId)).size,events.length)
+    for(const secret of [access,profile.key,state.key,'QA-direct','OFFICE-34','模拟供应商测试'])
+      assert(!reports.includes(secret))
+    const reasons=events.filter(r=>failed.some(u=>u.id===r.requestId)).map(r=>r.result).sort()
+    assert.deepEqual(reasons,['provider_error','provider_error','usage_missing'])
+    for(const protocol of ['openai-completions','anthropic-messages'])
+      assert(events.some(r=>r.protocol===protocol&&r.result==='complete'&&r.terminal&&r.firstTokenMs!==null))
+    console.log('Host-only diagnostics matched three ledger failures, both native protocols and redaction checks')
     const before=state.direct
     const db=await pool.connect()
     let pending

@@ -1,15 +1,20 @@
 // Keep complete JSON or SSE frames until they have passed validation.
 // Some compatible services send error details in an HTTP 200 response.
 // Never forward those details or let a split credential escape in chunks.
-const invalid=()=>{throw new Error('模型服务返回了异常响应。')}
+class ResponseError extends Error {}
+function invalid(kind='protocol_error',message='模型服务返回了异常响应。') {
+  throw Object.assign(new ResponseError(message),{kind})
+}
 
 function checkedJSON(text,key) {
   let result
-  try {result=JSON.parse(text)} catch {invalid()}
-  if(!result || typeof result!=='object' || Array.isArray(result) || result.error ||
-      result.type==='error' || result.choices?.some?.(c=>c?.error)) invalid()
+  try {result=JSON.parse(text)} catch {invalid('invalid_json')}
+  if(!result || typeof result!=='object' || Array.isArray(result)) invalid()
+  if(result.error || result.type==='error')invalid('provider_error')
+  if(result.choices!=null&&!Array.isArray(result.choices))invalid()
+  if(result.choices?.some(c=>c?.error))invalid('provider_error')
   // JSON.stringify canonicalizes escaped provider text (including \u escapes).
-  if(text.includes(key)||JSON.stringify(result).includes(JSON.stringify(key).slice(1,-1)))invalid()
+  if(text.includes(key)||JSON.stringify(result).includes(JSON.stringify(key).slice(1,-1)))invalid('unsafe_response')
   return result
 }
 
@@ -29,7 +34,7 @@ function deltaGuard(key) {
     let matched=active.get(channel)??0
     for(const char of value) {
       matched=advance(matched,char)
-      if(matched===key.length)invalid()
+      if(matched===key.length)invalid('unsafe_response')
     }
     if(matched)active.set(channel,matched)
     else active.delete(channel)
@@ -66,7 +71,8 @@ function frame(raw,key,state) {
     if(line.startsWith('event:'))event=line.slice(6).trim()
     if(line.startsWith('data:'))data.push(line.slice(5).trimStart())
   }
-  if(event==='error'||event.includes(key)||!/^[\w.-]{0,80}$/.test(event))invalid()
+  if(event==='error')invalid('provider_error')
+  if(event.includes(key)||!/^[\w.-]{0,80}$/.test(event))invalid()
   if(!data.length)return
   const payload=data.join('\n').trim()
   if(state.complete)invalid()
@@ -75,6 +81,7 @@ function frame(raw,key,state) {
     if((!message)!==(state.protocol==='openai-completions'))invalid()
     state.complete=true
   }
+  state.trace?.frame(message,state.complete)
   // Comments, IDs, retry directives and unrecognized metadata are not needed
   // by either model protocol. Forward only the validated application frame.
   const result=Buffer.from((event?'event: '+event+'\n':'')+'data: '+(message?JSON.stringify(message):payload)+'\n\n')
@@ -82,38 +89,56 @@ function frame(raw,key,state) {
   // if an upstream leaves one channel suspended while streaming another.
   if(message&&state.check(message)&&!state.complete) {
     state.heldBytes+=result.length
-    if(state.heldBytes>2097152)invalid()
+    if(state.heldBytes>2097152)invalid('held_limit')
     state.held.push(result)
     return
   }
-  if(!state.held.length)return result
-  const safe=Buffer.concat([...state.held,result])
-  state.held=[]
-  state.heldBytes=0
+  const safe=state.held.length?Buffer.concat([...state.held,result]):result
+  if(state.held.length){
+    state.held=[]
+    state.heldBytes=0
+  }
+  if(state.complete)state.trace?.markTerminal(safe)
   return safe
 }
 
-export async function* checkedReply(body,streaming,key,protocol='openai-completions') {
+export async function* checkedReply(body,streaming,key,protocol='openai-completions',trace) {
+  try {
+    yield* decodeReply(body,streaming,key,protocol,trace)
+  } catch(error) {
+    const kind=error instanceof ResponseError?error.kind:
+      error?.code==='ERR_ENCODING_INVALID_ENCODED_DATA'?'invalid_utf8':'upstream_transport'
+    trace?.fail(kind,error)
+    throw error
+  }
+}
+
+async function* decodeReply(body,streaming,key,protocol,trace) {
   const decoder=new TextDecoder('utf-8',{fatal:true})
   let pending=''
-  const state={complete:false,protocol,check:deltaGuard(key),held:[],heldBytes:0}
+  const state={trace,complete:false,protocol,check:deltaGuard(key),held:[],heldBytes:0}
   for await(const part of body) {
+    trace?.packet(part.byteLength)
     pending+=decoder.decode(part,{stream:true})
     if(streaming) {
       const frames=pending.split(/\r?\n\r?\n/)
       pending=frames.pop()
       for(const raw of frames){
-        if(raw.length>2097152)invalid()
+        if(raw.length>2097152)invalid('frame_limit')
         const safe=frame(raw,key,state)
         if(safe)yield safe
       }
     }
-    if(pending.length>(streaming?2097152:16777216))invalid()
+    if(pending.length>(streaming?2097152:16777216))invalid('frame_limit')
   }
+  trace?.eof()
   pending+=decoder.decode()
   if(!streaming) {
-    checkedJSON(pending,key)
-    yield Buffer.from(pending)
+    const result=checkedJSON(pending,key)
+    trace?.frame(result,true)
+    const safe=Buffer.from(pending)
+    trace?.markTerminal(safe)
+    yield safe
     return
   }
   if(pending.trim()){
@@ -123,5 +148,5 @@ export async function* checkedReply(body,streaming,key,protocol='openai-completi
   // A clean HTTP EOF can still be a truncated model turn. Do not close the
   // downstream response successfully on incomplete tool arguments or text.
   // A real length/max_tokens stop with a terminator is left to native DSH.
-  if(!state.complete) throw Error('模型回复中途断开。')
+  if(!state.complete) invalid('eof_without_terminal','模型回复中途断开。')
 }

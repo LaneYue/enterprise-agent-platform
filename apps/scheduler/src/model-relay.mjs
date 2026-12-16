@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises'
 import { derive } from '../../platform/src/shared.mjs'
 import { modelSelection,modelOrder } from '../../platform/src/model-grants.mjs'
 import { UsageTap, beginUsage, finishUsage, modelFamily } from './usage.mjs'
+import { beginTrace,traceWriter } from './relay-diagnostics.mjs'
 import { checkedReply } from './model-response.mjs'
 import { resolveManaged, providerHeaders } from './providers.mjs'
 
@@ -117,11 +118,16 @@ function reject(res,status,message) {
   res.end(JSON.stringify({type:'error',error:{type:'api_error',message}}))
 }
 
-export function modelRelay(authorize,send=fetch,pool,catalog) {
+export function modelRelay(authorize,send=fetch,pool,catalog,diagnostics) {
   return createServer(async (req,res)=>{
     const controller = new AbortController()
-    let usage, status=0, tap
-    res.once('close',()=>controller.abort())
+    let usage, status=0, tap, trace, deadline, stage='relay_error'
+    const timedOut=()=>trace?.fail('relay_timeout')
+    res.once('close',()=>{
+      if(res.writableFinished)return
+      trace?.clientClosed()
+      controller.abort()
+    })
     try {
       if (req.method==='GET' && req.url==='/healthz') {
         res.writeHead(200,{'content-type':'text/plain','cache-control':'no-store'})
@@ -175,34 +181,43 @@ export function modelRelay(authorize,send=fetch,pool,catalog) {
         }
         // Validate and forward the same parsed object, including its model ID.
         body=Buffer.from(JSON.stringify(payload))
+        if(diagnostics)trace=beginTrace(protocol,diagnostics,payload.stream===true)
         usage=await beginUsage(pool,identity,payload)
         if (usage.denied) return reject(res,usage.denied,usage.message)
         // The employee row lock can queue us behind another request.
         // A revoked or replaced grant must not survive that wait.
         if (identity.current&&!await identity.current()){
+          trace?.fail('authorization_changed')
           status=403
           return reject(res,status,'模型授权已撤销或更换，请重新选择模型。')
         }
-        if(controller.signal.aborted){status=499;return}
+        if(controller.signal.aborted){trace?.fail('downstream_closed');status=499;return}
       }
       const headers=providerHeaders(protocol,key,payload?.stream!==false)
       if (!openai&&req.headers['anthropic-beta']) headers['anthropic-beta']=req.headers['anthropic-beta']
+      deadline=AbortSignal.timeout(600000)
+      if(trace)deadline.addEventListener('abort',timedOut,{once:true})
+      stage='upstream_before_headers'
+      trace?.sent()
       const upstream = await send(identity.url??destination,{
         method:'POST',headers,body,duplex:'half',redirect:'error',
-        signal:AbortSignal.any([controller.signal,AbortSignal.timeout(600000)]),
+        signal:AbortSignal.any([controller.signal,deadline]),
       })
       status=upstream.status
+      stage='relay_error'
+      const streaming=upstream.headers?.get('content-type')?.toLowerCase().includes('text/event-stream')??payload?.stream!==false
+      trace?.headers(streaming)
       // Provider errors may reflect credentials. Report the status without
       // relaying error bodies, redirects, upstream cookies or request logs.
       if (!upstream.ok || !upstream.body) {
+        trace?.fail(upstream.ok?'empty_response':'upstream_http')
         await upstream.body?.cancel()
         const messages = {400:'请求参数有误',401:'密钥未通过验证',402:'账户余额不足',
           403:'模型访问被拒绝',429:'请求频率超限'}
         return reject(res,upstream.ok ? 502 : upstream.status,
           '模型服务' + (messages[upstream.status] ?? '请求失败') + ' (HTTP ' + upstream.status + ')')
       }
-      const streaming=upstream.headers.get('content-type')?.toLowerCase().includes('text/event-stream')??payload?.stream!==false
-      const source=pool?checkedReply(upstream.body,streaming,key,protocol):upstream.body
+      const source=pool?checkedReply(upstream.body,streaming,key,protocol,trace):upstream.body
       tap=new UsageTap(streaming,protocol)
       // Write headers lazily, so even a provider error wrapped in HTTP 200
       // can be reported without forwarding an untrusted body.
@@ -210,13 +225,29 @@ export function modelRelay(authorize,send=fetch,pool,catalog) {
       res.setHeader('cache-control','no-store')
       if(pool) {
         const first=await source.next()
-        if(first.done)return reject(res,502,'模型服务未返回有效内容。')
+        if(first.done){
+          trace?.fail('empty_response')
+          return reject(res,502,'模型服务未返回有效内容。')
+        }
         tap.write(first.value)
       }
+      // Wait until pipe has installed the response writer. Observing data
+      // earlier could start the stream before res is attached, and upstream
+      // chunks can still be queued in UsageTap while the client is slow.
+      if(trace)res.once('pipe',output=>output.on('data',chunk=>trace.forwarded(chunk)))
       await pipeline(source,tap,res,{signal:controller.signal})
-    } catch { reject(res,502,'模型服务连接失败，请检查本机代理与宿主凭据。') }
-    finally {
-      if (usage?.id) await finishUsage(pool,usage,status,tap?.totals()).catch(()=>console.error('Usage settlement failed',usage.id))
+    } catch(error) {
+      trace?.fail(stage,error)
+      reject(res,502,'模型服务连接失败，请检查本机代理与宿主凭据。')
+    } finally {
+      deadline?.removeEventListener('abort',timedOut)
+      if (usage?.id) {
+        trace?.finished()
+        let settled=true
+        try {await finishUsage(pool,usage,status,tap?.totals())}
+        catch {settled=false;console.error('Usage settlement failed',usage.id)}
+        await trace?.end(usage.id,status,tap,settled)
+      }
     }
   })
 }
@@ -250,7 +281,7 @@ export async function startRelay(cfg,pool) {
   const port=await relayPort(cfg)
   if (!port) return
   const server = modelRelay((access,request)=>authorizeModel(cfg,pool,access,true,request),fetch,pool,
-    access=>workspaceCatalog(cfg,pool,access))
+    access=>workspaceCatalog(cfg,pool,access),traceWriter(cfg.state))
   server.listen(port,'127.0.0.1')
   await once(server,'listening')
   return server
