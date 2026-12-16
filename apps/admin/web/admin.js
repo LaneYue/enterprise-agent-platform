@@ -8,13 +8,13 @@ const create=(tag,value,cls)=>{
 }
 const pages={
   home:['管理首页','查看工作区运行情况与本月模型消耗。','员工列表','导入数据表'],
-  providers:['模型供应商','管理接口、模型、密钥与计价方式。'],
-  ledger:['费用明细','按请求核对模型用量、计价和待核对金额。'],
+  providers:['模型供应商','管理接口、模型和服务端密钥。'],
+  ledger:['Token 明细','按员工、供应商、模型和日期核对每次请求的 Token 用量。'],
   groups:['用户组与授权','跨部门管理成员，分配技能、工具与数据表。'],
   mcp:['MCP 服务','登记企业只读工具，按需向员工开放。'],
   maintenance:['系统设置','查看平台配置，管理加密备份和独立恢复。'],
   people:['员工与工作区','员工首次进入时，平台会自动创建独立的工作区。','员工列表','导入数据表'],
-  models:['模型用量','按员工管理模型授权和每月预算。','本月明细','费用明细'],
+  models:['模型用量','查看每位员工的 Token 消耗和可用模型。','本月用量','Token 明细'],
   resources:['运行资源','按需启动个人容器，空闲时释放计算资源。','个人容器','调整资源策略'],
   publishing:['技能发布','查看员工提交的版本，选择可使用该技能的同事。','团队技能',''],
   events:['操作记录','查看登录、管理变更和工具调用记录。'],
@@ -36,14 +36,13 @@ const eventNames={admin_login:'管理员登录',admin_logout:'管理员退出',i
   department_changed:'调整员工部门',
   data_published:'登记数据表',data_granted:'授予数据访问',data_revoked:'撤销数据访问',
   data_read:'读取企业数据',data_denied:'数据访问被拒绝',
-  disabled:'停用账号',budget_changed:'调整模型预算或范围',policy_changed:'调整运行策略',wake_requested:'请求进入工作区',
+  disabled:'停用账号',budget_changed:'调整旧版模型策略',model_scope_changed:'调整模型范围',policy_changed:'调整运行策略',wake_requested:'请求进入工作区',
   starting:'启动容器',ready:'工作区就绪',stopped:'容器已停止',sleeping:'准备休眠',idle_stopped:'空闲休眠',
   sleep_failed:'休眠未完成',archived_result:'保存交付版本',archived_original:'保存上传原件',volume_missing:'未找到个人卷',
   account_check:'账号检查未通过',startup_timeout:'容器启动超时',docker_failed:'容器操作失败',image_changed:'镜像不匹配'}
 const sources={off:'未授权',platform:'平台专用', 'local-dsh':'宿主 DSH',managed:'已登记供应商'}
 const families={all:'Flash 和 Pro',flash:'仅 Flash',pro:'仅 Pro'}
 const status=row=>row.enabled===false?'disabled':row.state
-const amount=value=>'¥'+Number(value).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:8})
 const fmt=n=>Number(n).toLocaleString('zh-CN')
 const date=s=>s?new Date(s).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'—'
 const size=bytes=>bytes>1073741824?(bytes/1073741824).toFixed(2)+' GiB':(bytes/1048576).toFixed(1)+' MiB'
@@ -210,16 +209,15 @@ function account(row) {
   el('fields').append(paragraph(row.enabled?'将撤销全部登录并停止此人的容器，未保存的编辑或任务可能丢失。个人卷和历史记录会保留。':
     '恢复后须重新登录。原工作区和已配置的模型授权将继续可用。'))
 }
-function budget(row) {
-  dialog('模型预算 · '+row.login,'保存',async()=>{
-    await request('budget',{login:row.login,monthlyFen:limit.value===''?null:Math.round(limit.valueAsNumber*100),models:family.value})
-    return '模型预算和范围已更新。'
+function modelScope(row) {
+  dialog('模型范围 · '+row.login,'保存',async()=>{
+    await request('model-scope',{login:row.login,models:family.value,paused:state.value==='paused'})
+    return '模型范围已更新。'
   })
+  const state=select('模型调用',{active:'按现有授权使用',paused:'暂停调用'},row.paused?'paused':'active')
   const family=select('允许的模型',families,row.models)
   family.parentElement.hidden=row.source==='managed'
-  const limit=field('每月预算（元）',row.monthlyFen==null?'':row.monthlyFen/100,'number',
-    {min:0,max:1000000,step:'0.01',placeholder:'不设上限'})
-  el('fields').append(paragraph('留空表示不设上限，填 0 暂停新请求。按北京时间自然月累计。请求开始前按最大上下文和输出上限预留，余额不足时不会发给模型。'))
+  el('fields').append(paragraph('恢复调用仅使用已有授权。需调整供应商或具体模型时，请使用「授权」。'))
 }
 function importTable() {
   const records=new Map(data.datasets.map(d=>[d.name,d]))
@@ -442,6 +440,7 @@ function rowFor(row) {
   if(state==='waiting') return cells([person,tag,'—',num('—'),'有效至 '+date(row.expires_at),num(button('重新邀请',()=>invite(row)))])
   const model=stack(modelDescription(row),row.reload?'待重启生效':row.source==='managed'?'已选 '+row.selection.models.length+' 个模型':null)
   model.className='model-name'
+  if(row.paused)model.append(create('small','调用已暂停','danger-text'))
   if(tableView()) {
     actions.append(button('模型授权',()=>grant(row)))
     if(data.datasets.length) actions.append(button('数据授权',()=>dataAccess(row)))
@@ -449,14 +448,15 @@ function rowFor(row) {
     const stateCell=create('div')
     stateCell.append(tag)
     if(row.archiveError)stateCell.append(create('small','归档异常','danger-text'))
-    return cells([person,stateCell,model,num(stack(amount(row.amount),row.monthlyFen==null?'不限额':'上限 '+amount(row.monthlyFen/100))),
+    return cells([person,stateCell,model,num(stack(fmt(row.tokens),row.incomplete?'用量缺失 '+fmt(row.incomplete)+' 次':'')),
       date(row.lastActive),num(actions)])
   }
   if(view==='models') {
-    actions.append(button('授权',()=>grant(row)),button('预算',()=>budget(row)))
-    return cells([person,row.source==='managed'?model:stack(sources[row.source],families[row.models]),num(stack(fmt(row.requests),'受限 '+fmt(row.limited))),
-      num(stack(fmt(row.tokens),'已缓存 '+fmt(row.cached))),num(stack(amount(row.amount),'预留 '+amount(row.held))),
-      num(row.monthlyFen==null?'不限额':amount(row.monthlyFen/100)),num(actions)])
+    actions.append(button('授权',()=>grant(row)),button('范围',()=>modelScope(row)))
+    const source=row.source==='managed'||row.paused?model:stack(sources[row.source],families[row.models])
+    return cells([person,source,num(stack(fmt(row.requests),row.limited?'已拦截 '+fmt(row.limited)+' 次':'')),
+      num(fmt(row.input)),num(fmt(row.cached)),num(fmt(row.output)),
+      num(stack(fmt(row.tokens),row.incomplete?'缺失 '+fmt(row.incomplete)+' 次':'')),num(actions)])
   }
   const monitor=state==='ready'?(!row.fresh?'等待上报':row.busy?'任务中':'空闲'):row.failure
   return cells([person,tag,row.nextRun?stack(monitor||'待唤醒','下一次 '+date(row.nextRun)):monitor,num(row.metrics?.cpu??'不可用'),num(row.metrics?.mem??'不可用'),num(row.metrics?.pids??'不可用'),
@@ -485,7 +485,13 @@ function renderMetrics(people) {
   const running=people.filter(r=>r.state==='ready').length
   const waiting=people.filter(r=>r.state==='queued').length
   const sum=key=>people.reduce((a,r)=>a+r[key],0)
-  const cards=view==='resources'?[
+  const total=['本月 Token',fmt(sum('tokens')),sum('incomplete')?'另有 '+fmt(sum('incomplete'))+' 次用量缺失':'按已回传的用量汇总',showUsage]
+  const cards=view==='models'?[
+    total,
+    ['普通输入',fmt(sum('input')),'不含缓存命中',showUsage],
+    ['缓存命中',fmt(sum('cached')),'已计入总量',showUsage],
+    ['输出',fmt(sum('output')),'模型生成的 Token',showUsage],
+  ]:view==='resources'?[
     ['主机 CPU',rate(m.cpuPercent),m.logicalCores?m.logicalCores+' 个逻辑核心':'采集不可用'],
     ['主机内存',rate(m.memoryUsedBytes!=null&&m.memoryTotalBytes?100*m.memoryUsedBytes/m.memoryTotalBytes:null),capacity(m.memoryUsedBytes,m.memoryTotalBytes)],
     ['主机磁盘',rate(m.diskUsedBytes!=null&&m.diskTotalBytes?100*m.diskUsedBytes/m.diskTotalBytes:null),capacity(m.diskUsedBytes,m.diskTotalBytes)+' · 部署分区'],
@@ -493,8 +499,8 @@ function renderMetrics(people) {
   ]:[
     ['员工账号',people.length,'已启用 '+people.filter(r=>r.enabled).length+' 人 · 待启用 '+data.pending.length+' 人',()=>navigate('people','registered')],
     ['运行中工作区',running+' / '+p.max_running,'同时启动上限 '+p.max_starting,()=>navigate('people','ready')],
-    ['本月 Token',fmt(sum('tokens')),'共 '+fmt(sum('requests'))+' 次请求',showUsage],
-    ['本月估算费用',amount(sum('amount')),'另有 '+amount(sum('held'))+' 预留',showUsage],
+    total,
+    ['本月请求',fmt(sum('requests')),'另有 '+fmt(sum('limited'))+' 次被拦截',showUsage],
   ]
   el('metrics').hidden=!['home','models','resources'].includes(view)
   el('metrics').replaceChildren(...cards.map(fields=>metric(...fields)))
@@ -520,8 +526,8 @@ function renderTable(){
   const people=data.employees
   const isSkill=view==='publishing'
   const columns={
-    people:['账号','工作区','模型授权',num('本月费用'),'最近活动',num('操作')],
-    models:['账号','模型来源',num('本月请求'),num('Token'),num('估算费用'),num('月预算'),num('操作')],
+    people:['账号','工作区','模型授权',num('本月 Token'),'最近活动',num('操作')],
+    models:['账号','模型来源',num('本月请求'),num('普通输入'),num('缓存命中'),num('输出'),num('总 Token'),num('操作')],
     resources:['账号','工作区','任务状态',num('CPU'),num('内存'),num('进程数'),num('个人卷'),num('文件存档')],
     publishing:['技能与版本','提交人','状态','可用范围','提交时间',num('操作')],
   }
@@ -545,7 +551,7 @@ function renderTable(){
   el('time').textContent='更新于 '+new Date().toLocaleTimeString('zh-CN',{hour12:false})
   el('empty').hidden=!!rows.length
   el('empty').textContent=items.length?'没有匹配的记录。':isSkill?'员工在技能库申请共享后，可在这里审核并发布。':tableView()?'还没有员工。点击「邀请员工」生成第一个启用链接。':'暂无记录'
-  el('note').textContent=view==='models'?'用量按北京时间自然月汇总。费用按模型返回的 Token 估算，未结算的请求会保留预留金额。实际费用以服务商账单为准。':
+  el('note').textContent=view==='models'?'按北京时间自然月汇总。总 Token = 普通输入 + 缓存命中 + 输出。缺少完整用量的请求单独标记。':
     view==='resources'?'每个工作区最多使用 2 个 CPU、2 GiB 内存和 512 个进程。个人卷用量定期采样，文件存档单独计量。降低运行上限不会打断正在执行的任务。':''
 }
 

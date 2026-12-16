@@ -4,16 +4,17 @@ import { test } from 'node:test'
 import { Readable } from 'node:stream'
 import { token } from '../../apps/platform/src/shared.mjs'
 import { openSecret,seal } from '../../apps/platform/src/vault.mjs'
-import { UsageTap,reserveUsage } from '../../apps/scheduler/src/usage.mjs'
+import { UsageTap,beginUsage } from '../../apps/scheduler/src/usage.mjs'
 import { checkedReply } from '../../apps/scheduler/src/model-response.mjs'
 import { validateProvider,probeProvider,upstreamURL,selectionFor } from '../../apps/scheduler/src/providers.mjs'
 
 const profile={label:'模拟模型',protocol:'openai-completions',endpoint:'https://example.invalid/v1/',
-  defaultModel:'report/v2',models:[{id:'report/v2',name:'报表',contextWindow:65536,maxTokens:4096,prices:[10,100,300]}]}
+  defaultModel:'report/v2',models:[{id:'report/v2',name:'报表',contextWindow:65536,maxTokens:4096}]}
 const validate=overrides=>validateProvider({...profile,...overrides})
 const model=overrides=>({models:[{...profile.models[0],...overrides}]})
 
-test('managed model configuration separates identifiers, destination, protocol and price',async()=>{
+test('managed model configuration separates identifiers, destination and protocol without requiring prices',async()=>{
+  assert.deepEqual(validate(model({prices:[1,2,3]})).models,profile.models)
   const url=upstreamURL(validate())
   assert.equal(url,'https://example.invalid/v1/chat/completions')
   assert.equal(upstreamURL(validate({protocol:'anthropic-messages'})),'https://example.invalid/v1/messages')
@@ -23,7 +24,7 @@ test('managed model configuration separates identifiers, destination, protocol a
     'https://example.invalid/chat/completions','https://example.invalid/\\evil','https://example.invalid/other target'])
     assert.throws(()=>validate({endpoint}),{status:400})
   for(const item of [{defaultModel:'missing'},{models:[...profile.models,...profile.models]},model({contextWindow:512}),
-    model({prices:[0.1,1,2]}),model({prices:[1,2,-3]}),model({id:'unexpected\n'}),{protocol:'other'},model({maxTokens:0})])
+    model({id:'unexpected\n'}),{protocol:'other'},model({maxTokens:0})])
     assert.throws(()=>validate(item),{status:400})
   const key=token()
   const fail=async()=>new Response(JSON.stringify({error:{message:key}}),{status:200})
@@ -70,35 +71,35 @@ test('sealed secrets are bound to deployment, integration type and identity',()=
   assert.throws(()=>openSecret(key,'model:a',encrypted.slice(2)))
 })
 
-async function charge(body,protocol='openai-completions',streaming=true) {
+async function measure(body,protocol='openai-completions',streaming=true) {
   const tap=new UsageTap(streaming,protocol)
   for await(const part of Readable.from(body).pipe(tap))assert(part)
   return tap.totals()
 }
 const split=raw=>Array.from(Buffer.from(raw),n=>Buffer.from([n]))
 const frames=items=>split(items.map(item=>'data: '+(typeof item==='string'?item:JSON.stringify(item))+'\r\n\r\n').join(''))
-test('Chat Completions streaming charges only final totals and leaves missing or partial usage unresolved',async()=>{
+test('Chat Completions streaming measures only final totals and leaves missing or partial usage unresolved',async()=>{
   const usage={prompt_tokens:42,completion_tokens:7,prompt_tokens_details:{cached_tokens:11}}
   const data={choices:[],usage}
   const answer={input:31,cached:11,output:7}
-  assert.deepEqual(await charge(frames([data,data,'[DONE]'])),answer)
-  assert.deepEqual(await charge(split(JSON.stringify(data)),'openai-completions',false),answer)
+  assert.deepEqual(await measure(frames([data,data,'[DONE]'])),answer)
+  assert.deepEqual(await measure(split(JSON.stringify(data)),'openai-completions',false),answer)
   for(const list of [[data],[{choices:[]},'[DONE]'],[{usage:{...usage,prompt_tokens:10}},'[DONE]'],
     [{usage:{prompt_tokens:77}},'[DONE]'],[data,{error:{message:'on hold'}},'[DONE]']])
-    assert.equal(await charge(frames(list)),undefined)
+    assert.equal(await measure(frames(list)),undefined)
   const args={model:'deepseek-flash',max_tokens:4}
   for(const values of [{max_tokens:null},{max_tokens:-1},{max_tokens:1.5},{max_tokens:99999999},{n:2},{max_completion_tokens:4}])
-    assert.equal((await reserveUsage(null,{}, {...args,...values})).denied,400)
+    assert.equal((await beginUsage(null,{}, {...args,...values})).denied,400)
 })
 test('Messages initial output zero cannot settle a response missing final output usage',async()=>{
   const start={type:'message_start',message:{usage:{input_tokens:13,output_tokens:0}}}
   const delta={type:'content_block_delta',delta:{text:'已计算'}}
   const stop={type:'message_stop'}
   const usage={type:'message_delta',usage:{output_tokens:4}}
-  const cost=items=>charge(frames(items),'anthropic-messages')
-  assert.equal(await cost([start,delta,stop]),undefined)
-  assert.equal(await cost([start,delta,usage]),undefined)
-  assert.deepEqual(await cost([start,delta,usage,stop]),{input:13,output:4,cached:0})
+  const totals=items=>measure(frames(items),'anthropic-messages')
+  assert.equal(await totals([start,delta,stop]),undefined)
+  assert.equal(await totals([start,delta,usage]),undefined)
+  assert.deepEqual(await totals([start,delta,usage,stop]),{input:13,output:4,cached:0})
 })
 
 test('provider JSON and SSE errors, split secrets and auxiliary headers stay outside employee responses',async()=>{

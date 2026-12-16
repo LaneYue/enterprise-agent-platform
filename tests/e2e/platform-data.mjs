@@ -10,7 +10,6 @@ import { issueAdminFile } from '../../apps/admin/src/operations.mjs'
 import { docker } from '../../apps/scheduler/src/deployment.mjs'
 import { configureModel,restartConfiguredWorkspace } from '../../apps/scheduler/src/model-access.mjs'
 import { reserveRelayPort } from '../../apps/scheduler/src/model-relay.mjs'
-import { setBudget } from '../../apps/scheduler/src/usage.mjs'
 import { employee } from './employee.mjs'
 import { installAdapter } from './offline-model.mjs'
 import { withLab,until } from './platform-lab.mjs'
@@ -50,7 +49,6 @@ await withLab(async lab=>{
     const [alice,bob]=await Promise.all([employee(browser,lab,name),employee(browser,lab,'data-other')])
     const first=await row(name)
     if(live) {
-      await setBudget(pool,name,3000,'all')
       await configureModel(cfg,pool,name,'local-dsh')
       enabled=true
     } else await installAdapter(lab,first,'data')
@@ -145,7 +143,7 @@ await withLab(async lab=>{
     await assert.rejects(setDataAccess(pool,{login:name,name:table.name,revision:1,enabled:true}),{status:409})
     const facts=(await pool.query("SELECT kind FROM activity WHERE resource='regional@1'")).rows.map(r=>r.kind)
     for(const kind of ['data_read','data_denied','data_granted','data_revoked']) assert(facts.includes(kind))
-    const {rows:[summary]}=await pool.query('SELECT count(*)::int n,sum(estimate)/100000000.0 AS yuan FROM model_usage')
+    const {rows:[summary]}=await pool.query('SELECT count(*)::int n,sum(input_tokens+cached_tokens+output_tokens) AS tokens FROM model_usage')
     if(!live) assert.equal(summary.n,0)
     console.log('Revocation, stale revision protection and scoped audit passed',summary)
   } catch(error) {

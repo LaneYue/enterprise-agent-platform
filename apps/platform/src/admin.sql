@@ -46,10 +46,23 @@ CREATE TABLE IF NOT EXISTS model_secrets (
   provider_id uuid PRIMARY KEY REFERENCES model_providers(id) ON DELETE CASCADE,
   sealed text NOT NULL
 );
--- Price snapshots at admission. Legacy charges retain their original totals.
+-- Keep legacy monetary data for rollback. New requests omit these columns.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='model_usage'::regclass AND attname='peak' AND attnotnull) THEN
+    ALTER TABLE model_usage ALTER COLUMN peak DROP NOT NULL,
+      ALTER COLUMN estimate DROP NOT NULL, ALTER COLUMN estimate DROP DEFAULT,
+      ALTER COLUMN reserved DROP NOT NULL, ALTER COLUMN reserved DROP DEFAULT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='model_policy'::regclass AND attname='paused') THEN
+    ALTER TABLE model_policy ADD COLUMN paused boolean NOT NULL DEFAULT false;
+    -- Zero explicitly meant "pause calls" in the older UI. Preserve only
+    -- that existing state. Positive or unset amounts never disable access.
+    UPDATE model_policy SET paused=true WHERE monthly_fen=0;
+  END IF;
+END $$;
 ALTER TABLE model_usage ADD COLUMN IF NOT EXISTS provider_id uuid;
 ALTER TABLE model_usage ADD COLUMN IF NOT EXISTS provider_name text NOT NULL DEFAULT 'DeepSeek';
 ALTER TABLE model_usage ADD COLUMN IF NOT EXISTS protocol text NOT NULL DEFAULT 'anthropic-messages';
-ALTER TABLE model_usage ADD COLUMN IF NOT EXISTS pricing jsonb;
 CREATE INDEX IF NOT EXISTS model_usage_ledger ON model_usage(started_at DESC,id);
 CREATE INDEX IF NOT EXISTS model_usage_provider ON model_usage(provider_id,model,started_at DESC);

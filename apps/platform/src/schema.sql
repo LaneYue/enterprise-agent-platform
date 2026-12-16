@@ -112,10 +112,9 @@ CREATE INDEX IF NOT EXISTS transfers_workspace ON transfers(workspace_id,expires
 
 CREATE TABLE IF NOT EXISTS model_policy (
   owner_id uuid PRIMARY KEY REFERENCES employees(id),
-  monthly_fen integer CHECK(monthly_fen BETWEEN 0 AND 100000000),
+  paused boolean NOT NULL DEFAULT false,
   models text NOT NULL DEFAULT 'all' CHECK(models IN ('all','flash','pro'))
 );
--- Integer 1/100,000,000 CNY units keep the smallest cache-hit price exact.
 CREATE TABLE IF NOT EXISTS model_usage (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   owner_id uuid NOT NULL REFERENCES employees(id),
@@ -127,11 +126,8 @@ CREATE TABLE IF NOT EXISTS model_usage (
   input_tokens integer NOT NULL DEFAULT 0,
   cached_tokens integer NOT NULL DEFAULT 0,
   output_tokens integer NOT NULL DEFAULT 0,
-  estimate bigint NOT NULL DEFAULT 0,
-  reserved bigint NOT NULL DEFAULT 0,
   http_status integer,
-  outcome text NOT NULL CHECK(outcome IN ('pending','success','error','incomplete','limited')),
-  peak boolean NOT NULL
+  outcome text NOT NULL CHECK(outcome IN ('pending','success','error','incomplete','limited'))
 );
 CREATE INDEX IF NOT EXISTS usage_by_owner ON model_usage(owner_id,started_at);
 

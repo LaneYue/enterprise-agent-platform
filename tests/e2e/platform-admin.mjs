@@ -9,7 +9,7 @@ import { digest,token } from '../../apps/platform/src/shared.mjs'
 import { docker } from '../../apps/scheduler/src/deployment.mjs'
 import { onlyRuntime,reclaim } from '../../apps/scheduler/src/idle.mjs'
 import { RuntimeHost } from '../../apps/scheduler/src/docker.mjs'
-import { reserveUsage,finishUsage } from '../../apps/scheduler/src/usage.mjs'
+import { beginUsage,finishUsage } from '../../apps/scheduler/src/usage.mjs'
 import { employee } from './employee.mjs'
 import { withLab,until } from './platform-lab.mjs'
 
@@ -100,17 +100,18 @@ async function scenario(lab) {
     await action(b.name,'恢复')
     await saved('恢复账号')
     await button('模型用量').click()
-    await action(a.name,'预算')
+    await action(a.name,'范围')
     await dialog.getByLabel('允许的模型').selectOption('flash')
-    await dialog.getByLabel('每月预算（元）').fill('3.50')
+    assert.equal(await dialog.getByLabel(/预算|单价/).count(),0)
     await saved('保存')
     const subject={workspace:a1.id,owner:a1.owner_id,generation:a1.generation}
-    const charge=model=>reserveUsage(pool,subject,{model,max_tokens:1024})
-    const results=await Promise.all([charge('deepseek-flash'),charge('deepseek-flash')])
-    assert.equal(results.filter(r=>r.denied===402).length,1)
-    assert.equal((await charge('deepseek-v4-pro')).denied,403)
-    await finishUsage(pool,results.find(r=>r.id),200,{input:18000,cached:15200,output:1791})
-    const again=await charge('deepseek-flash')
+    const run=model=>beginUsage(pool,subject,{model,max_tokens:1024})
+    const results=await Promise.all([run('deepseek-flash'),run('deepseek-flash')])
+    assert(results.every(r=>r.id))
+    assert.equal((await run('deepseek-v4-pro')).denied,403)
+    await finishUsage(pool,results[1],200,{input:29,cached:4,output:11})
+    await finishUsage(pool,results[0],200,{input:18000,cached:15200,output:1791})
+    const again=await run('deepseek-flash')
     assert(again.id)
     await finishUsage(pool,again,429)
     await writeFile(join(cfg.state,'.credentials.yaml'),'version: 1\nrefs:\n  DEEPSEEK_API_KEY: '+token()+'\n',
@@ -123,7 +124,7 @@ async function scenario(lab) {
     await action(a.name,'授权')
     await dialog.getByLabel('宿主凭据来源').selectOption('off')
     await saved('确认变更')
-    console.log('Budget reservation serialized across concurrent requests. Model scopes and revocation passed')
+    console.log('Concurrent token records, model scopes and revocation passed')
     await button('运行资源').click()
     await button('调整资源策略').click()
     await dialog.getByLabel('工作时段空闲分钟数').fill('1')

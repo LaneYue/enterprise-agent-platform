@@ -25,16 +25,13 @@ export function validateProvider({label,protocol,endpoint,models,defaultModel}) 
   check(Array.isArray(models)&&models.length>=1&&models.length<=32,'请配置 1 至 32 个模型。')
   const ids=new Set()
   const rows=models.map(model=>{
-    const {id,name,contextWindow,maxTokens,prices}=model??{}
+    const {id,name,contextWindow,maxTokens}=model??{}
     check(validText(id,128)&&/^[a-zA-Z0-9][a-zA-Z0-9_.:/-]*$/.test(id)&&!ids.has(id)&&validText(name,64),
       '请核对模型标识和名称，同一家供应商不能有重复模型。')
     ids.add(id)
     check(bounded(contextWindow,2097152)&&bounded(maxTokens,393216)&&contextWindow>=maxTokens,
       '请检查上下文和最大输出，输出不能超过上下文。')
-    // Integer fen per million tokens, in cache-read, input and output order.
-    check(Array.isArray(prices)&&prices.length===3&&prices.every(n=>Number.isInteger(n)&&n>=0&&n<=10000000),
-      '请填写每百万 Token 的三个单价，精确到分。')
-    return {id,name,contextWindow,maxTokens,prices}
+    return {id,name,contextWindow,maxTokens}
   })
   check(ids.has(defaultModel),'请从该供应商选择默认模型。')
   return {label,protocol,endpoint:base,models:rows,defaultModel}
@@ -81,7 +78,8 @@ export async function providerList(db) {
   return (await db.query(`SELECT p.id,p.binding,p.label,p.protocol,p.endpoint,p.models,
     p.default_model AS "defaultModel",p.enabled,p.revision,p.tested_at AS "testedAt",
     s.provider_id IS NOT NULL AS configured FROM model_providers p
-    LEFT JOIN model_secrets s ON s.provider_id=p.id ORDER BY p.label`)).rows
+    LEFT JOIN model_secrets s ON s.provider_id=p.id ORDER BY p.label`)).rows.map(p=>({...p,
+      models:p.models.map(({id,name,contextWindow,maxTokens})=>({id,name,contextWindow,maxTokens}))}))
 }
 
 const keyFor=(cfg,id,sealed)=>openSecret(cfg.adminKey,'model:'+id,sealed)

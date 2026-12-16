@@ -72,5 +72,5 @@ export async function mock(label,openai) {
   await once(server,'listening')
   return {server,state,profile:{label,key:state.key,defaultModel:id,protocol:openai?'openai-completions':'anthropic-messages',
     endpoint:'http://127.0.0.1:'+server.address().port+(openai?'/v1':''),
-    models:[{id,name:'月报助手',contextWindow:131072,maxTokens:16384,prices:[10,100,300]}]}}
+    models:[{id,name:'月报助手',contextWindow:131072,maxTokens:16384}]}}
 }

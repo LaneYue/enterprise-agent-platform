@@ -58,21 +58,21 @@ await withLab(async lab=>{
       })
       assert(m.state.completed>0)
       await page.close()
-      const charges=async()=>(await pool.query('SELECT * FROM model_usage WHERE provider_id=$1',[saved.id])).rows
-      await until(async()=>{const r=await charges();return r.length>0&&r.every(u=>u.outcome==='success')},'No complete usage',12000)
-      for(const u of await charges()) {
-        assert.equal(Number(u.estimate),4550)
-        assert.equal(u.pricing.inputFen,100)
+      const samples=async()=>(await pool.query('SELECT * FROM model_usage WHERE provider_id=$1',[saved.id])).rows
+      await until(async()=>{const r=await samples();return r.length>0&&r.every(u=>u.outcome==='success')},'No complete usage',12000)
+      for(const u of await samples()) {
+        assert.deepEqual([u.input_tokens,u.cached_tokens,u.output_tokens],[15,5,10])
+        assert(!('estimate' in u||'pricing' in u||'reserved' in u))
         assert.equal(u.model,id)
         assert.equal(u.provider_name,label)
       }
       const rotated=token()
       m.state.key=rotated
-      await send({...edit,key:rotated,models:[{...edit.models[0],prices:[1,2,3]}]})
-      assert.equal((await charges())[0].pricing.inputFen,100)
+      await send({...edit,key:rotated})
+      assert.equal((await samples())[0].input_tokens,15)
       assert.equal(m.state.invalid,1)
       await until(async()=>!(await row(user.name)).runtime_busy,'Workspace still busy')
-      console.log(label,'native stream + Bash result, route, key rotation and price snapshot passed')
+      console.log(label,'native stream + Bash result, route, key rotation and token counts passed')
     }
     // Keep two grants at once. The first provider is the explicit default
     // even though the previous conversation was using the other one.
@@ -115,7 +115,7 @@ await withLab(async lab=>{
     console.log('Two authorized routes, explicit default, no automatic fallback and secret-free host records passed')
     // Replace only this lab's synthetic bearer with a known, throwaway one.
     // Never read credentials out of a workspace. Now exercise the real relay
-    // as a stale client, including a request queued behind a budget lock.
+    // as a stale client, including a request queued behind an employee lock.
     const previous=await row(user.name)
     const {profile,state,provider}=mocks[1]
     const access='wt_'+previous.id+'_'+token()
@@ -144,11 +144,13 @@ await withLab(async lab=>{
     await assert.rejects(send({...current,action:'enable'}),{status:409})
     await send({...current,revision:3,action:'enable'})
     assert.equal(state.direct,0)
+    const previousCount=(await pool.query('SELECT id FROM model_usage WHERE provider_id=$1',[provider.id])).rowCount
     assert.match(await (await call()).text(),/模拟供应商测试/)
     assert.equal(state.direct,1)
-    const ledger=async()=>(await pool.query(`SELECT outcome,estimate,reserved,pricing,http_status FROM model_usage
-      WHERE provider_id=$1 AND (pricing->>'inputFen')::int=2 ORDER BY started_at`,[provider.id])).rows
-    await until(async()=>(await ledger()).some(x=>x.outcome==='success'&&x.estimate==='65'),'Rotated profile price not used')
+    const ledger=async()=>(await pool.query(`SELECT outcome,input_tokens+cached_tokens+output_tokens AS tokens,http_status FROM model_usage
+      WHERE provider_id=$1 ORDER BY started_at`,[provider.id])).rows
+    await until(async()=>(await ledger()).slice(previousCount).some(x=>x.outcome==='success'&&x.tokens===30),
+      'Token usage missing after rotation')
     for(const mode of ['json-error','sse-error']) {
       state.mode=mode
       await denied(call(),502)
@@ -156,8 +158,8 @@ await withLab(async lab=>{
     state.mode='partial'
     assert.match(await (await call()).text(),/partial/)
     state.mode='normal'
-    await until(async()=>(await ledger()).filter(x=>x.outcome==='incomplete'&&Number(x.reserved)>0).length===3,
-      'Missing usage was not held for reconciliation')
+    await until(async()=>(await ledger()).filter(x=>x.outcome==='incomplete'&&x.tokens===0).length===3,
+      'Incomplete requests must be flagged without estimated usage')
     const before=state.direct
     const db=await pool.connect()
     let pending
@@ -168,9 +170,9 @@ await withLab(async lab=>{
       await until(async()=>(await pool.query(`SELECT 1 FROM pg_stat_activity
         WHERE datname=current_database() AND wait_event_type='Lock'
         AND query LIKE 'SELECT id FROM employees WHERE id=%enabled FOR UPDATE%'`)).rowCount,
-        'The queued relay did not reach the employee budget lock')
-      // Revoke while the reservation is waiting; the FK audit write may be
-      // queued too. Verify invalidation before letting reservations through.
+        'The queued relay did not reach the employee lock')
+      // Revoke while the request is waiting; the FK audit write may be
+      // queued too. Verify invalidation before letting requests through.
       const revoke=configureModel(cfg,pool,user.name,'off')
       await until(async()=>!await authorizeModel(cfg,pool,access,true,{binding:provider.binding,model:id,
         protocol:provider.protocol}),'Old grant not revoked')
@@ -183,8 +185,8 @@ await withLab(async lab=>{
     await denied(pending,403)
     await denied(call(),403)
     assert.equal(state.direct,before)
-    await until(async()=>(await ledger()).some(u=>u.http_status===403&&u.reserved==='0'&&u.estimate==='0'),
-      'Unsent request must release its reservation')
+    await until(async()=>(await ledger()).some(u=>u.http_status===403&&u.tokens===0),
+      'Unsent requests must not count towards usage')
     assert.equal((await row(user.name)).volume_id,previous.volume_id)
     assert(mocks.every(m=>m.state.invalid===1))
     const changed=await send({...current,...profile,revision:4,key:state.key,action:'save',
@@ -195,7 +197,7 @@ await withLab(async lab=>{
     await send({...current,action:'delete',revision:6})
     assert.equal((await pool.query('SELECT 1 FROM model_secrets WHERE provider_id=$1',[provider.id])).rowCount,0)
     assert((await ledger()).length>0)
-    console.log('Stream errors, missing usage, stale binding, pending and future revocation, deletion and retained charges passed')
+    console.log('Stream errors, missing usage, stale binding, pending and future revocation, deletion and retained samples passed')
   } finally {
     for(const {server} of mocks){ server.close();server.closeAllConnections() }
     await browser.close()

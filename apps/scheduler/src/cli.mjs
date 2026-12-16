@@ -11,7 +11,7 @@ import { configureModel, restartConfiguredWorkspace } from './model-access.mjs'
 import { relayLive } from './model-relay.mjs'
 import { issueAdminFile } from '../../admin/src/operations.mjs'
 import { publishTable } from '../../admin/src/data.mjs'
-import { setBudget } from './usage.mjs'
+import { setModelScope } from './usage.mjs'
 
 export async function build() {
   for (const [file, image] of [['personal', managedImage], ['platform', gatewayImage]]) {
@@ -178,7 +178,7 @@ export async function stopStack(cfg, pool) {
 }
 
 function main(args) {
-  if(['up','stop','restart-scheduler','publish-data','invite','model','budget','disable','enable'].includes(args[0])) {
+  if(['up','stop','restart-scheduler','publish-data','invite','model','model-scope','disable','enable'].includes(args[0])) {
     const project='wt-'+(process.env.WORKTHINK_STACK||'dev')
     return withDeploymentLock({project},()=>run(args))
   }
@@ -186,6 +186,7 @@ function main(args) {
 }
 
 async function run([action, arg, source, option]) {
+  if (action === 'budget') throw Error('已停止按金额设置预算。请用 model-scope 设置模型范围或暂停调用。')
   if (action === 'build') return build()
   if (['upgrade','rollback','check-upgrade'].includes(action)) {
     const {upgrade,rollback,preflightUpgrade}=await import('./upgrade.mjs')
@@ -211,9 +212,9 @@ async function run([action, arg, source, option]) {
     }
     return
   }
-  if (!['up','status','invite','disable','enable','restart-scheduler','model','stop','admin','budget','publish-data'].includes(action)) {
+  if (!['up','status','invite','disable','enable','restart-scheduler','model','stop','admin','model-scope','publish-data'].includes(action)) {
     console.log('npm run platform -- publish-data <JSON 文件> [要替换的当前版本号]')
-    console.log('npm run platform -- admin | budget <账号> <每月元数|off> [all|flash|pro]')
+    console.log('npm run platform -- admin | model-scope <账号> <all|flash|pro> <active|paused>')
     console.log('npm run platform -- backup | verify-backup <编号> | restore <编号> <新部署名> <端口>')
     console.log('npm run platform -- check-upgrade | upgrade | rollback <升级备份编号>')
     console.log('npm run platform -- build | up [--no-build] | status | invite <账号> | disable <账号> | enable <账号> | model <账号> local-dsh|platform|off [--restart] | restart-scheduler | stop')
@@ -224,7 +225,7 @@ async function run([action, arg, source, option]) {
   const pool = await database(cfg)
   let release
   try {
-    if(['publish-data','invite','model','budget','disable','enable'].includes(action)) release=await beginChange(pool)
+    if(['publish-data','invite','model','model-scope','disable','enable'].includes(action)) release=await beginChange(pool)
     if(action==='publish-data') {
       if(!arg||option) throw Error('请指定 JSON 文件。替换时还需提供当前版本号。')
       const saved=await publishTable(pool,arg,source)
@@ -236,10 +237,10 @@ async function run([action, arg, source, option]) {
       console.log('管理入口文件仅供本机管理员使用，15 分钟有效',await issueAdminFile(cfg,pool))
       return
     }
-    if (action==='budget') {
-      if(source!=='off' && !/^\d{1,7}(?:\.\d{1,2})?$/.test(source??'')) throw Error('请输入金额或 off。')
-      await setBudget(pool,arg,source==='off'?null:Math.round(Number(source)*100),option??'all')
-      console.log('模型范围和预算已更新。')
+    if (action==='model-scope') {
+      if(!['active','paused'].includes(option)) throw Error('请选择 active 或 paused。')
+      await setModelScope(pool,arg,source,option==='paused')
+      console.log('模型范围已更新。')
       return
     }
     if (action === 'model') {

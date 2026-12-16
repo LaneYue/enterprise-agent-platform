@@ -4,7 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { digest, token, validToken, validLogin, event } from '../../platform/src/shared.mjs'
 import { invite, setEnabled } from '../../scheduler/src/cli.mjs'
-import { setBudget } from '../../scheduler/src/usage.mjs'
+import { setModelScope } from '../../scheduler/src/usage.mjs'
 import { configureModel, restartConfiguredWorkspace } from '../../scheduler/src/model-access.mjs'
 import { adminOrigin, dashboard, changePolicy, metrics } from './operations.mjs'
 import { root } from '../../scheduler/src/deployment.mjs'
@@ -147,9 +147,9 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
       if(path==='/api/enabled') {
         check(typeof body.enabled==='boolean')
         await setEnabled(pool,login,body.enabled)
-      } else if(path==='/api/budget') {
-        try {await setBudget(pool,login,body.monthlyFen,body.models)}
-        catch {throw new PublicError(400,'账号、模型范围或预算无效。')}
+      } else if(path==='/api/model-scope') {
+        try {await setModelScope(pool,login,body.models,body.paused)}
+        catch {throw new PublicError(400,'账号或模型范围无效。')}
       } else if(path==='/api/model') {
         check(['platform','local-dsh','off','managed'].includes(body.source) && typeof body.restart==='boolean')
         const {rows:[workspace]}=await pool.query(`SELECT w.*,EXISTS (SELECT 1 FROM transfers WHERE workspace_id=w.id

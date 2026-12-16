@@ -5,7 +5,7 @@ import { providerList } from '../../scheduler/src/providers.mjs'
 import { groupOptions } from './groups.mjs'
 export { metrics } from './metrics.mjs'
 import { grantFile } from '../../scheduler/src/model-relay.mjs'
-import { monthStart, unitsPerYuan } from '../../scheduler/src/usage.mjs'
+import { monthStart } from '../../scheduler/src/usage.mjs'
 import { publications } from './publications.mjs'
 import { dataCatalog } from './data.mjs'
 
@@ -51,12 +51,13 @@ export async function dashboard(cfg,pool,readMetrics) {
       SELECT owner_id,count(*) FILTER(WHERE outcome<>'limited')::int AS requests,
         count(*) FILTER(WHERE outcome='limited')::int AS limited,
         sum(input_tokens+cached_tokens+output_tokens) AS tokens,sum(cached_tokens) AS cached,
-        sum(estimate) AS amount,sum(reserved) AS held FROM model_usage WHERE started_at>=`+monthStart+` GROUP BY owner_id
+        sum(input_tokens) AS input,sum(output_tokens) AS output,
+        count(*) FILTER(WHERE outcome='incomplete')::int AS incomplete FROM model_usage WHERE started_at>=`+monthStart+` GROUP BY owner_id
     ),versions AS (SELECT owner_id,count(*)::int AS files,sum(size_bytes) AS bytes FROM file_versions GROUP BY owner_id)
     SELECT e.id,e.login,e.enabled,d.department,w.id AS workspace,w.volume_id,w.container_id,w.state,w.failure,w.generation,
       w.last_active_at,w.pending_at,w.runtime_busy,w.archive_error,w.archive_pending,w.pulse_at,w.automation_at,
-      u.requests,u.limited,u.tokens,u.cached,u.amount,u.held,v.files,v.bytes,
-      p.monthly_fen,coalesce(p.models,'all') AS models
+      u.requests,u.limited,u.tokens,u.cached,u.input,u.output,u.incomplete,v.files,v.bytes,
+      p.paused,coalesce(p.models,'all') AS models
     FROM employees e JOIN workspaces w ON w.owner_id=e.id
     LEFT JOIN employee_departments d ON d.owner_id=e.id
     LEFT JOIN model_policy p ON p.owner_id=e.id LEFT JOIN usage u ON u.owner_id=e.id
@@ -74,8 +75,8 @@ export async function dashboard(cfg,pool,readMetrics) {
     busy:r.runtime_busy,draining:!!r.pending_at,archiveError:r.archive_error,pending:r.archive_pending,nextRun:r.automation_at,
     fresh:!!r.pulse_at && Date.now()-r.pulse_at.getTime()<10000,metrics:samples.items[r.container_id]??null,
     files:r.files??0,bytes:Number(r.bytes),requests:r.requests??0,limited:r.limited??0,tokens:Number(r.tokens),
-    cached:Number(r.cached),amount:Number(r.amount)/unitsPerYuan,held:Number(r.held)/unitsPerYuan,
-    monthlyFen:r.monthly_fen,models:r.models,...await grantInfo(cfg,r),
+    cached:Number(r.cached),input:Number(r.input),output:Number(r.output),incomplete:r.incomplete??0,
+    paused:!!r.paused,models:r.models,...await grantInfo(cfg,r),
   })))
   return {employees,policy,pending,reviews,datasets,userGroups,providers,departments:departments.map(d=>d.name),
     departmentIds:Object.fromEntries(departments.map(d=>[d.name,d.grant_identity])),

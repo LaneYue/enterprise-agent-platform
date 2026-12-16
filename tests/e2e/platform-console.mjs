@@ -8,7 +8,7 @@ import { issueAdminFile } from '../../apps/admin/src/operations.mjs'
 import { archive } from '../../apps/platform/src/files.mjs'
 import { digest,token } from '../../apps/platform/src/shared.mjs'
 import { reserveRelayPort } from '../../apps/scheduler/src/model-relay.mjs'
-import { reserveUsage,finishUsage,monthStart } from '../../apps/scheduler/src/usage.mjs'
+import { beginUsage,finishUsage,monthStart } from '../../apps/scheduler/src/usage.mjs'
 import { providerList } from '../../apps/scheduler/src/providers.mjs'
 import { code,post,spaceCookie,observeDisconnect } from './platform-access.mjs'
 import { employee } from './employee.mjs'
@@ -156,10 +156,11 @@ await withLab(async lab=>{
 
     await click('模型供应商')
     await click('添加供应商')
+    assert.equal(await dialog.getByText(/单价|人民币/).count(),0)
     const profile=service.profile
     for(const [label,value] of Object.entries({'供应商名称':profile.label,'接口根地址':profile.endpoint,
       '服务端密钥':profile.key,'模型标识':profile.defaultModel,'显示名称':'月报助手','上下文长度':'131072',
-      '最大输出':'16384','缓存命中':'0.10','普通输入':'1','输出':'3'}))await formInput(label).fill(value)
+      '最大输出':'16384'}))await formInput(label).fill(value)
     await wait('provider',()=>click('测试连接',dialog))
     await dialog.getByText(/默认模型连接正常/).waitFor()
     assert.equal((await providerList(pool)).length,0)
@@ -247,58 +248,63 @@ await withLab(async lab=>{
     await again.close()
     console.log('Browser provider configuration, failed rotation, real DSH turn, password reset, mux closure, file and history passed')
 
-    // A rejected request costs zero. A partial stream retains its original
-    // hold, even if the finalizer is retried. Give two requests just enough
-    // combined budget for one, then raise it and try again.
+    // Each completed request counts once. Missing usage stays unknown and
+    // simultaneous requests are independent of the size of the context.
     const subject={workspace:same.id,owner:same.owner_id,generation:same.generation,provider,profile:provider.models[0]}
-    const reserve=()=>reserveUsage(pool,subject,{model:profile.defaultModel,max_completion_tokens:1000})
-    const budget=async monthlyFen=>assert.equal((await request('budget',{login:user.name,models:'all',monthlyFen})).status,200)
-    await budget(20)
-    const pair=await Promise.all([reserve(),reserve()])
-    assert.equal(pair.filter(u=>u.denied===402).length,1)
-    const accepted=pair.find(u=>u.id)
-    await finishUsage(pool,accepted,200)
-    await finishUsage(pool,accepted,200,{input:1,cached:0,output:1})
-    assert.equal((await reserve()).denied,402)
-    await budget(60)
-    const last=await reserve()
-    assert(last.id)
-    await finishUsage(pool,last,200,{input:30,cached:8,output:2})
-    const incomplete=await pool.query('SELECT reserved,estimate,outcome FROM model_usage WHERE id=$1',[accepted.id])
-    assert.deepEqual(incomplete.rows[0],{reserved:'13407200',estimate:'0',outcome:'incomplete'})
-    const invoice={type:'usage',login:user.name,provider:provider.id,model:profile.defaultModel}
+    const begin=()=>beginUsage(pool,subject,{model:profile.defaultModel,max_completion_tokens:1000})
+    const pause=async paused=>assert.equal((await request('model-scope',{login:user.name,models:'all',paused})).status,200)
+    assert.equal((await request('budget',{login:user.name,models:'all',monthlyFen:25})).status,404)
+    await pause(true)
+    assert.equal((await begin()).denied,403)
+    await pause(false)
+    const [a,b,c]=await Promise.all([begin(),begin(),begin()])
+    assert(a.id&&b.id&&c.id)
+    await finishUsage(pool,a,200)
+    await finishUsage(pool,a,200,{input:1,cached:0,output:1})
+    await finishUsage(pool,b,200,{input:30,cached:8,output:2})
+    await finishUsage(pool,b,200,{input:30,cached:8,output:2})
+    await finishUsage(pool,c,200,{input:5,cached:10,output:15})
+    const unknown=await pool.query('SELECT input_tokens,cached_tokens,output_tokens,outcome FROM model_usage WHERE id=$1',[a.id])
+    assert.deepEqual(unknown.rows[0],{input_tokens:0,cached_tokens:0,output_tokens:0,outcome:'incomplete'})
+    const usageFilter={type:'usage',login:user.name,provider:provider.id,model:profile.defaultModel}
     const dates=await pool.query(`SELECT (`+monthStart+` AT TIME ZONE 'Asia/Shanghai')::date::text AS first,
       ((`+monthStart+` AT TIME ZONE 'Asia/Shanghai')::date-1)::text AS prior`)
     const {first,prior}=dates.rows[0]
     await pool.query(`INSERT INTO model_usage(owner_id,workspace_id,generation,model,provider_id,provider_name,
-      peak,estimate,outcome,started_at) VALUES($1,$2,$3,$4,$5,$6,false,500000000,'success',`+monthStart+`-interval '1 second')`,
+      input_tokens,output_tokens,outcome,started_at) VALUES($1,$2,$3,$4,$5,$6,111,22,'success',`+monthStart+`-interval '1 second')`,
       [same.owner_id,same.id,same.generation,profile.defaultModel,provider.id,profile.label])
     await pool.query(`INSERT INTO model_usage(owner_id,workspace_id,generation,model,provider_id,provider_name,
-      peak,estimate,outcome,started_at) VALUES($1,$2,$3,$4,gen_random_uuid(),$5,false,10000,'success',`+monthStart+`-interval '1 second')`,
+      input_tokens,output_tokens,outcome,started_at) VALUES($1,$2,$3,$4,gen_random_uuid(),$5,10000,250,'success',`+monthStart+`-interval '1 second')`,
       [same.owner_id,same.id,same.generation,profile.defaultModel,profile.label])
-    const old=(await request('report',{...invoice,from:prior,to:prior})).result
+    const old=(await request('report',{...usageFilter,from:prior,to:prior})).result
     assert.equal(old.options.filter(o=>o.name===profile.label).length,2)
     assert.equal(old.summary.count,1)
-    assert.equal(old.summary.estimate,'500000000')
-    const settled=(await request('report',{...invoice,from:first})).result
-    assert.equal(settled.summary.limited,2)
-    assert.equal(Number(settled.summary.reserved),13407200)
-    assert.equal(Number(settled.summary.unresolved),13407200)
+    assert.equal(Number(old.summary.tokens),133)
+    const settled=(await request('report',{...usageFilter,from:first})).result
+    assert.equal(settled.summary.limited,1)
     assert.equal(settled.summary.incomplete,1)
-    assert.equal((await request('report',{...invoice,from:first,to:prior})).status,400)
-    assert.equal((await request('report',{...invoice,from:'2026-02-31'})).status,400)
+    assert.equal(settled.rows.find(r=>r.id===b.id).tokens,40)
+    assert(!/"(estimate|reserved|pricing|held|amount|prices|monthlyFen)":/.test(JSON.stringify(settled)))
+    assert.equal((await request('report',{...usageFilter,from:first,to:prior})).status,400)
+    assert.equal((await request('report',{...usageFilter,from:'2026-02-31'})).status,400)
     await click('首页')
     const summary=await (await wait('overview',()=>click('刷新'))).json()
     const one=summary.employees.find(r=>r.login===user.name)
     assert.equal(one.tokens,Number(settled.summary.tokens))
-    assert.equal(one.amount,Number(settled.summary.estimate)/1e8)
-    assert.equal(one.held,Number(settled.summary.reserved)/1e8)
+    assert.equal(one.tokens,one.input+one.output+one.cached)
+    for(const key of ['input','output','cached'])assert.equal(one[key],Number(settled.summary[key]))
+    assert(!/"(estimate|reserved|pricing|held|amount|prices|monthlyFen)":/.test(JSON.stringify(summary)))
+    assert(!/费用|预算|单价|¥/.test(await page.locator('main').innerText()))
+    await snap('home-tokens')
+    await click('模型用量')
+    await page.getByText('本月用量',{exact:true}).waitFor()
+    await snap('models-tokens')
     assert.equal(one.requests+one.limited,settled.summary.count)
-    await wait('report',()=>page.locator('#metrics button').filter({hasText:'本月估算费用'}).click())
+    await wait('report',()=>page.locator('#metrics button').filter({hasText:'本月 Token'}).click())
     await page.locator('.ledger-summary').filter({hasText:'共 '+settled.summary.count+' 条'}).waitFor()
-    await page.getByText('待核对',{exact:true}).first().waitFor()
-    await button('计价依据').first().click()
-    await dialog.getByText(/每百万 Token/).waitFor()
+    await page.getByText('用量缺失',{exact:true}).first().waitFor()
+    await page.locator('.ledger-table tr').filter({hasText:'成功'}).first().getByRole('button',{name:'详情'}).click()
+    await dialog.getByText(/缓存命中.+输出.+Token/).waitFor()
     await click('关闭',dialog)
     await dialog.waitFor({state:'hidden'})
     const filters=page.locator('.report-filters')
@@ -310,15 +316,22 @@ await withLab(async lab=>{
     assert(await button('导出 CSV').isDisabled())
     await wait('report',()=>click('查询'))
     await button('导出 CSV').waitFor()
-    const charges=await csv()
-    assert.equal(charges.length,settled.summary.count+1)
-    assert(charges.slice(1).every(r=>r.includes('模拟报表')&&r.includes(provider.id)&&r.includes('same-id')&&r.includes('CNY/1M')))
-    const unresolved=charges[0].split(',').indexOf('"待核对（元）"')
-    assert(unresolved>0)
-    assert.equal(charges.filter(r=>r.split(',')[unresolved]==='"0.13407200"').length,1)
-    await page.locator('.ledger-summary').filter({hasText:'待核对 ¥0.134072（1 条）'}).waitFor()
-    await snap('charges')
-    console.log('Concurrent budget, hold, retry, top-up, billing snapshot, month boundary and usage export passed')
+    const usageRows=await csv()
+    assert.equal(usageRows.length,settled.summary.count+1)
+    assert(usageRows.slice(1).every(r=>r.includes('模拟报表')&&r.includes(provider.id)&&r.includes('same-id')))
+    assert(!/单价|费用|计价|预留|估算|人民币|CNY|金额|预算|¥/.test(usageRows.join('')))
+    const values=usageRows.slice(1).map(line=>line.split(',').map(val=>val.slice(1,-1)))
+    assert.deepEqual(values.find(v=>v.at(-1)===b.id).slice(6,10),['30','8','2','40'])
+    assert.deepEqual(values.find(v=>v.at(-1)===a.id).slice(6,10),['','','',''])
+    for(const [index,key] of ['input','cached','output','tokens'].entries()){
+      assert.equal(values.reduce((acc,line)=>acc+Number(line[index+6]),0),one[key])
+    }
+    await page.locator('.ledger-summary').filter({hasText:'用量缺失 1 条'}).waitFor()
+    await snap('tokens')
+    await page.setViewportSize({width:390,height:844})
+    assert(await page.evaluate(()=>document.body.scrollWidth<=innerWidth))
+    await page.setViewportSize({width:1440,height:900})
+    console.log('Concurrent requests, idempotent token totals, scoped access, month boundary and token export passed')
 
     // Audit a repeatable, multi-batch export, including safe CSV handling.
     const sensitive='sk-'+token()

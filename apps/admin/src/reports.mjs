@@ -1,6 +1,5 @@
 import { once } from 'node:events'
 import { HttpError } from '../../platform/src/store.mjs'
-import { unitsPerYuan } from '../../scheduler/src/usage.mjs'
 
 const pageSize=25
 const invalid=()=>{throw new HttpError(400,'请核对查询条件或日期范围。')}
@@ -30,9 +29,9 @@ function filters(input) {
     'activity a LEFT JOIN employees e ON e.id=a.owner_id'
   const where=clauses.length?' WHERE '+clauses.join(' AND '):''
   const cols=usage?`u.id,u.started_at AS time,e.login,u.provider_name AS provider,
-    coalesce(u.provider_id::text,'builtin') AS "providerId",u.model,u.protocol,u.pricing,
+    coalesce(u.provider_id::text,'builtin') AS "providerId",u.model,u.protocol,
     u.outcome,u.http_status AS status,u.input_tokens AS input,u.cached_tokens AS cached,u.output_tokens AS output,
-    u.estimate,u.reserved`:`a.seq AS id,a.occurred_at AS time,${account} AS login,a.kind,a.resource,a.source,a.generation,
+    u.input_tokens+u.cached_tokens+u.output_tokens AS tokens`:`a.seq AS id,a.occurred_at AS time,${account} AS login,a.kind,a.resource,a.source,a.generation,
     a.kind IN ('login','logout','activated','wake_requested','skill_save','skill_share','skill_cancel','skill_delete',
       'skill_toggle','skill_restore','data_read','data_denied','mcp_call','mcp_denied') AS "employeeAction",
     coalesce(a.actor,CASE WHEN a.kind IN ('admin_login','admin_logout','invitation_issued','disabled','enabled','model_granted',
@@ -60,18 +59,14 @@ export function csvRow(values) {
   }).join(',')+'\r\n'
 }
 
-const costs=['时间（北京时间）','员工','供应商','供应商编号','模型','协议','普通输入','缓存命中','输出','估算（元）','在途预留（元）','待核对（元）',
-  '计价单位','输入单价（分）','缓存单价（分）','输出单价（分）','结果','HTTP 状态','请求编号']
+const usageHeaders=['时间（北京时间）','员工','供应商','供应商编号','模型','协议','未命中缓存的输入 Token','缓存命中 Token','输出 Token','合计 Token','结果','HTTP 状态','请求编号']
 const events=['时间（北京时间）','员工','操作者类型','操作者','操作类型','对象及版本','授权来源','结果','工作区代次','记录编号']
 function csvRecord(item,usage) {
   const r=sanitize(item)
   const time=new Date(r.time.getTime()+8*3600000).toISOString().replace('T',' ').slice(0,19)
-  const p=r.pricing
-  return csvRow(usage?[time,r.login,r.provider,r.providerId,r.model,r.protocol,r.input,r.cached,r.output,
-    (Number(r.estimate)/unitsPerYuan).toFixed(8),
-    (r.outcome==='pending'?Number(r.reserved)/unitsPerYuan:0).toFixed(8),
-    (r.outcome==='incomplete'?Number(r.reserved)/unitsPerYuan:0).toFixed(8),
-    p?.unit,p?.inputFen,p?.cachedFen,p?.outputFen,r.outcome,r.status,r.id]:
+  const measured=r.outcome==='success'
+  return csvRow(usage?[time,r.login,r.provider,r.providerId,r.model,r.protocol,
+    ...(measured?[r.input,r.cached,r.output,r.tokens]:[null,null,null,null]),r.outcome,r.status,r.id]:
     [time,r.login,r.employeeAction?'employee':r.actor,r.actor,r.kind,r.resource,r.source,r.outcome,r.generation,r.id])
 }
 
@@ -86,7 +81,7 @@ export async function report(pool,input,res) {
       await db.query('DECLARE report_cursor NO SCROLL CURSOR FOR '+select,values)
       res.writeHead(200,{'content-type':'text/csv; charset=utf-8',
         'content-disposition':'attachment; filename="workthink-'+input.type+'.csv"'})
-      res.write('\uFEFF'+csvRow(usage?costs:events))
+      res.write('\uFEFF'+csvRow(usage?usageHeaders:events))
       const stopped=new AbortController()
       res.once('close',()=>stopped.abort())
       while(!res.destroyed) {
@@ -98,8 +93,9 @@ export async function report(pool,input,res) {
       res.end()
       return
     }
-    const extra=usage?`,COALESCE(sum(u.estimate),0) AS estimate,COALESCE(sum(u.reserved),0) AS reserved,
-      COALESCE(sum(u.reserved) FILTER(WHERE u.outcome='incomplete'),0) AS unresolved,
+    const extra=usage?`,COALESCE(sum(u.input_tokens),0) AS input,
+      COALESCE(sum(u.cached_tokens),0) AS cached,COALESCE(sum(u.output_tokens),0) AS output,
+      count(*) FILTER(WHERE u.outcome='pending')::int AS pending,
       count(*) FILTER(WHERE u.outcome='incomplete')::int AS incomplete,
       COALESCE(sum(u.input_tokens+u.cached_tokens+u.output_tokens),0) AS tokens,
       count(*) FILTER(WHERE u.outcome='limited')::int AS limited`:''

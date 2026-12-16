@@ -28,11 +28,11 @@ function renderProviders(root,overview) {
       el('fields').append(paragraph(copy))
     }
     buttons.append(button('编辑',()=>editProvider(item)))
-    if(item.configured)buttons.append(button('测试',()=>operate('test','测试连接','将向默认模型发送简短的测试消息，可能产生少量费用。')))
+    if(item.configured)buttons.append(button('测试',()=>operate('test','测试连接','将向默认模型发送简短的测试消息，会消耗少量 Token。')))
     if(item.enabled) buttons.append(button('停用',()=>operate('disable','停用供应商','停用后 '+count+' 位已授权员工的此供应商新请求将被拒绝。保留配置和历史账目。')))
     else {
       if(item.configured)buttons.append(button('启用',()=>operate('enable','启用供应商','先测试默认模型。成功后，仍有有效授权的员工可再次调用。')))
-      buttons.append(button('删除',()=>operate('delete','删除供应商','删除连接配置与已保存的密钥，保留历史费用。重新添加后需再次授权。')))
+      buttons.append(button('删除',()=>operate('delete','删除供应商','删除连接配置与已保存的密钥，保留历史 Token 用量。重新添加后需再次授权。')))
     }
     const model=item.models.find(m=>m.id===item.defaultModel)
     const row=cells([providerLine(item.label,item.endpoint),item.protocol==='openai-completions'?'OpenAI Chat':'Anthropic Messages',
@@ -93,10 +93,7 @@ function editProvider(prior) {
     item.name=input(container,'显示名称',model?.name??'',{maxLength:64})
     item.contextWindow=input(container,'上下文长度',model?.contextWindow??65536,{type:'number',min:1,max:2097152})
     item.maxTokens=input(container,'最大输出',model?.maxTokens??4096,{type:'number',min:1,max:393216})
-    const fees=create('div',null,'provider-fees')
-    item.prices=['缓存命中','普通输入','输出'].map((title,i)=>input(fees,title,model?model.prices[i]/100:'',
-      {type:'number',min:0,max:100000,step:'0.01',placeholder:'元 / 百万'}))
-    container.append(fees,remove)
+    container.append(remove)
     parts.push(item)
     item.id.oninput=item.name.oninput=refresh
     list.append(container)
@@ -119,8 +116,7 @@ function editProvider(prior) {
     finally { test.disabled=false }
   })
   let version=0
-  fields.append(create('strong','模型与单价'),paragraph('单价以人民币元 / 百万 Token 计。免费模型可填写 0。'),
-    list,more,defaults.parentElement,paragraph('测试与保存都会向默认模型发送简短测试消息，可能产生少量费用。'),test,result)
+  fields.append(create('strong','模型配置'),list,more,defaults.parentElement,paragraph('测试与保存都会向默认模型发送简短测试消息，会消耗少量 Token。'),test,result)
   list.addEventListener('input',()=>{version++;result.textContent=''})
   for(const x of [label,protocol,target,key,defaults]) x.addEventListener('input',()=>{version++;result.textContent=''})
   for(const model of prior?.models??[null]) add(model)
@@ -128,7 +124,7 @@ function editProvider(prior) {
     return {action,id:prior?.id,revision:prior?.revision,label:label.value.trim(),protocol:protocol.value,
       endpoint:target.value.trim(),key:key.value.trim(),defaultModel:parts.find(x=>x.uid===defaults.value)?.id.value.trim(),
       models:parts.map(item=>({id:item.id.value.trim(),name:item.name.value.trim(),contextWindow:item.contextWindow.valueAsNumber,
-        maxTokens:item.maxTokens.valueAsNumber,prices:item.prices.map(p=>Math.round(p.valueAsNumber*100))}))}
+        maxTokens:item.maxTokens.valueAsNumber}))}
   }
   label.focus()
 }
@@ -187,8 +183,8 @@ function grant(row) {
     const registered=source.value==='managed'
     catalog.hidden=preferred.parentElement.hidden=!registered
     restart.disabled=row.state!=='ready'
-    hint.textContent=registered?'仅所选模型可用。默认值用于新会话，已撤权的旧会话须重新选择模型。请确认允许向所选服务发送的内容和费用。':
-      source.value==='off'?'撤销后仍保留员工的文件和历史对话。':'员工请求将通过所选宿主凭据发往 DeepSeek，可能产生费用。'
+    hint.textContent=registered?'仅所选模型可用。默认值用于新会话，已撤权的旧会话须重新选择模型。请确认允许向所选服务发送的内容。':
+      source.value==='off'?'撤销后仍保留员工的文件和历史对话。':'员工请求将通过所选宿主凭据发往 DeepSeek，请核对可发送的数据范围。'
   }
   source.onchange()
 }

@@ -212,9 +212,8 @@ button.text.danger-text{color:var(--danger)}
 .feature-hint,.ledger-summary{margin:16px 0}
 .feature-empty{padding:40px 16px;text-align:center;border:1px solid var(--line);border-radius:12px}
 dialog:has(.provider-models){width:min(610px,94vw)}
-.provider-model,.provider-fees{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.provider-model{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .provider-model{padding:14px;border:1px solid var(--line);border-radius:10px}
-.provider-fees{grid-column:1/-1;grid-template-columns:repeat(3,minmax(0,1fr))}
 .provider-model>button{justify-self:start}
 .report-filters{display:flex;gap:12px;align-items:end;flex-wrap:wrap;padding:16px 0;border-block:1px solid var(--line)}
 .report-filters label{display:grid;gap:5px;flex:1;min-width:120px}
@@ -224,7 +223,7 @@ dialog:has(.provider-models){width:min(610px,94vw)}
 .report-filters+p:not(:empty){margin-top:14px;font-size:13px}
 .ledger-table td{max-width:32ch;overflow-wrap:anywhere;white-space:normal}
 .ledger-table td:first-child{white-space:nowrap}
-.charge-result{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.usage-result{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .ledger-table button.text{padding:2px 0;color:var(--link);min-height:24px}
 @media(max-width:1280px){
   .toolbar{flex-wrap:wrap}
@@ -252,7 +251,7 @@ dialog:has(.provider-models){width:min(610px,94vw)}
   .ledger-table td>div{max-width:65%}
   .feature-toolbar{gap:6px}
   dialog form{padding:18px}
-  .provider-model,.provider-fees{gap:8px}
+  .provider-model{gap:8px}
   .provider-model{padding:10px}
   .provider-model input{padding-inline:6px}
 }

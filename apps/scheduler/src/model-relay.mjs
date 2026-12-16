@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { pipeline } from 'node:stream/promises'
 import { digest } from '../../platform/src/shared.mjs'
-import { UsageTap, reserveUsage, finishUsage } from './usage.mjs'
+import { UsageTap, beginUsage, finishUsage } from './usage.mjs'
 import { checkedReply } from './model-response.mjs'
 import { resolveManaged, providerHeaders } from './providers.mjs'
 
@@ -115,9 +115,9 @@ export function modelRelay(authorize,send=fetch,pool) {
         }
         // Validate and forward the same parsed object, including its model ID.
         body=Buffer.from(JSON.stringify(payload))
-        usage=await reserveUsage(pool,identity,payload)
+        usage=await beginUsage(pool,identity,payload)
         if (usage.denied) return reject(res,usage.denied,usage.message)
-        // The employee budget lock can queue us behind another request.
+        // The employee row lock can queue us behind another request.
         // A revoked or replaced grant must not survive that wait.
         if (identity.current&&!await identity.current()){
           status=403

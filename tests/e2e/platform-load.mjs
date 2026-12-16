@@ -16,7 +16,6 @@ import { docker } from '../../apps/scheduler/src/deployment.mjs'
 import { RuntimeHost } from '../../apps/scheduler/src/docker.mjs'
 import { configureModel } from '../../apps/scheduler/src/model-access.mjs'
 import { reserveRelayPort } from '../../apps/scheduler/src/model-relay.mjs'
-import { setBudget } from '../../apps/scheduler/src/usage.mjs'
 import { digest } from '../../apps/platform/src/shared.mjs'
 
 const live=process.argv[2]==='local-dsh'
@@ -62,7 +61,6 @@ async function prepare(lab,host,browser,index) {
   const row=await lab.row(name)
   await docker(['exec','-i',row.container_id,'node','--input-type=module'],{input:setup})
   if(live) {
-    await setBudget(lab.pool,name,3000,'all')
     await configureModel(lab.cfg,lab.pool,name,'local-dsh')
   }
   await post(u.context,lab.cfg.origin,'/platform/logout')
@@ -219,7 +217,7 @@ await withLab(async lab=>{
     stats.latency=Object.fromEntries(['login','ready','execution','checked'].map(key=>[key,summary(measured.map(m=>m[key]))]))
     stats.stopped=(await lab.pool.query("SELECT count(*)::int AS n FROM activity WHERE kind='idle_stopped'")).rows[0].n
     stats.usage=(await lab.pool.query(`SELECT model,outcome,count(*)::int AS requests,sum(input_tokens) AS input,
-      sum(cached_tokens) AS cached,sum(output_tokens) AS output,sum(estimate)/100000000.0 AS amount
+      sum(cached_tokens) AS cached,sum(output_tokens) AS output,sum(input_tokens+cached_tokens+output_tokens) AS tokens
       FROM model_usage GROUP BY model,outcome`)).rows
     console.log(JSON.stringify(stats))
     await writeFile(path+'.json',JSON.stringify({...stats,measured},null,2))

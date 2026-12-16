@@ -1,24 +1,11 @@
 import { Transform } from 'node:stream'
-import { event, transaction } from '../../platform/src/shared.mjs'
+import { transaction } from '../../platform/src/shared.mjs'
 
-// CNY per million tokens, expressed in fen. Source and effective date are
-// documented in docs/development/platform.md. Rates are estimates, not bills.
-const rates = { flash:[2,100,400], pro:[15,450,1350] }
-export const unitsPerYuan = 100000000
 export const monthStart = "date_trunc('month', now() AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai'"
 
 export function modelFamily(model) {
   if (model==='deepseek-v4-pro') return 'pro'
   if (['deepseek-flash','deepseek-v4-flash','deepseek-v4-flash-vision-exp'].includes(model)) return 'flash'
-}
-export function isPeak(time) {
-  const day=time.getUTCDay(), hour=time.getUTCHours()
-  return day>=1 && day<=5 && ((hour>=1 && hour<4) || (hour>=6 && hour<10))
-}
-
-export function estimate(family,peak,{input,cached,output}) {
-  const [hit,miss,out] = rates[family]
-  return (cached*hit + input*miss + output*out)*(peak ? 2:1)
 }
 
 export class UsageTap extends Transform {
@@ -99,22 +86,21 @@ export class UsageTap extends Transform {
   }
 }
 
-export async function setBudget(pool,login,monthlyFen,models) {
-  if (!['all','flash','pro'].includes(models) || (monthlyFen!==null &&
-    (!Number.isSafeInteger(monthlyFen) || monthlyFen<0 || monthlyFen>100000000))) throw new Error('模型或预算无效。')
+export async function setModelScope(pool,login,models,paused) {
+  if (!['all','flash','pro'].includes(models)||typeof paused!=='boolean') throw Error('模型范围无效。')
   await transaction(pool,async db=>{
     const {rows:[user]}=await db.query('SELECT id FROM employees WHERE login=$1 FOR UPDATE',[login])
-    if (!user) throw new Error('账号不存在。')
-    await db.query(`INSERT INTO model_policy(owner_id,monthly_fen,models) VALUES ($1,$2,$3)
-      ON CONFLICT(owner_id) DO UPDATE SET monthly_fen=$2,models=$3`,[user.id,monthlyFen,models])
-    await event(db,user.id,'budget_changed')
+    if (!user) throw Error('账号不存在。')
+    await db.query(`INSERT INTO model_policy(owner_id,models,paused) VALUES ($1,$2,$3)
+      ON CONFLICT(owner_id) DO UPDATE SET models=$2,paused=$3`,[user.id,models,paused])
+    await db.query(`INSERT INTO activity(owner_id,kind,actor,resource,outcome)
+      VALUES($1,'model_scope_changed','admin',$2,'success')`,[user.id,paused?'paused':models])
   })
 }
 
-// Serialize budget reservations per employee. Reserve a worst-case context
-// and maximum requested output at the peak price before using the provider.
-// If the provider never reports complete usage, retain that hold this month.
-export async function reserveUsage(pool,subject,body) {
+// The pending row protects active streams from idle reclamation and backup.
+// Model and workspace authorization are independent from token measurement.
+export async function beginUsage(pool,subject,body) {
   const model=body?.model
   const family=modelFamily(model)
   const profile=subject.profile
@@ -124,10 +110,6 @@ export async function reserveUsage(pool,subject,body) {
       limit>(profile?.maxTokens??393216) || body.n!==undefined&&body.n!==1 ||
       body.max_tokens!==undefined&&body.max_completion_tokens!==undefined)
     return {denied:400,message:'模型或输出上限不受支持。'}
-  const peak=!profile&&isPeak(new Date())
-  const prices=profile?.prices??rates[family].map(v=>peak?v*2:v)
-  const hold=profile?Math.max(prices[0],prices[1])*profile.contextWindow+prices[2]*limit:
-    estimate(family,true,{input:1048576,cached:0,output:limit})
   return transaction(pool,async db=>{
     const {rows:[user]}=await db.query(`SELECT id FROM employees WHERE id=$1 AND enabled FOR UPDATE`,[subject.owner])
     if (!user) return {denied:403,message:'员工已停用。'}
@@ -140,33 +122,22 @@ export async function reserveUsage(pool,subject,body) {
         AND revision=$3 AND enabled FOR SHARE`,[provider.id,provider.binding,provider.revision])
       if(!current.rowCount) return {denied:403,message:'供应商已停用或配置已更新。'}
     }
-    const {rows:[policy]}=await db.query('SELECT * FROM model_policy WHERE owner_id=$1',[subject.owner])
-    let denied=0
-    if (!profile && policy && policy.models!=='all' && policy.models!==family) denied=403
-    if (!denied && policy?.monthly_fen!=null) {
-      const {rows:[row]}=await db.query(`SELECT COALESCE(sum(estimate+reserved),0) AS used
-        FROM model_usage WHERE owner_id=$1 AND started_at>=`+monthStart,[subject.owner])
-      if (policy.monthly_fen===0||Number(row.used)+hold>policy.monthly_fen*1000000) denied=402
-    }
+    const {rows:[policy]}=await db.query('SELECT models,paused FROM model_policy WHERE owner_id=$1',[subject.owner])
+    const denied=policy?.paused || (!profile && policy && policy.models!=='all' && policy.models!==family)
     const {rows:[usage]}=await db.query(`INSERT INTO model_usage
-      (owner_id,workspace_id,generation,model,peak,reserved,outcome,http_status,completed_at,
-        provider_id,provider_name,protocol,pricing)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,CASE WHEN $7='limited' THEN now() END,$9,$10,$11,$12) RETURNING id`,
-    [subject.owner,subject.workspace,subject.generation,model,peak,denied?0:hold,denied?'limited':'pending',denied||null,
-      provider?.id??null,provider?.label??'DeepSeek',provider?.protocol??'anthropic-messages',
-      JSON.stringify({unit:'CNY/1M',cachedFen:prices[0],inputFen:prices[1],outputFen:prices[2]})])
-    if (denied) return {denied,message:denied===402?'本月模型预算不足，请联系管理员。':'本账号未开放该模型。'}
-    return {id:usage.id,peak,family,prices}
+      (owner_id,workspace_id,generation,model,outcome,http_status,completed_at,provider_id,provider_name,protocol)
+      VALUES ($1,$2,$3,$4,$5,$6,CASE WHEN $5='limited' THEN now() END,$7,$8,$9) RETURNING id`,
+    [subject.owner,subject.workspace,subject.generation,model,denied?'limited':'pending',denied?403:null,
+      provider?.id??null,provider?.label??'DeepSeek',provider?.protocol??'anthropic-messages'])
+    if (denied) return {denied:403,message:policy?.paused?'此账号已暂停模型调用。':'本账号未开放该模型。'}
+    return {id:usage.id}
   })
 }
 
 export async function finishUsage(pool,usage,status,totals) {
   if (!usage?.id) return
-  const outcome=totals ? 'success' : status>=400 && status<500 ? 'error':'incomplete'
-  const amount=totals ? totals.cached*usage.prices[0]+totals.input*usage.prices[1]+totals.output*usage.prices[2] : 0
+  const outcome=totals?'success':status>=400 && status<500?'error':'incomplete'
   await pool.query(`UPDATE model_usage SET outcome=$2,http_status=$3,completed_at=now(),
-    input_tokens=$4,cached_tokens=$5,output_tokens=$6,estimate=$7,
-    reserved=CASE WHEN $2='incomplete' THEN reserved ELSE 0 END
-    WHERE id=$1 AND outcome='pending'`,[usage.id,outcome,status||null,totals?.input||0,totals?.cached||0,
-    totals?.output||0,amount])
+    input_tokens=$4,cached_tokens=$5,output_tokens=$6
+    WHERE id=$1 AND outcome='pending'`,[usage.id,outcome,status||null,totals?.input??0,totals?.cached??0,totals?.output??0])
 }

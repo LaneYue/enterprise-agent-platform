@@ -5,7 +5,7 @@ const managedRoute=id=>/^wt-[a-f0-9-]{36}$/.test(id)
 export async function explainModelError({provider,failure,signal},next) {
   const action=await next()
   if(action||signal?.aborted||!managedRoute(provider))return action
-  if(failure.status===402)throw new Error('当前模型预算或服务余额不足，请联系管理员核对。')
+  if(failure.status===402)throw new Error('上游模型服务余额不足，请联系管理员核对。')
   if(failure.code==='AUTH')
     throw new Error('当前模型不可用或授权已变化。请重新选择已授权的模型，或联系管理员检查连接。')
 }

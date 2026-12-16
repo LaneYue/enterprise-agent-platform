@@ -197,7 +197,7 @@ async function renderGroups(root,data,signal) {
     const output=create('div')
     person.add(new Option('选择员工账号',''))
     for(const p of people) person.add(new Option(p.login+' · '+(p.department||'无部门'),p.login))
-    main.append(row(person),output,paragraph('此处列出企业资源的当前有效来源，个人技能、内置技能和模型预算独立管理。'))
+    main.append(row(person),output,paragraph('此处列出企业资源的当前有效来源，个人技能、内置技能和模型授权独立管理。'))
     person.onchange=async()=>{
       const token=++lookup,login=person.value
       output.replaceChildren()

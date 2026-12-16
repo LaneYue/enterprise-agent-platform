@@ -1,6 +1,6 @@
 'use strict'
 
-const reportOutcomes={success:'成功',denied:'已拒绝',pending:'预留中',incomplete:'待核对',limited:'已拦截',
+const reportOutcomes={success:'成功',denied:'已拒绝',pending:'请求中',incomplete:'用量缺失',limited:'已拦截',
   error:'调用失败',deferred:'已延后',failed:'失败',queued:'排队中'}
 function localDay(value=new Date()) {
   return new Date(value.getTime()+28800000).toISOString().slice(0,10)
@@ -12,7 +12,7 @@ function reportPage(usage) {
     const current=reportFilters[type]??{from:usage?localDay().slice(0,8)+'01':'',to:usage?localDay():'',page:1}
     let submitted,sequence=0,edited=false,exporting=false
     const toolbar=create('div',null,'feature-toolbar')
-    const back=button('返回预算与授权',()=>navigate('models'))
+    const back=button('返回模型用量',()=>navigate('models'))
     if(usage)toolbar.append(back)
     const download=button('导出 CSV',async()=>{
       const snapshot=submitted,stamp=sequence
@@ -68,7 +68,7 @@ function reportPage(usage) {
     const alert=create('p',null,'danger-text')
     alert.setAttribute('role','alert')
     root.append(toolbar,filters,alert,summary,content,pager)
-    const columns=usage?['时间','员工','供应商 / 模型','用量','估算 / 预留','结果']:['时间','操作','操作者','关联员工','对象及版本','来源','结果']
+    const columns=usage?['时间','员工','供应商 / 模型',num('普通输入'),num('缓存命中'),num('输出'),num('总 Token'),'结果']:['时间','操作','操作者','关联员工','对象及版本','来源','结果']
     const label=(name,id)=>name+' · '+(id==='builtin'?'内置':id.slice(0,8))
     const rowFor=r=>{
       const time=new Date(r.time).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})
@@ -76,23 +76,19 @@ function reportPage(usage) {
       if(!usage)return cells([formatted,eventNames[r.kind]??r.kind,
         r.employeeAction?'员工 · '+r.actor:r.actor==='admin'?'管理员':r.actor==='system'?'系统':r.actor,r.login,
         r.resource,r.source,reportOutcomes[r.outcome]??r.outcome])
-      const charges=stack(amount(r.estimate/100000000),Number(r.reserved)?
-        (r.outcome==='incomplete'?'待核对 ':'在途 ')+amount(r.reserved/100000000):'')
-      const price=r.pricing
-      const detail=button('计价依据',()=>{
-        dialog('本次调用的计价依据','关闭',async()=>{el('modal').close();return null})
+      const count=value=>num(r.outcome==='success'?fmt(value):'—')
+      const detail=button('详情',()=>{
+        dialog('请求详情','关闭',async()=>{el('modal').close();return null})
         el('fields').append(paragraph(r.provider+' · '+r.model+' · '+r.protocol),
-          paragraph('普通输入 '+fmt(r.input)+'，缓存命中 '+fmt(r.cached)+'，输出 '+fmt(r.output)+' Token。'),
-          paragraph(price?'每百万 Token 单价为普通输入 '+amount(price.inputFen/100)+'、缓存命中 '+amount(price.cachedFen/100)+'、输出 '+amount(price.outputFen/100)+'。':'历史记录只保留当时金额。'),
-          paragraph(r.outcome==='incomplete'?'用量不完整，本月保留 '+amount(r.reserved/100000000)+' 待核对，请按请求编号核对供应商账单。':
-            '估算 '+amount(r.estimate/100000000)+'，预留 '+amount(r.reserved/100000000)+'。'),
-          paragraph('供应商编号 '+r.providerId),paragraph('请求编号 '+r.id))
+          paragraph(r.outcome==='success'?'普通输入 '+fmt(r.input)+' + 缓存命中 '+fmt(r.cached)+' + 输出 '+fmt(r.output)+' = '+fmt(r.tokens)+' Token':
+            r.outcome==='incomplete'?'服务未返回完整用量，未计入 Token 总数。':reportOutcomes[r.outcome]??r.outcome),
+          paragraph('HTTP 状态 '+(r.status??'—')),paragraph('供应商编号 '+r.providerId),paragraph('请求编号 '+r.id))
         el('cancel').hidden=true
       })
       const result=stack(reportOutcomes[r.outcome]??r.outcome)
-      result.className='charge-result'
+      result.className='usage-result'
       result.append(detail)
-      return cells([formatted,r.login,stack(label(r.provider,r.providerId),r.model),stack(fmt(r.input+r.cached+r.output)+' Token','缓存 '+fmt(r.cached)),charges,result])
+      return cells([formatted,r.login,stack(label(r.provider,r.providerId),r.model),count(r.input),count(r.cached),count(r.output),count(r.tokens),result])
     }
     async function read(page,first=false) {
       const n=++sequence
@@ -113,15 +109,17 @@ function reportPage(usage) {
         const selected=(usage?body.provider:body.kind)??''
         if(selected&&![...option.options].some(o=>o.value===selected))option.add(new Option(selected,selected))
         option.value=selected
-        summary.textContent=usage?'共 '+fmt(totals.count)+' 条，拦截 '+fmt(totals.limited)+' 次 · '+fmt(totals.tokens)+' Token · 估算 '+
-          amount(totals.estimate/100000000)+' · 在途预留 '+amount((totals.reserved-totals.unresolved)/100000000)+
-          ' · 待核对 '+amount(totals.unresolved/100000000)+'（'+fmt(totals.incomplete)+' 条）':'共 '+fmt(totals.count)+' 条记录'
+        summary.textContent=usage?fmt(totals.tokens)+' Token · 普通输入 '+fmt(totals.input)+' · 缓存命中 '+
+          fmt(totals.cached)+' · 输出 '+fmt(totals.output)+' · 共 '+fmt(totals.count)+' 条'+
+          (totals.incomplete?' · 用量缺失 '+fmt(totals.incomplete)+' 条':'')+
+          (totals.pending?' · 请求中 '+fmt(totals.pending)+' 条':'')+
+          (totals.limited?' · 已拦截 '+fmt(totals.limited)+' 条':''):'共 '+fmt(totals.count)+' 条记录'
         const frame=create('div',null,'table-wrap ledger-table')
         const table=create('table'),head=create('thead'),rows=create('tbody')
         head.append(cells(columns,true))
         for (const r of result.rows) {
           const row=rowFor(r)
-          for(const cell of row.cells)cell.dataset.label=columns[cell.cellIndex]
+          for(const cell of row.cells)cell.dataset.label=head.rows[0].cells[cell.cellIndex].textContent
           rows.append(row)
         }
         table.append(head,rows)
