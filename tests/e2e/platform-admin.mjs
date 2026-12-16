@@ -9,7 +9,7 @@ import { digest,token } from '../../apps/platform/src/shared.mjs'
 import { docker } from '../../apps/scheduler/src/deployment.mjs'
 import { onlyRuntime,reclaim } from '../../apps/scheduler/src/idle.mjs'
 import { RuntimeHost } from '../../apps/scheduler/src/docker.mjs'
-import { beginUsage,finishUsage } from '../../apps/scheduler/src/usage.mjs'
+import { beginUsage,finishUsage,setModelScope } from '../../apps/scheduler/src/usage.mjs'
 import { employee } from './employee.mjs'
 import { withLab,until } from './platform-lab.mjs'
 
@@ -103,6 +103,12 @@ async function scenario(lab) {
     await action(a.name,'范围')
     await dialog.getByLabel('允许的模型').selectOption('flash')
     assert.equal(await dialog.getByLabel(/预算|单价/).count(),0)
+    // A stale scope edit must not undo another operator's pause.
+    await setModelScope(pool,a.name,'all',true)
+    await dialog.getByRole('button',{name:'保存',exact:true}).click()
+    await dialog.getByText(/模型范围已变化/).waitFor()
+    assert.equal((await pool.query('SELECT paused FROM model_policy WHERE owner_id=$1',[a1.owner_id])).rows[0].paused,true)
+    await setModelScope(pool,a.name,'all',false,{models:'all',paused:true})
     await saved('保存')
     const subject={workspace:a1.id,owner:a1.owner_id,generation:a1.generation}
     const run=model=>beginUsage(pool,subject,{model,max_tokens:1024})

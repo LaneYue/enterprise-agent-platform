@@ -155,21 +155,25 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
         check(typeof body.enabled==='boolean')
         await setEnabled(pool,login,body.enabled)
       } else if(path==='/api/model-scope') {
-        try {await setModelScope(pool,login,body.models,body.paused)}
-        catch {throw new PublicError(400,'账号或模型范围无效。')}
+        try {await setModelScope(pool,login,body.models,body.paused,body.previous??null)}
+        catch(error) {
+          if(error.status===409)throw new PublicError(409,error.message)
+          throw new PublicError(400,'账号或模型范围无效。')
+        }
       } else if(path==='/api/model') {
         check(['platform','local-dsh','off','managed'].includes(body.source) && typeof body.restart==='boolean')
         check(validToken(body.previous),409,'请刷新后重新核对员工当前的授权。')
         const {rows:[workspace]}=await pool.query(`SELECT w.*,EXISTS (SELECT 1 FROM transfers WHERE workspace_id=w.id
           AND expires_at>now()) AS transferring FROM workspaces w JOIN employees e ON e.id=w.owner_id WHERE e.login=$1`,[login])
         check(workspace,404,'账号不存在。')
+        if (body.restart) check(body.generation===workspace.generation,409,'个人工作区已重新启动。请刷新并核对后再操作。')
         if (body.restart) check(workspace.state==='ready' && !workspace.runtime_busy && !workspace.transferring &&
           workspace.archive_pending===0 && !workspace.archive_error && workspace.pulse_at && Date.now()-workspace.pulse_at<8000,
           409,'当前工作区正在运行任务、存档或状态不明。请稍后重试，或取消立即重启。')
         let record
         try {
           if (body.source!=='off') await ensureRelay()
-          record=await configureModel(cfg,pool,login,body.source,body.selection,body.previous)
+          record=await configureModel(cfg,pool,login,body.source,body.selection,body.previous,body.restart?workspace.generation:undefined)
         } catch(error) {
           if(error instanceof PublicError) throw error
           throw new PublicError(409,'请确认员工工作区已启动、所选宿主凭据存在且可用。')}

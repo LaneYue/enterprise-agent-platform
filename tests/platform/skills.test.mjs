@@ -82,3 +82,19 @@ test('identity and publication scopes are refused before any database action',as
     await assert.rejects(modifySkill(null,{},input),{status:400})
   await assert.rejects(review(null,{decision:'approve',id:'invalid'}),{status:400})
 })
+
+test('creating or enabling a command checks local packages, while editing a disabled skill stays possible',async()=>{
+  const probe=async(name,sessionId)=>{
+    assert.equal(name,'my-unit')
+    assert.equal(sessionId,'session-one')
+    return true
+  }
+  const item={name:'my-unit',sessionId:'session-one'}
+  const markdown='---\nname: my-unit\ndescription: 测试\n---\n核对。'
+  for(const input of [{action:'save',...item},{action:'save',markdown,sessionId:item.sessionId},
+    {action:'toggle',enabled:true,revision:1,...item}])
+    await assert.rejects(modifySkill(null,{},input,probe),{status:409})
+  const pool={connect:async()=>{throw Error('reached current revision check')}}
+  for(const action of ['save','restore','toggle','delete'])
+    await assert.rejects(modifySkill(pool,{},{action,...item,revision:1,enabled:false},probe),/current revision/)
+})

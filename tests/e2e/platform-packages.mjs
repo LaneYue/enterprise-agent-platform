@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir,readFile,writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
-import { unzipSync } from 'fflate'
+import { unzipSync,zipSync } from 'fflate'
 import { restartConfiguredWorkspace } from '../../apps/scheduler/src/model-access.mjs'
 import { employee } from './employee.mjs'
 import { installAdapter } from './offline-model.mjs'
@@ -37,6 +37,86 @@ async function folderImport(cfg,page) {
   assert.deepEqual(Buffer.from(zip['copied-folder/assets/table.bin']),binary)
   await click(dialog,'关闭技能库')
   console.log('Folder import and binary resource round-trip passed.')
+}
+
+async function skillRequest(page,body,pack=false) {
+  return page.evaluate(async({body,pack})=>{
+    const headers={'content-type':'application/json'}
+    if(pack) headers['x-workthink-package']='1'
+    const response=await fetch(pack?'/workthink/skill-packages':'/platform/skills',{
+      method:'POST',headers,body:JSON.stringify(body)})
+    return {status:response.status,data:await response.json()}
+  },{body,pack})
+}
+
+async function collisions(page,other,sessionId) {
+  const d=library(page)
+  const command='my-collision'
+  const text=name=>'---\nname: '+name+'\ndescription: 核对合成数据\n---\n核对数量。'
+  const save={action:'save',name:command,title:'合成流程',description:'核对合成数据',content:'核对数量。'}
+  const zip=Buffer.from(zipSync({'SKILL.md':Buffer.from(text(command))})).toString('base64')
+  const pack=(action,digest)=>skillRequest(page,{action,sessionId,zip,digest},true)
+  const single=body=>skillRequest(page,body)
+  const conflict=()=>d.getByText('已有同名个人技能包',{exact:false}).waitFor()
+
+  // A package exists before a new single-file command. Also check the
+  // request without a conversation, and a foreign session from the other user.
+  assert.equal((await single({...save,name:'my-quarter'})).status,409)
+  assert.equal((await skillRequest(other,{...save,sessionId})).status,403)
+  await click(page,'技能库')
+  await click(d,'创建技能')
+  await click(d,'手动编写')
+  for(const [label,value] of [['技能名称',save.title],['命令名','my-quarter'],['适用场景',save.description],['技能内容',save.content]])
+    await d.getByLabel(label).fill(value)
+  await click(d,'保存')
+  await conflict()
+  assert.equal(await d.getByLabel('技能内容').inputValue(),save.content)
+  page.once('dialog',prompt=>prompt.accept())
+  await click(d,'取消')
+  await click(d,'创建技能')
+  await click(d,'导入')
+  await d.getByLabel('文件内容').fill(text('my-quarter'))
+  await click(d,'确认导入')
+  await conflict()
+  assert.equal(await d.getByLabel('文件内容').inputValue(),text('my-quarter'))
+  page.once('dialog',prompt=>prompt.accept())
+  await click(d,'关闭技能库')
+
+  // A command created after a successful preview must stop the install,
+  // even before DSH's periodic catalog refresh.
+  const initial=await pack('preview')
+  assert.equal(initial.status,200)
+  assert.equal((await single(save)).status,200)
+  assert.equal((await pack('install',initial.data.digest)).status,409)
+  assert.equal((await pack('preview')).status,409)
+  const toggle=(enabled,revision)=>single({action:'toggle',name:command,revision,enabled})
+  assert.equal((await toggle(false,1)).status,200)
+  const preview=await until(async()=>{
+    const reply=await pack('preview')
+    return reply.status===200&&reply.data
+  },'Disabled command remained in discovery',18000)
+  assert.equal((await pack('install',preview.digest)).status,200)
+  assert.equal((await toggle(true,1)).status,409)
+  // The disabled item remains editable and its history is intact.
+  assert.equal((await single({...save,revision:1,content:'改进步骤。'})).status,200)
+  assert.equal((await single({action:'restore',name:command,revision:2,version:1})).status,200)
+  assert.equal((await toggle(true,3)).status,409)
+  const record=await page.evaluate(async name=>(await (await fetch('/platform/skills')).json()).skills.find(s=>s.name===name),command)
+  assert(!record.enabled&&record.revision===3&&record.content===save.content)
+  await until(async()=>{
+    const output=await skillRequest(page,{action:'list',sessionId},true)
+    return output.data.packages?.some(p=>p.name===command)
+  },'New package not discovered')
+  await click(page,'技能库')
+  const fileLabel=save.title+' · 我的技能 /'+command
+  await button(d,'查看 '+fileLabel).waitFor()
+  assert(await button(d,'使用 '+fileLabel).isDisabled())
+  assert(await button(d,'使用 个人技能包 /'+command).isEnabled())
+  await click(d,'查看 '+fileLabel)
+  await click(d,'启用')
+  await conflict()
+  await click(d,'关闭技能库')
+  console.log('Both collision directions, stale preview, session isolation and disabled skill history passed.')
 }
 
 await mkdir('output/playwright/packages',{recursive:true})
@@ -159,6 +239,7 @@ await withLab(async lab=>{
     await folderImport(cfg,b)
     for (const table of ['skill_reviews','skill_versions','personal_skills'])
       assert.equal((await pool.query('SELECT 1 FROM '+table+' LIMIT 1')).rowCount,0,'Packages must remain in the personal volume')
+    await collisions(a,b,firstSession)
     assert.deepEqual(errors,[])
     console.log('Isolation, ZIP export, .skill import, collision refusal and persistent reuse passed.')
   } catch(error) {

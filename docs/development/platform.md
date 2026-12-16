@@ -38,7 +38,7 @@ npm run platform -- model demo local-dsh
 4. 在[统一入口](http://127.0.0.1:3090/)的新会话中，在输入框下方查看模型，用不含业务信息的短消息验证。之前失败的消息不会自动重发。
 5. 撤销时使用 `npm run platform -- model demo off`，核对该员工是否仍有其他有效授权。工作区在线时可以加 `--restart` 重新加载原配置。撤销不会追回已发送的请求。
 
-[本机模型代理](../../apps/scheduler/src/model-relay.mjs) 仅监听 `127.0.0.1`，需要 Docker Desktop 能通过 `host.docker.internal` 到达宿主回环端口。每次请求都核对授权、员工状态、工作区和个人卷。宿主 DeepSeek 凭据仅用于固定的官方 Messages 地址。管理员另行登记的兼容模型按供应商与模型 ID 分流。会话可包含工具结果或附件内容，真实调用可能产生费用。此版本不单独代理 Files API、搜索和管理接口。个人容器内的程序可使用本人的模型授权。上游 API 密钥保留在宿主。托管模型配置关闭 DSH 增量会话日志上传。
+[本机模型代理](../../apps/scheduler/src/model-relay.mjs)负责受管容器的模型目录与实际调用，仅监听 `127.0.0.1`，需要 Docker Desktop 能通过 `host.docker.internal` 到达宿主回环端口。每次请求都核对授权、员工状态、工作区和个人卷。宿主 DeepSeek 凭据仅用于固定的官方 Messages 地址。管理员另行登记的兼容模型按供应商与模型 ID 分流。会话可包含工具结果或附件内容，真实调用可能产生费用。此版本不单独代理 Files API、搜索和管理接口。个人容器内的程序可使用本人的模型授权。上游 API 密钥保留在宿主。托管模型配置关闭 DSH 增量会话日志上传。
 
 ## 管理后台与 Token 用量
 

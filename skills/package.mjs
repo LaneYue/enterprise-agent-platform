@@ -5,6 +5,8 @@ import { parseDocument } from 'yaml'
 import { InvalidSkill } from './definitions.mjs'
 
 export const maxFiles=256
+const maxDepth=16
+export const maxEntries=maxFiles*maxDepth
 export const maxBytes=8*1024*1024
 export const maxRequest=12*1024*1024
 export function requirePackage(ok,message='技能包格式无效。') {
@@ -15,7 +17,7 @@ export function checkPath(path) {
   requirePackage(typeof path==='string' && path.isWellFormed() && path.length>0 && path.length<=512 &&
     !/[\\:\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(path),'技能包文件名无效。')
   const parts=path.split('/')
-  requirePackage(parts.length<=16 && parts.every(part=>part && part!=='.' && part!=='..' &&
+  requirePackage(parts.length<=maxDepth && parts.every(part=>part && part!=='.' && part!=='..' &&
     Buffer.byteLength(part)<=255 && !/^(?:\.git|\.env(?:\..*)?|\.credentials(?:\..*)?)$/i.test(part)),
   '请移除不安全的路径、版本库或本地凭据文件。')
 }

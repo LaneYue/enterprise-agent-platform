@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { pipeline } from 'node:stream/promises'
 import { derive } from '../../platform/src/shared.mjs'
-import { UsageTap, beginUsage, finishUsage } from './usage.mjs'
+import { modelSelection,modelOrder } from '../../platform/src/model-grants.mjs'
+import { UsageTap, beginUsage, finishUsage, modelFamily } from './usage.mjs'
 import { checkedReply } from './model-response.mjs'
 import { resolveManaged, providerHeaders } from './providers.mjs'
 
@@ -44,12 +45,30 @@ export async function officialAccess(cfg,row) {
   return workspaceModelAccess(cfg,row,grant.hash)
 }
 
+// Catalog and inference share the same host relay. This also serves newer
+// workspaces after rollback to a gateway that predates the model catalog.
+// The single query binds the catalog to the current generation and owner.
+export async function workspaceCatalog(cfg,pool,access) {
+  const match=/^wt_([a-f0-9-]{36})_[a-zA-Z0-9_-]{43}$/.exec(access??'')
+  if(!match)return
+  const {rows:[row]}=await pool.query(`SELECT w.id,w.owner_id,w.volume_id,w.generation,
+    coalesce(p.models,'all') AS family,coalesce(p.paused,false) AS paused,
+    (SELECT jsonb_agg(m ORDER BY `+modelOrder+`) FROM effective_models m WHERE m.owner_id=w.owner_id) AS routes
+    FROM workspaces w JOIN employees e ON e.id=w.owner_id
+    LEFT JOIN model_policy p ON p.owner_id=w.owner_id
+    WHERE w.id=$1 AND e.enabled AND w.state='ready' AND w.provisioned`,[match[1]])
+  if(!row || workspaceModelAccess(cfg,row)!==access)return
+  const {routes,preferred}=modelSelection(row.paused?[]:row.routes??[])
+  return {routes,preferred,family:row.family,paused:row.paused}
+}
+
 async function liveModel(pool,cfg,access,id,resource,revision) {
   const {rows:[row]}=await pool.query(`SELECT w.id,w.owner_id,w.volume_id,w.generation
     FROM workspaces w JOIN effective_models m ON m.owner_id=w.owner_id
     JOIN model_providers p ON p.binding=m.binding
     WHERE w.id=$1 AND w.state='ready' AND w.provisioned AND m.resource=$2
-      AND ($3::int IS NULL OR p.revision=$3) LIMIT 1`,[id,resource,revision??null])
+      AND ($3::int IS NULL OR (p.revision=$3 AND NOT EXISTS (
+        SELECT 1 FROM model_policy policy WHERE policy.owner_id=w.owner_id AND policy.paused))) LIMIT 1`,[id,resource,revision??null])
   if(row && workspaceModelAccess(cfg,row)===access)return row
 }
 
@@ -75,10 +94,13 @@ export async function authorizeModel(cfg,pool,access,withIdentity=false,request)
   const current=async()=>{
     try {
       const latest=JSON.parse(await readFile(grantFile(cfg,match[1]),'utf8'))
-      if(latest.hash!==grant.hash||latest.source!==grant.source)return false
+      if(latest.hash!==grant.hash||latest.source!==grant.source||latest.owner!==grant.owner||latest.volume!==grant.volume)return false
       return !!(await pool.query(`SELECT 1 FROM workspaces w JOIN employees e ON e.id=w.owner_id
-        WHERE w.id=$1 AND w.generation=$2 AND w.state='ready' AND e.enabled`,
-      [match[1],rows[0].generation])).rowCount
+        LEFT JOIN model_policy p ON p.owner_id=w.owner_id
+        WHERE w.id=$1 AND w.generation=$2 AND w.state='ready' AND e.enabled AND w.provisioned AND
+          w.owner_id=$3 AND w.volume_id=$4 AND NOT coalesce(p.paused,false)
+          AND (coalesce(p.models,'all')='all' OR p.models=$5)`,
+      [match[1],rows[0].generation,grant.owner,grant.volume,modelFamily(request?.model)])).rowCount
     } catch {return false}
   }
   const {rowCount,rows} = await pool.query(`SELECT w.id,w.owner_id,w.volume_id,w.generation FROM workspaces w JOIN employees e ON e.id=w.owner_id
@@ -95,7 +117,7 @@ function reject(res,status,message) {
   res.end(JSON.stringify({type:'error',error:{type:'api_error',message}}))
 }
 
-export function modelRelay(authorize,send=fetch,pool) {
+export function modelRelay(authorize,send=fetch,pool,catalog) {
   return createServer(async (req,res)=>{
     const controller = new AbortController()
     let usage, status=0, tap
@@ -107,6 +129,13 @@ export function modelRelay(authorize,send=fetch,pool) {
       }
       // The native pi-ai Messages transport appends its beta marker. Only
       // accept that fixed suffix; never proxy arbitrary request parameters.
+      if(catalog && req.method==='POST' && req.url==='/workspace/catalog' && !req.headers.origin) {
+        const bearer=req.headers.authorization?.match(/^Bearer (\S+)$/i)?.[1]
+        const result=await catalog(bearer)
+        if(!result)return reject(res,403,'工作区尚未就绪。')
+        res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'})
+        return res.end(JSON.stringify(result))
+      }
       const custom=/^\/provider\/([a-f0-9-]{36})\/v1\/(messages(?:\?beta=true)?|chat\/completions)$/.exec(req.url)
       const openai=custom?.[2]==='chat/completions'
       const protocol=openai?'openai-completions':'anthropic-messages'
@@ -220,7 +249,8 @@ export async function reserveRelayPort(cfg) {
 export async function startRelay(cfg,pool) {
   const port=await relayPort(cfg)
   if (!port) return
-  const server = modelRelay((access,request)=>authorizeModel(cfg,pool,access,true,request),fetch,pool)
+  const server = modelRelay((access,request)=>authorizeModel(cfg,pool,access,true,request),fetch,pool,
+    access=>workspaceCatalog(cfg,pool,access))
   server.listen(port,'127.0.0.1')
   await once(server,'listening')
   return server

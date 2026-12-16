@@ -1,8 +1,12 @@
-# Loaded in managed personal containers only. Official API keys must only
-# resolve in the host relay. The workspace receives a revocable capability.
+# Keep DSH's own official adapter and protocol. The managed entry adds a live
+# view of the Flash / Pro policy for this workspace's native model picker.
 - id: llm-deepseek
-  config:
-    baseURL: "http://host.docker.internal:{RELAY_PORT}/anthropic"
-    apiKeyEnv: WORKTHINK_OFFICIAL_ACCESS
+  disabled: true
+- insert:
+    - id: workthink-official
+      name: '@workthink/office-ui/official'
+      config:
+        baseURL: "http://host.docker.internal:{RELAY_PORT}/anthropic"
+        apiKeyEnv: WORKTHINK_OFFICIAL_ACCESS
 - id: session-log-deepseek
   config: {enabled: false}

@@ -3,6 +3,7 @@ import { availableData } from '../../../mcp/database/views.mjs'
 import { availableMcp } from '../../../mcp/gateway/catalog.mjs'
 import { event, transaction } from './shared.mjs'
 import { HttpError } from './store.mjs'
+import { target } from './gateway.mjs'
 
 const check=(value,message,status=400)=>{ if (!value) throw new HttpError(status,message) }
 
@@ -41,7 +42,32 @@ export async function library(pool,row,history) {
   return {skills:[...builtins,...team.rows,...own.rows],sources}
 }
 
-export async function modifySkill(pool,row,input) {
+// The personal volume is visible only to this employee's DSH. Check the
+// command there before creating/re-enabling a database-backed definition.
+// This is a catalog lookup and must not open a new conversation.
+export async function personalNameTaken(gateway,row,name,sessionId) {
+  const connection=await gateway.connect(row)
+  const origin='http://'+target(connection.address)
+  const reply=await fetch(origin+'/workthink/skill-packages',{
+    method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
+    headers:{origin,cookie:connection.cookie,'content-type':'application/json',
+      'x-workthink-package':'1','x-workthink-name-check':'1'},
+    body:JSON.stringify({action:'list',name,sessionId}),
+  })
+  if(!reply.ok) {
+    await reply.body?.cancel()
+    // Before package support there was no such endpoint.
+    if(reply.status===404) return false
+    throw new HttpError(reply.status===403?403:503,'无法核对个人技能包，请刷新工作区后重试。')
+  }
+  const result=await reply.json()
+  if(typeof result.occupied==='boolean') return result.occupied
+  // An earlier packages image can still return its authenticated list.
+  check(Array.isArray(result.packages),'暂时无法核对个人技能包。',503)
+  return result.packages.some(item=>item.name===name)
+}
+
+export async function modifySkill(pool,row,input,occupied) {
   const {action}=input
   check(!['owner','owner_id','workspace','audience','department','state','source','shared_name','publication'].some(k=>Object.hasOwn(input,k)),
     '技能归属由登录身份确定。')
@@ -51,6 +77,9 @@ export async function modifySkill(pool,row,input) {
   validateName(name)
   const revision=input.revision??0
   check(Number.isSafeInteger(revision) && revision>=0,'版本号无效。')
+  if(occupied&&((action==='save'&&revision===0)||(action==='toggle'&&input.enabled===true))) {
+    check(!await occupied(name,input.sessionId),'已有同名个人技能包。请更换命令名，或先在对话中重命名该包。',409)
+  }
   await transaction(pool,async db=>{
     const owner=row.owner_id
     const live=await db.query(`SELECT w.id FROM workspaces w JOIN employees e ON e.id=w.owner_id WHERE w.id=$1

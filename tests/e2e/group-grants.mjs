@@ -75,6 +75,10 @@ async function verify(pool) {
   const personal=id=>({kind:'person',id})
   const all={kind:'all'}
   const department=id=>({kind:'department',id})
+  const unit=async department=>{
+    const {rows:[row]}=await pool.query('SELECT grant_identity FROM departments WHERE name=$1',[department])
+    return {department,departmentIdentity:row.grant_identity}
+  }
   const groups=async()=>(await api({action:'list'})).groups
   const active=async owner=>(await api({action:'person',login:owner.login})).grants
   const web=new pg.Pool({host:pool.options.host,port:pool.options.port,database:'workthink',user:'wt_web',password:cfg.dbWeb})
@@ -100,6 +104,9 @@ async function verify(pool) {
         VALUES('sample','read','x-sample','合成测试','{}')`)
     await setDepartment(pool,{login:a.login,previous:null,department:'部门甲'})
     await setDepartment(pool,{login:b.login,previous:null,department:'部门乙'})
+    const first=await unit('部门甲'),original=await unit('部门乙')
+    // Someone else created this typed name while the dialog was open.
+    await assert.rejects(setDepartment(pool,{login:'c',previous:null,department:'部门乙'}),{status:409})
 
     // Simulate existing phase-three approvals, migrate twice, then verify
     // that disabling the final source survives a subsequent migration.
@@ -217,7 +224,7 @@ async function verify(pool) {
     assert((await active(a)).every(row=>row.scope_id===project.id))
     await commit(access(department('部门甲'),[data]))
     await commit(access(personal('a'),[data]))
-    await setDepartment(pool,{login:'a',previous:'部门甲',department:'部门乙'})
+    await setDepartment(pool,{login:'a',previous:'部门甲',previousIdentity:first.departmentIdentity,...original})
     assert.equal((await active(a)).filter(item=>item.kind==='data').length,2)
     await commit(access(personal('a'),[data],false))
     assert(await table(a))
@@ -243,11 +250,6 @@ async function verify(pool) {
     console.log('Removing a source retained only independent grants. Disabled subjects, disabled tools and same-name replacements were isolated.')
 
     const departmental=await submit('my-dept')
-    const unit=async department=>{
-      const {rows:[row]}=await pool.query('SELECT grant_identity FROM departments WHERE name=$1',[department])
-      return {department,departmentIdentity:row.grant_identity}
-    }
-    const original=await unit('部门乙')
     await assert.rejects(review(pool,{id:departmental,decision:'approve',audience:{department:'部门乙'}}),{status:409})
     await review(pool,{id:departmental,decision:'approve',audience:original})
     // Verify the compatibility columns used by a rollback to the old gateway.
@@ -260,7 +262,7 @@ async function verify(pool) {
     await commit(access(department('部门乙'),[data]))
     await expectConflict(pool,
       db=>db.query('LOCK TABLE departments,employee_departments,invitations,resource_grants IN SHARE ROW EXCLUSIVE MODE'),
-      ()=>setDepartment(pool,{login:'a',previous:'部门乙',department:'部门甲'}),
+      ()=>setDepartment(pool,{login:'a',previous:'部门乙',previousIdentity:original.departmentIdentity,...first}),
       async db=>{
         await renameGrantDepartment(db,'部门乙','改名部门')
         await db.query("UPDATE departments SET name='改名部门' WHERE name='部门乙'")
@@ -269,6 +271,8 @@ async function verify(pool) {
     assert.equal((await active(a)).find(row=>row.kind==='data').scope_id,'改名部门')
     assert.equal(await legacy(a,departmental),1)
     assert.deepEqual(await names(a),['team-dept'])
+    await assert.rejects(setDepartment(pool,{login:'c',previous:null,...original}),{status:409})
+    assert.equal((await pool.query("SELECT 1 FROM departments WHERE name='部门乙'")).rowCount,0)
     await setDepartment(pool,{login:'c',previous:null,department:'部门乙'})
     assert.equal(await legacy(c,departmental),0)
     assert.deepEqual(await names(c),[])
@@ -281,10 +285,11 @@ async function verify(pool) {
     const drop={action:'department',previous:'改名部门',name:''}
     const decision=await managePeople(cfg,pool,drop)
     await managePeople(cfg,pool,{...drop,proof:decision.proof})
-    for(const login of ['a','b']) await setDepartment(pool,{login,previous:null,department:'改名部门'})
+    await setDepartment(pool,{login:'a',previous:null,department:'改名部门'})
+    const fresh=await unit('改名部门')
+    await setDepartment(pool,{login:'b',previous:null,...fresh})
     await migrate(pool,cfg)
     await assert.rejects(api({...plan,proof:signed.proof}),{status:409})
-    const fresh=await unit('改名部门')
     assert.notEqual(fresh.departmentIdentity,oldUnit.departmentIdentity)
     await assert.rejects(review(pool,{id:waiting,decision:'approve',audience:oldUnit}),{status:409})
     for(const user of [a,b,c]) {
@@ -293,6 +298,13 @@ async function verify(pool) {
       assert(!(await names(user)).includes('team-replacement'))
     }
     await review(pool,{id:waiting,decision:'approve',audience:fresh})
+    // A stale source cannot remove a membership in the replacement. A
+    // stale target cannot grant that replacement's newly published skill.
+    await assert.rejects(setDepartment(pool,{login:'a',previous:oldUnit.department,
+      previousIdentity:oldUnit.departmentIdentity,department:''}),{status:409})
+    const prior=await unit('部门乙')
+    await assert.rejects(setDepartment(pool,{login:'c',previous:prior.department,
+      previousIdentity:prior.departmentIdentity,...oldUnit}),{status:409})
     assert((await names(a)).includes('team-replacement'))
     assert(!(await names(c)).includes('team-replacement'))
     await review(pool,{id:waiting,decision:'revoke'})

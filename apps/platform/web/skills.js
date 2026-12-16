@@ -27,6 +27,7 @@ const line=(...children)=>{
 }
 const time=value=>new Date(value).toLocaleString('zh-CN',{dateStyle:'short',timeStyle:'short'})
 function state(item) {
+  if(item.shadowed) return '同名命令当前使用个人技能包'
   if(item.source==='package') return item.scope+'技能包'
   if(item.source==='team') return (item.category?'团队 · '+item.category:'团队共享')+' · 第 '+item.revision+' 版'
   if(item.source!=='personal') return item.category??sources[item.source]
@@ -105,6 +106,9 @@ export function openLibrary(insert,currentSession) {
       return {packages:[]}
     })])
     const bundles=native.packages.map(item=>({...item,title:item.name,source:'package',enabled:true}))
+    // DSH returns the winner for this conversation. A cached platform
+    // definition must never send a slash command resolving to a local pack.
+    const local=new Set(bundles.map(item=>item.name))
     const tables=sources.map(source=>({
       name:source.name,title:source.title,source:'dataset',enabled:true,revision:source.revision,
       category:'只读 · 第 '+source.revision+' 版 · '+source.count+' 行',description:source.description,
@@ -112,6 +116,9 @@ export function openLibrary(insert,currentSession) {
       prefix:'请使用企业数据表「'+source.title+'」（'+source.name+' 第 '+source.revision+' 版），',
       prompt:'核对明细并生成分析工作簿。',
     }))
+    for(const item of [...skills,...tables]) {
+      if(item.enabled&&local.has(item.source==='dataset'?'wt-analysis':item.name)) item.shadowed=true
+    }
     return [...skills,...bundles,...tables]
   }
   async function act(operation) {
@@ -129,6 +136,9 @@ export function openLibrary(insert,currentSession) {
     }
   }
   const change=(payload,message)=>act(async()=>{
+    if(!packError&&((payload.action==='save'&&!payload.revision)||(payload.action==='toggle'&&payload.enabled))) {
+      try {payload.sessionId=currentSession()} catch { /* Check the personal roots on a blank workbench. */ }
+    }
     const {name}=await request(payload)
     dirty=false
     data=await catalog()
@@ -161,12 +171,13 @@ export function openLibrary(insert,currentSession) {
   })
   const use=item=>{
     const action=button('使用',()=>current(item,fresh=>{
+      if(fresh.shadowed) throw Error('当前对话的同名命令使用个人技能包。请刷新技能库后重新选择。')
       insert(fresh.source==='dataset'?{...fresh,name:'wt-analysis'}:fresh)
       dialog.close()
     }),'wt-use')
-    action.disabled=!item.enabled
+    action.disabled=!item.enabled||!!item.shadowed
     action.setAttribute('aria-label','使用 '+label(item))
-    action.title='插入到对话框，发送前可继续编辑'
+    action.title=item.shadowed?state(item):'插入到对话框，发送前可继续编辑'
     return action
   }
   function list() {

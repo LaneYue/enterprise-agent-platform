@@ -7,16 +7,30 @@ import {selectionFor} from './providers.mjs'
 // Only update the personal path. Department, group and organization-wide
 // grants are independent and are resolved again at every request.
 // An old popup must not restore a grant another operator just withdrew.
-export async function personalState(cfg,row,models=[],preferred=null) {
+export async function personalState(cfg,row,models=[],preferred=null,editable=models) {
   const file=join(cfg.state,'model-'+row.id+'.json')
   const raw=await readFile(file,'utf8').catch(error=>{if(error.code!=='ENOENT')throw error})
   const grant=raw?JSON.parse(raw):null
   const hostSource=grant?.owner===row.owner_id&&grant.volume===row.volume_id&&
     ['local-dsh','platform'].includes(grant.source)?grant.source:null
   const grantRevision=derive(cfg.adminKey,'personal-models',JSON.stringify(
-    [row.owner_id,[...models].sort(),preferred,hostSource,hostSource&&grant.hash]))
+    [row.owner_id,[...models].sort(),preferred,[...editable].sort(),hostSource,hostSource&&grant.hash]))
   return {hostSource,grantRevision,source:models.length?'managed':hostSource??'off',
     selection:models.length?{models,preferred}:null}
+}
+
+// A stopped and reawakened workspace can have the same Docker ID. Match
+// the actual start and the published generation, including after lock waits.
+export async function liveModelWorkspace(db,row,lock=false) {
+  const {rows:[current]}=await db.query(`SELECT clock_timestamp() AS observed_at,w.pulse_at,
+      w.runtime_busy,w.archive_pending,w.archive_error,w.last_active_at::text AS activity
+    FROM employees e JOIN workspaces w ON w.owner_id=e.id
+    WHERE w.id=$1 AND e.id=$2 AND e.enabled AND w.volume_id=$3 AND w.generation=$4
+      AND w.container_id=$5 AND w.started_at=$6 AND w.state='ready' AND w.provisioned`+
+    (lock?' FOR SHARE OF e FOR UPDATE OF w':''),
+  [row.id,row.owner_id,row.volume_id,row.generation,row.container_id,row.started_at])
+  if(!current)throw new HttpError(409,'个人工作区已变更，请刷新后重新核对。')
+  return current
 }
 
 export async function replacePersonalModels(cfg,pool,row,selection,{previous,publish,source}) {
@@ -29,9 +43,10 @@ export async function replacePersonalModels(cfg,pool,row,selection,{previous,pub
       WHERE g.kind='model' AND g.employee_id=$1 ORDER BY g.resource`,[owner])
     const prior=before.find(r=>r.preferred_order!=null)?.resource??null
     const previousIds=before.map(r=>r.resource)
-    const state=await personalState(cfg,row,previousIds,prior)
+    const state=await personalState(cfg,row,previousIds,prior,before.filter(r=>r.enabled).map(r=>r.resource))
     if(previous!==undefined&&state.grantRevision!==previous)
       throw new HttpError(409,'个人模型授权已变化，请刷新后重新核对。')
+    if(source==='local-dsh'||source==='platform')await liveModelWorkspace(db,row,true)
     let ids=[]
     if(selection){
       const person=await db.query('SELECT 1 FROM employees WHERE id=$1 AND enabled FOR SHARE',[owner])

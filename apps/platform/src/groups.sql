@@ -126,7 +126,7 @@ CREATE OR REPLACE VIEW effective_models AS
   FROM effective_grants a JOIN managed_models m ON a.resource=m.resource
   LEFT JOIN model_scope_defaults d ON a.scope_kind=d.scope_kind AND a.scope_id=d.scope_id AND a.resource=d.resource
   WHERE a.kind='model' AND m.enabled;
-GRANT SELECT ON effective_models TO wt_web;
+REVOKE ALL ON effective_models FROM wt_web;
 
 -- Retire old assignments in the same transaction as the provider change.
 -- Turning a service off temporarily keeps the assignments for reactivation.

@@ -36,8 +36,9 @@ export async function changePolicy(pool,policy) {
   await event(pool,null,'policy_changed')
 }
 
-function grantInfo(cfg,row) {
-  return personalState(cfg,{id:row.workspace,owner_id:row.id,volume_id:row.volume_id},row.direct??[],row.preferred)
+function grantInfo(cfg,row,available) {
+  return personalState(cfg,{id:row.workspace,owner_id:row.id,volume_id:row.volume_id},row.direct??[],row.preferred,
+    (row.direct??[]).filter(id=>available.has(id)))
 }
 
 export async function dashboard(cfg,pool,readMetrics) {
@@ -76,13 +77,15 @@ export async function dashboard(cfg,pool,readMetrics) {
     publications(pool),
     dataCatalog(pool),groupOptions(pool),providerList(pool),pool.query('SELECT name,grant_identity FROM departments ORDER BY name'),
   ])
+  const available=new Set(providers.filter(p=>p.enabled&&p.configured)
+    .flatMap(p=>p.models.map(model=>p.binding+'/'+model.id)))
   const employees=await Promise.all(rows.map(async r=>({
     login:r.login,enabled:r.enabled,department:r.department,state:r.state,generation:r.generation,failure:r.failure,lastActive:r.last_active_at,
     busy:r.runtime_busy,draining:!!r.pending_at,archiveError:r.archive_error,pending:r.archive_pending,nextRun:r.automation_at,
     fresh:!!r.pulse_at && Date.now()-r.pulse_at.getTime()<10000,metrics:samples.items[r.container_id]??null,
     files:r.files??0,bytes:Number(r.bytes),requests:r.requests??0,limited:r.limited??0,tokens:Number(r.tokens),
     cached:Number(r.cached),input:Number(r.input),output:Number(r.output),incomplete:r.incomplete??0,
-    paused:!!r.paused,models:r.models,effective:r.effective,...await grantInfo(cfg,r),
+    paused:!!r.paused,models:r.models,effective:r.effective,...await grantInfo(cfg,r,available),
   })))
   return {employees,policy,pending,reviews,datasets,userGroups,providers,departments:departments.map(d=>d.name),
     departmentIds:Object.fromEntries(departments.map(d=>[d.name,d.grant_identity])),

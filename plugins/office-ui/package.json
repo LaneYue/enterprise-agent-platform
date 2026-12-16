@@ -5,6 +5,7 @@
   "type": "module",
   "main": "index.js",
   "dependencies": {
+    "@deepseek-ai/dsh-llm-deepseek-api-key": "0.3.0-rc.1",
     "@deepseek-ai/dsh-mcp-client": "0.3.0-rc.1",
     "@deepseek-ai/dsh-tools": "0.3.0-rc.1",
     "@modelcontextprotocol/client": "2.2.0",
@@ -15,6 +16,7 @@
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
+    "./official": "./official.js",
     "./package.json": "./package.json"
   },
   "dsh": {

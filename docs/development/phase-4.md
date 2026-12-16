@@ -79,7 +79,7 @@ report-02,财务部,报表组;复核组
 
 ### 企业 MCP 服务的范围
 
-登记服务时使用管理员核实的 HTTPS 完整地址，可选择无凭据或 Bearer 令牌。服务需支持 Streamable HTTP。先测试，再逐项核对工具名称、用途和参数。只接入声明 `readOnlyHint: true` 的工具。要求异步任务模式或参数自动映射请求头的工具不下发。上游声明不能保证真实业务行为，应同时使用上游只读账号和已审查的服务。
+登记服务时使用管理员核实的 HTTPS 完整地址，可选择无凭据或 Bearer 令牌。服务需支持 Streamable HTTP。先测试，再核对预览中的工具名称与用途。参数结构请对照已审核的上游说明检查，管理页不展示参数值。只接入声明 `readOnlyHint: true` 的工具。要求异步任务模式或参数自动映射请求头的工具不下发。上游声明不能保证真实业务行为，应同时使用上游只读账号和已审查的服务。
 
 [MCP 网关](../../mcp/gateway/remote.mjs)在服务端使用连接配置。个人容器只看到获准的工具定义和调用结果。不同服务的同名工具有单独标识。原地址轮换凭据时保留同一清单的授权。变更地址、清单或完整重建损坏的连接后按新版本重新授权。临时离线可单独重试，其他服务和普通对话仍可使用。服务定义变化时需管理员重新核对。内置表格继续使用[第三阶段导入和版本规则](phase-3.md#企业数据表与-mcp)。
 
@@ -123,6 +123,8 @@ report-02,财务部,报表组;复核组
 | `npm run test:platform:web`、`npm run test:platform:model`、`npm run test:platform:data`、`npm run test:platform:automation` | 原生工作台、个人容器、宿主中继、原表格数据源和自动化 |
 | `npm run test:platform:migration` | 从原三期数据库直接升级和从迁移前备份恢复，核对旧登录、Token 用量、技能和表格 |
 | `npm run test:platform:recovery`、`npm run test:platform:upgrade`、`node tests/e2e/platform-interruption.mjs` | 离线命令、升级、回退、数据库和容器中断恢复 |
+
+独立 Compose 兼容测试可运行 `npm run test:personal -- --candidate`，仅为临时项目选择本次构建的个人镜像，保留现有的 `workthink-personal:local` 标签。
 
 如本机保留上一版 `stage4-packages` 的个人和网关镜像，可额外运行 `node tests/e2e/platform-legacy-models.mjs`，核对从静态授权迁移、在线更换默认值和旧镜像回退。测试仅操作临时部署。
 

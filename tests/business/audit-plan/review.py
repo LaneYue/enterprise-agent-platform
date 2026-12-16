@@ -33,7 +33,9 @@ def prop(node, path, key='val'):
 
 def text(p):
     controls = {NS + 'br': '\n', NS + 'cr': '\n', NS + 'tab': '\t'}
-    return ''.join((x.text or '') if x.tag == NS + 't' else controls.get(x.tag, '') for x in p.iter())
+    # Paragraph properties may contain tab stops, which are not typed tabs.
+    return ''.join((x.text or '') if x.tag == NS + 't' else controls.get(x.tag, '')
+                   for run in p.iter(NS + 'r') for x in run)
 
 
 def cells(row):

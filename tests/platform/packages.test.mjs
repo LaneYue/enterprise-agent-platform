@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { zipSync } from 'fflate'
 import { InvalidSkill } from '../../skills/definitions.mjs'
 import { snapshot,manifest } from '../../skills/package.mjs'
-import { unpack,packZip,readPackage,installPackage,personalPacks } from '../../plugins/office-ui/packages.js'
+import { unpack,packZip,readPackage,installPackage,personalPacks,hasLocalCommand } from '../../plugins/office-ui/packages.js'
 
 const file=(path,bytes)=>({path,data:Buffer.from(bytes).toString('base64')})
 const skill=file('SKILL.md','---\nname: my-a\ndescription: 示例\ndisable-model-invocation: true\n---\n核对附件。')
@@ -22,6 +22,21 @@ test('portable archives retain binary assets, paths and DSH invocation policy',(
   assert.equal(a.invocation.userInvocable,true)
   assert(!JSON.stringify(manifest(a)).includes(assets[1].data))
   assert.equal(unpack(zip({'SKILL.md':Buffer.from(skill.data,'base64')})).name,'my-a')
+})
+
+test('the exported wrapper does not consume the package-relative path or depth allowance',()=>{
+  const deep=[...Array(15).fill('folder'),'file.txt'].join('/')
+  const long=['a'.repeat(254),'b'.repeat(254),'xy'].join('/')
+  assert.equal(long.length,512)
+  const pack=snapshot([skill,file(deep,'deep'),file(long,'long')])
+  assert.deepEqual(unpack({zip:Buffer.from(packZip(pack)).toString('base64')}),pack)
+  const md=Buffer.from(skill.data,'base64')
+  for(const path of ['extra/'+deep,long+'z']) {
+    assert.throws(()=>unpack(zip({'SKILL.md':md,[path]:Buffer.from('x')})),InvalidSkill)
+    assert.throws(()=>unpack(zip({'my-a/SKILL.md':md,['my-a/'+path]:Buffer.from('x')})),InvalidSkill)
+  }
+  for(const path of ['../SKILL.md','/SKILL.md','.env/SKILL.md','my-a//SKILL.md'])
+    assert.throws(()=>unpack(zip({[path]:md})),InvalidSkill)
 })
 
 test('invalid archives cannot supply absolute paths, links, ambiguous files, or a second skill',()=>{
@@ -42,6 +57,10 @@ test('a package is installed only as a complete directory, never over an existin
   t.after(()=>rm(root,{recursive:true,force:true}))
   const a=snapshot(assets)
   const path=await installPackage(root,a)
+  assert(await hasLocalCommand([],a.name,root,root),'An installation is visible before the next native poll')
+  assert(await hasLocalCommand([{name:'my-other',path:'project/SKILL.md'}],'my-other',root,root))
+  assert(!await hasLocalCommand([{name:'my-other'}],'my-other',root,root),'A virtual command is not a local package')
+  await assert.rejects(hasLocalCommand([],'../outside',root,root),InvalidSkill)
   assert.equal((await readPackage(path)).digest,a.digest)
   const changed=snapshot([...assets,file('resources/other','abc')])
   await assert.rejects(installPackage(root,changed),{status:409})

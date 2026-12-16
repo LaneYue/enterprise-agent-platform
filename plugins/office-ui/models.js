@@ -2,7 +2,6 @@
 // selector. The host relay remains authoritative even between refreshes.
 import {setTimeout as delay} from 'node:timers/promises'
 import { readFile } from 'node:fs/promises'
-import { requestSkills } from './runtime.js'
 
 const reference='WORKTHINK_ROUTE_ACCESS'
 const owned=provider=>/^wt-[a-f0-9-]{36}$/.test(provider)
@@ -12,16 +11,20 @@ async function discover(signal) {
   const {models}=JSON.parse(await readFile('/tmp/workthink-intake.json','utf8'))
   if(!models || !Number.isInteger(models.port)||models.port<1024||models.port>65535||
     !/^wt_[a-f0-9-]{36}_[a-zA-Z0-9_-]{43}$/.test(models.access))throw Error('not ready')
-  const {routes,preferred}=await requestSkills('models','',signal)
+  const response=await fetch('http://host.docker.internal:'+models.port+'/workspace/catalog',{
+    method:'POST',headers:{authorization:'Bearer '+models.access},redirect:'error',
+    signal:AbortSignal.any([signal,AbortSignal.timeout(3500)])})
+  if(!response.ok){await response.body?.cancel();throw Error('not ready')}
+  const {routes,preferred,family,paused}=await response.json()
   const {access:official}=JSON.parse(await readFile('/tmp/workthink-official.json','utf8'))
-  return {...models,routes,preferred,official}
+  return {...models,routes,preferred,family,official:paused?null:official}
 }
 
 export function bindModelCatalog(ctx,load=discover) {
   const active=new Map()
   const abort=new AbortController()
-  let inflight,credential,officialCredential,lastDefault,missed=false
-  const apply=async({routes,preferred,access,port,official=null})=>{
+  let inflight,credential,officialCredential,lastFamily,missed=false
+  const apply=async({routes,preferred,access,port,official=null,family='all'})=>{
     if(abort.signal.aborted)return
     const desired=new Map()
     for(const {binding,label,protocol,models} of routes) {
@@ -36,6 +39,11 @@ export function bindModelCatalog(ctx,load=discover) {
     for(const [id,route] of active)if(!desired.has(id)) {
       route.handle()
       active.delete(id)
+      changed=true
+    }
+    if(family!==lastFamily){
+      ctx.emit('workthink/official-family',family)
+      lastFamily=family
       changed=true
     }
     if(official!==officialCredential) {
@@ -63,15 +71,13 @@ export function bindModelCatalog(ctx,load=discover) {
     // Restore policy if a manual session selection also updated the global
     // default. The session itself retains its explicit model projection.
     const invalid=owned(prior.provider)&&!desired.get(prior.provider)?.models.some(m=>m.id===prior.model)
-    if(preferred!==lastDefault||invalid||preferred&&prior.provider+'/'+prior.model!=='wt-'+preferred) {
-      const [binding,...parts]=preferred?.split('/')??[]
-      const next=preferred?{provider:'wt-'+binding,model:parts.join('/')}:
-        invalid?blank:null
-      if(next && (next.provider!==prior.provider||next.model!==prior.model)) {
-        await ctx.agentDefaultModel.saveSelection(next)
-        changed=true
-      }
-      lastDefault=preferred
+    const [binding,...parts]=preferred?.split('/')??[]
+    const builtin=family==='pro'?{provider:'deepseek-official',model:'deepseek-v4-pro'}:blank
+    const next=preferred?{provider:'wt-'+binding,model:parts.join('/')}:
+      official?builtin:invalid?blank:null
+    if(next && (next.provider!==prior.provider||next.model!==prior.model)) {
+      await ctx.agentDefaultModel.saveSelection(next)
+      changed=true
     }
     if(changed)ctx.emit('llm/models-updated',ctx.agentDefaultModel.currentSelection().provider)
   }
@@ -84,7 +90,6 @@ export function bindModelCatalog(ctx,load=discover) {
       if(missed&&!abort.signal.aborted) {
         for(const item of active.values())item.handle()
         active.clear()
-        lastDefault=undefined
       }
       missed=true
       return false

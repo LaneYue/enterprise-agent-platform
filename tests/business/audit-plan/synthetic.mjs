@@ -103,7 +103,10 @@ test('Word comparison checks exact text, row multiplicity, captions, empty notes
     return reviewWord(temp.path,input)
   }
   assert.deepEqual(await review(original),[])
+  const tabs='<w:tabs><w:tab w:val="left" w:pos="380"/></w:tabs>'
+  assert.deepEqual(await review(original.replaceAll('<w:pPr>','<w:pPr>'+tabs)),[])
   for(const [xml,error] of [
+    [original.replace('<w:t>11:10:00','<w:tab/><w:t>11:10:00'),'缺少 1 行'],
     [original.replace('11:10:00','11:10'),'缺少 1 行'],
     [original.replace('1.230','1.23'),'缺少 1 行'],
     [original.replace('>8<','>8.0<'),'缺少 1 行'],

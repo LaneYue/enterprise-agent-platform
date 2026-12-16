@@ -5,7 +5,7 @@ import pg from 'pg'
 import { activate, login, revoke, session, status, ensure, issueTicket, redeem, HttpError } from './store.mjs'
 import { Gateway, allowedPath } from './gateway.mjs'
 import { internalServer, listFiles, serveFile, touch, transfer } from './files.mjs'
-import { library, modifySkill } from './skills.mjs'
+import { library, modifySkill, personalNameTaken } from './skills.mjs'
 import { InvalidSkill } from '../../../skills/definitions.mjs'
 
 const asset = file => readFileSync(new URL(file, import.meta.url), 'utf8')
@@ -123,6 +123,14 @@ export function platform(pool, {port,key}) {
   const portalName = 'wt_portal_' + port
   const workspaceName = 'wt_space_' + port
   const authenticate = throttle()
+  // The two catalogs use separate stores. A package installation and a
+  // single-file save for one workspace cannot both pass a stale check.
+  const changingSkills=new Set()
+  async function changeSkills(row,operation) {
+    if(changingSkills.has(row.id)) throw new HttpError(409,'技能库正在更新，请稍后重试。')
+    changingSkills.add(row.id)
+    try {return await operation()} finally {changingSkills.delete(row.id)}
+  }
 
   async function handle(req,res) {
     res.setHeader('cache-control','no-store')
@@ -259,13 +267,20 @@ export function platform(pool, {port,key}) {
     }
     if(path==='/workthink/skill-packages') {
       if(method!=='POST'||req.headers['x-workthink-package']!=='1') throw new HttpError(403,'请从技能库操作。')
-      await transfer(pool,current,res)
-      return gateway.forward(current,req,res)
+      return changeSkills(current,async()=>{
+        await transfer(pool,current,res)
+        await gateway.forward(current,req,res)
+        // forward() starts the proxy. The install ends at the reply.
+        if(!res.destroyed&&!res.writableEnded) await new Promise(resolve=>res.once('close',resolve))
+      })
     }
     if (path==='/platform/skills' && (method==='GET' || method==='POST')) {
       await touch(pool,current)
       if (method==='GET') return send(res,200,await library(pool,current,url.searchParams.get('history')))
-      return send(res,200,await modifySkill(pool,current,await read(req,'application/json',65536)))
+      const body=await read(req,'application/json',65536)
+      const saved=await changeSkills(current,()=>modifySkill(pool,current,body,
+        (name,sessionId)=>personalNameTaken(gateway,current,name,sessionId)))
+      return send(res,200,saved)
     }
     if (method==='GET' || method==='HEAD') {
       const download=/^\/platform\/files\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.exec(path)

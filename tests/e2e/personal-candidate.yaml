@@ -1,0 +1,5 @@
+# Exercise the standalone Compose profile against the candidate build
+# without changing the local tag used by an existing personal instance.
+services:
+  workthink:
+    image: ${WT_CANDIDATE_IMAGE:?Set WT_CANDIDATE_IMAGE}

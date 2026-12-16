@@ -13,6 +13,52 @@ function checkedJSON(text,key) {
   return result
 }
 
+// SDKs join semantic deltas after they have parsed SSE. A credential can
+// straddle several individually valid JSON frames. Keep a rolling prefix
+// match for each independently assembled text or tool argument stream.
+function deltaGuard(key) {
+  const prefixes=new Uint32Array(key.length)
+  const advance=(matched,char)=>{
+    while(matched && key[matched]!==char)matched=prefixes[matched-1]
+    return matched+Number(key[matched]===char)
+  }
+  for(let i=1;i<key.length;i++)prefixes[i]=advance(prefixes[i-1],key[i])
+  const active=new Map()
+  function append(channel,value) {
+    if(typeof value!=='string')return
+    let matched=active.get(channel)??0
+    for(const char of value) {
+      matched=advance(matched,char)
+      if(matched===key.length)invalid()
+    }
+    if(matched)active.set(channel,matched)
+    else active.delete(channel)
+  }
+  return message=>{
+    const block=message.delta??message.content_block
+    if(block) {
+      append('text',block.text)
+      append('thinking',block.thinking)
+      append('signature',block.signature)
+      append('input:'+message.index,block.partial_json)
+    }
+    if(Array.isArray(message.choices))for(const choice of message.choices) {
+      const id=(choice?.index??0)+'/'
+      const delta=choice?.delta??choice?.message
+      append(id+'text',delta?.content??choice?.text)
+      append(id+'reasoning',delta?.reasoning_content??delta?.reasoning)
+      append(id+'refusal',delta?.refusal)
+      append(id+'args',delta?.function_call?.arguments)
+      if(Array.isArray(delta?.tool_calls))for(const tool of delta.tool_calls) {
+        const channel=id+'tool/'+(tool?.index??0)
+        append(channel+'/args',tool?.function?.arguments)
+        append(channel+'/name',tool?.function?.name)
+      }
+    }
+    return active.size>0
+  }
+}
+
 function frame(raw,key,state) {
   const data=[]
   let event=''
@@ -31,13 +77,26 @@ function frame(raw,key,state) {
   }
   // Comments, IDs, retry directives and unrecognized metadata are not needed
   // by either model protocol. Forward only the validated application frame.
-  return Buffer.from((event?'event: '+event+'\n':'')+'data: '+(message?JSON.stringify(message):payload)+'\n\n')
+  const result=Buffer.from((event?'event: '+event+'\n':'')+'data: '+(message?JSON.stringify(message):payload)+'\n\n')
+  // Withhold the candidate prefix too. Preserve ordering and bound memory
+  // if an upstream leaves one channel suspended while streaming another.
+  if(message&&state.check(message)&&!state.complete) {
+    state.heldBytes+=result.length
+    if(state.heldBytes>2097152)invalid()
+    state.held.push(result)
+    return
+  }
+  if(!state.held.length)return result
+  const safe=Buffer.concat([...state.held,result])
+  state.held=[]
+  state.heldBytes=0
+  return safe
 }
 
 export async function* checkedReply(body,streaming,key,protocol='openai-completions') {
   const decoder=new TextDecoder('utf-8',{fatal:true})
   let pending=''
-  const state={complete:false,protocol}
+  const state={complete:false,protocol,check:deltaGuard(key),held:[],heldBytes:0}
   for await(const part of body) {
     pending+=decoder.decode(part,{stream:true})
     if(streaming) {

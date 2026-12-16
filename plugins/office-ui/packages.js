@@ -4,8 +4,8 @@ import { constants } from 'node:fs'
 import { lstat,mkdir,mkdtemp,open,readdir,readlink,realpath,rename,rm,writeFile } from 'node:fs/promises'
 import { basename,dirname,join,relative,sep } from 'node:path'
 import { zipSync,unzipSync } from 'fflate'
-import { InvalidSkill } from '../../skills/definitions.mjs'
-import { snapshot,checkPath,requirePackage as check,manifest,maxBytes,maxRequest,maxFiles } from '../../skills/package.mjs'
+import { InvalidSkill,validateName } from '../../skills/definitions.mjs'
+import { snapshot,checkPath,requirePackage as check,manifest,maxBytes,maxRequest,maxFiles,maxEntries } from '../../skills/package.mjs'
 
 const fail=(status,message)=>{throw Object.assign(Error(message),{status})}
 const stale=()=>fail(409,'技能包已变更，请重新打开技能库核对。')
@@ -23,10 +23,15 @@ export function unpack(input) {
   try {
     archive=unzipSync(bytes,{filter:file=>{
       const dir=file.name.endsWith('/')
-      checkPath(dir?file.name.slice(0,-1):file.name)
+      // Validate the possible ZIP wrapper independently. snapshot() applies
+      // the exact length and depth limits to the final relative paths.
+      const path=dir?file.name.slice(0,-1):file.name
+      const first=path.indexOf('/')
+      if(first>=0) checkPath(path.slice(0,first))
+      checkPath(path.slice(first+1))
       const kind=(file.attrs>>>16)&0o170000
       check(!kind || kind===(dir?0o040000:0o100000),'不支持链接或特殊文件。')
-      check(++count<=maxFiles*2 && !info.has(file.name),'压缩包条目过多或文件重名。')
+      check(++count<=maxEntries+1 && !info.has(file.name),'压缩包条目过多或文件重名。')
       if(dir) return false
       check(Number.isSafeInteger(file.originalSize) && file.originalSize>=0 &&
         (file.compression!==0 || file.size===file.originalSize))
@@ -79,7 +84,7 @@ export async function readPackage(root) {
       const file=join(dir,item.name)
       const path=relative(root,file).split(sep).join('/')
       checkPath(path)
-      check(++entries<=maxFiles*2,'技能包条目过多。')
+      check(++entries<=maxEntries,'技能包条目过多。')
       if(item.isDirectory()) {await visit(file);continue}
       check(item.isFile() && files.length<maxFiles,'每包最多 256 个普通文件，请移除链接。')
       const {size,...record}=await regular(file,remaining)
@@ -130,6 +135,19 @@ export function personalPacks(skills,user,home,agentsHome) {
   })
 }
 
+export async function hasLocalCommand(skills,name,home,agents) {
+  validateName(name)
+  if(skills.some(skill=>skill.name===name&&skill.path)) return true
+  // A just-installed directory can precede filesystem discovery. Check
+  // the two literal names without following a user-supplied path.
+  for(const root of [home,agents]) {
+    const path=join(root,'skills',name)
+    const found=await lstat(path).catch(error=>{if(error.code!=='ENOENT') throw error})
+    if(found) return true
+  }
+  return false
+}
+
 async function readInput(req) {
   const {headers}=req
   if(req.method!=='POST' || !headers.host || headers.origin!=='http://'+headers.host ||
@@ -158,12 +176,23 @@ export function registerPackages(ctx) {
       if(!user || user.isAdmin) restricted()
       const input=await readInput(req)
       const {action,sessionId,name,digest}=input??{}
-      if(typeof sessionId!=='string'||!sessionId||sessionId.length>256||
-        ctx.dshLoginOwnership.lookup(sessionId)!==user.username) restricted()
-      const {skills}=await ctx.sessionSkillCatalog.list({sessionId},AbortSignal.timeout(8000))
+      // The gateway strips this private header on proxied browser calls.
+      const probe=action==='list'&&req.headers['x-workthink-name-check']==='1'
+      if(!probe||sessionId!==undefined) {
+        if(typeof sessionId!=='string'||!sessionId||sessionId.length>256||
+          ctx.dshLoginOwnership.lookup(sessionId)!==user.username) restricted()
+      }
+      const signal=AbortSignal.timeout(8000)
+      const skills=sessionId===undefined?await ctx.get('skills').list({cwd:user.personalRoot,signal}):
+        (await ctx.sessionSkillCatalog.list({sessionId},signal)).skills
+      if(probe) return send(200,{occupied:await hasLocalCommand(skills,name,home,agents)})
       if(action==='preview'||action==='install') {
         const pack=unpack(input)
-        if(skills.some(item=>item.name===pack.name)) fail(409,'当前会话已有同名技能，请更换命令名。')
+        const {requestSkills}=await import('./runtime.js')
+        // A single-file save may have just committed between native polls.
+        if(skills.some(item=>item.name===pack.name)||
+          (await requestSkills('catalog','',signal)).skills.some(item=>item.name===pack.name))
+          fail(409,'当前会话已有同名技能，请更换命令名。')
         if(action==='install') {
           if(pack.digest!==digest) stale()
           await installPackage(home,pack)

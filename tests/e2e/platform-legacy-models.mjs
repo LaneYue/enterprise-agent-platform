@@ -141,6 +141,11 @@ await withLab(async lab=>{
     assert.equal((await current()).generation,upgraded.generation)
     await change(false,[{kind:'model',resource:first,revision:1}])
     await idle()
+    // No container for this employee existed at the time of upgrade.
+    const later=await employee(browser,{...lab,pool:db},'later-member',{start:false})
+    const batch={action:'assign',scope:{kind:'person',id:later.name},enabled:true,
+      preferred:second,resources:[{kind:'model',resource:second,revision:1}]}
+    await manageGroups(cfg,db,{...batch,proof:(await manageGroups(cfg,db,batch)).proof})
     const count=a.state.requests
     console.log('Imported A, changed to B live on same generation, then revoked A')
 
@@ -166,6 +171,16 @@ await withLab(async lab=>{
     await denied(first,workspaceModelAccess(cfg,restored))
     await denied(second,prior)
     await denied(second,workspaceModelAccess(cfg,upgraded))
+    const backLab={cfg,pool:db,row:async login=>(await db.query('SELECT w.* FROM workspaces w JOIN employees e ON w.owner_id=e.id WHERE e.login=$1',[login])).rows[0]}
+    const laterUser={...later,wake:async()=>{
+      const {post}=await import('./platform-access.mjs')
+      assert([200,202].includes((await post(later.context,cfg.origin,'/platform/workspace/ensure')).status()))
+      return until(async()=>{const w=await backLab.row(later.name);return w.state==='ready'&&w},'No new workspace after rollback',90000)
+    }}
+    const after=await laterUser.wake()
+    assert.equal((await inspect('container',after.container_id)).Image,next.Id)
+    await turn(laterUser,b,a)
+    console.log('First login after rollback reached the authorized service through the new workspace and prior gateway.')
     assert.equal(a.state.requests,count)
     assert.equal(b.state.direct,0)
     assert.equal(a.state.invalid+b.state.invalid,0)

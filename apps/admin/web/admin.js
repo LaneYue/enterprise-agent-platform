@@ -189,8 +189,13 @@ function invite(previous) {
 }
 const departments=()=>data.departments
 function changeDepartment(row) {
+  const ids=data.departmentIds
+  const identity=name=>name&&Object.hasOwn(ids,name)?ids[name]:null
+  const target=()=>value.value.normalize('NFKC').trim().replace(/\s+/gu,' ')
   dialog('所属部门 · '+row.login,'保存部门',async()=>{
-    await request('department',{login:row.login,previous:row.department,department:value.value.trim()})
+    const department=target()
+    await request('department',{login:row.login,previous:row.department,previousIdentity:identity(row.department),
+      department,departmentIdentity:identity(department)})
     return '所属部门已更新。'
   })
   const value=field('所属部门',row.department??'','text',{maxLength:48,placeholder:'例如 销售部'})
@@ -198,7 +203,14 @@ function changeDepartment(row) {
   suggestions.id='departments'
   value.setAttribute('list',suggestions.id)
   for(const name of departments()) suggestions.append(new Option(name,name))
-  el('fields').append(suggestions,paragraph('可选已有部门或填写新名称。清空可移出部门。按部门发布的技能随成员调整，单独授予的技能和数据表权限保持不变。'))
+  const hint=paragraph('')
+  value.oninput=()=>{
+    const name=target()
+    hint.textContent=name&&!identity(name)?'将新建部门「'+name+'」，并将该员工加入。':
+      '可选已有部门或填写新名称。清空可移出部门。'
+  }
+  value.oninput()
+  el('fields').append(suggestions,hint,paragraph('按部门授予的模型、技能、数据表和工具随调岗更新。个人、用户组和全员授权保留。'))
   value.focus()
 }
 function account(row) {
@@ -212,7 +224,8 @@ function account(row) {
 }
 function modelScope(row) {
   dialog('模型范围 · '+row.login,'保存',async()=>{
-    await request('model-scope',{login:row.login,models:family.value,paused:state.value==='paused'})
+    await request('model-scope',{login:row.login,models:family.value,paused:state.value==='paused',
+      previous:{models:row.models,paused:row.paused}})
     return '模型范围已更新。'
   })
   const state=select('模型调用',{active:'按现有授权使用',paused:'暂停调用'},row.paused?'paused':'active')

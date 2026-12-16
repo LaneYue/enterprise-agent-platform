@@ -144,7 +144,7 @@ function grant(row) {
   dialog('模型授权 · '+row.login,'确认变更',async()=>{
     const selection=source.value==='managed'?{models:choices.filter(c=>c.input.checked).map(c=>c.id),preferred:preferred.value}:undefined
     if(selection&&!selection.models.includes(preferred.value))throw Error('请先选择员工可用的模型及默认值。')
-    const change={login:row.login,source:source.value,restart:restart.checked,selection,previous:row.grantRevision}
+    const change={login:row.login,source:source.value,restart:restart.checked,selection,previous:row.grantRevision,generation:row.generation}
     await request('model',change)
     return change.source==='off'?'已撤销个人直授，其他授权来源保持不变。':change.restart?'授权已更新，工作区已恢复。':
       '授权已更新，在线工作区将自动同步。'

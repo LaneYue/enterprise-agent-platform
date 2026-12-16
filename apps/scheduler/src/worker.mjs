@@ -144,12 +144,10 @@ async function serve() {
   try {
     if (!(await lock.query('SELECT pg_try_advisory_lock(803105) AS ok')).rows[0].ok) return
     await host.initialize()
+    await reserveRelayPort(cfg)
     relay = await startRelay(cfg,pool).catch(error=>{
       console.error('Model relay unavailable:',error.code ?? 'configuration_error')
     })
-    // Reserve the port before the first wake. A later grant must be usable
-    // in the existing DSH process, even for a previously unconfigured stack.
-    await reserveRelayPort(cfg)
     admin=await startAdmin(cfg,pool,host,ensureRelay)
     stopMaintenance=startMaintenance(cfg,pool)
     let lastCheck = 0

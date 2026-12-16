@@ -6,6 +6,8 @@ import { token } from '../../apps/platform/src/shared.mjs'
 import { openSecret,seal } from '../../apps/platform/src/vault.mjs'
 import { UsageTap,beginUsage } from '../../apps/scheduler/src/usage.mjs'
 import { checkedReply } from '../../apps/scheduler/src/model-response.mjs'
+import { managedProfile,verifyIntake } from '../../apps/scheduler/src/model-profile.mjs'
+import { restartConfiguredWorkspace } from '../../apps/scheduler/src/model-access.mjs'
 import { validateProvider,probeProvider,upstreamURL,selectionFor } from '../../apps/scheduler/src/providers.mjs'
 
 const profile={label:'模拟模型',protocol:'openai-completions',endpoint:'https://example.invalid/v1/',
@@ -57,6 +59,34 @@ test('an employee default must be explicitly granted, available and unique',asyn
   await assert.rejects(receive([b,a],b),{status:409})
   options[0].configured=false
   await assert.rejects(receive([a],a),{status:409})
+})
+
+test('a legacy catalog still lists granted alternatives without inventing a default',()=>{
+  const routes=[{...profile,binding:'sample'}]
+  const unselected=managedProfile({routes,preferred:null},4321)
+  assert.match(unselected,/wt-sample/)
+  assert.match(unselected,/report\/v2/)
+  assert(!unselected.includes('agent-default-model'))
+  assert(!unselected.includes('example.invalid'))
+  const explicit=managedProfile({routes,preferred:'sample/report/v2'},4321)
+  assert.match(explicit,/agent-default-model/)
+  assert.match(explicit,/"provider":"wt-sample","model":"report\/v2"/)
+})
+
+test('a stale publication or interrupted archive refuses synchronization and restart before Docker',async()=>{
+  const expected={id:'workspace',generation:4}
+  verifyIntake(expected,{...expected})
+  for(const intake of [null,{...expected,id:'different'},{...expected,generation:5}])
+    assert.throws(()=>verifyIntake(expected,intake),/workspace changed/)
+  const row={...expected,owner_id:'user',volume_id:'home',container_id:'same',started_at:'before'}
+  for(const rows of [[],[{archive_error:true}]]) {
+    const pool={query:async(sql,args)=>{
+      assert.match(sql,/w\.generation=\$4/)
+      assert.deepEqual(args,['workspace','user','home',4,'same','before'])
+      return {rows}
+    }}
+    await assert.rejects(restartConfiguredWorkspace({},pool,row),{status:409})
+  }
 })
 
 test('sealed secrets are bound to deployment, integration type and identity',()=>{
@@ -119,6 +149,33 @@ test('provider JSON and SSE errors, split secrets and auxiliary headers stay out
   await assert.rejects(collect('data: {"choices":[]}\n\ndata: {"error":"oops"}\n\n'),/异常响应/)
   assert.equal(await collect('id: '+key+'\n: auxiliary '+key+'\n\ndata: {"text":"市区合计"}\n\ndata: [DONE]\n\n'),
     'data: {"text":"市区合计"}\n\ndata: [DONE]\n\n')
+})
+
+test('semantic SSE deltas cannot reconstruct a credential across text, thinking or tool frames',async()=>{
+  const key='sk-sk-'+token()
+  const open=delta=>({choices:[{index:0,delta}]})
+  const messages=delta=>({type:'content_block_delta',index:0,delta})
+  for(const part of [
+    text=>open({content:text}),text=>open({reasoning_content:text}),
+    text=>open({tool_calls:[{index:1,function:{arguments:text}}]}),
+    text=>messages({text}),text=>messages({thinking:text}),text=>messages({partial_json:text}),
+  ]) {
+    const protocol=part('').choices?'openai-completions':'anthropic-messages'
+    const end=protocol==='openai-completions'?'[DONE]':{type:'message_stop'}
+    const received=[]
+    const collect=async list=>{
+      for await(const chunk of checkedReply(frames(list),true,key,protocol))received.push(chunk)
+    }
+    await assert.rejects(collect([part('合成内容'),part('sk-'+key.slice(0,12)),part(key.slice(12,-1)),
+      part(key.at(-1)),end]),/异常响应/)
+    const output=Buffer.concat(received).toString()
+    assert(output.includes('合成内容'))
+    assert(!output.includes(key.slice(0,12)))
+    received.length=0
+    const harmless=[part('sk-sk-'),part('正常内容'),part('完整输出'),end]
+    await collect(harmless)
+    assert.equal(Buffer.concat(received).toString(),Buffer.concat(frames(harmless)).toString().replaceAll('\r\n','\n'))
+  }
 })
 
 test('managed model hints respect native retries, classification, cancellation and non-managed providers',async()=>{

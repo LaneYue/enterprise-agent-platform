@@ -51,9 +51,12 @@ async function run(lab,mock,browser) {
   admin.setDefaultTimeout(16000)
   const issues=[]
   admin.on('pageerror',error=>issues.push(error.message))
+  const {rows:units}=await pool.query(`INSERT INTO departments(name) VALUES ('销售部'),('运营部'),('复核部')
+    RETURNING name,grant_identity`)
   const setup=async(login,department)=>{
     const person=await employee(browser,lab,login)
-    await setDepartment(pool,{login,department,previous:null})
+    const departmentIdentity=units.find(unit=>unit.name===department).grant_identity
+    await setDepartment(pool,{login,department,departmentIdentity,previous:null})
     const owner=await row(login)
     if(login!=='viewer-c') {
       await installAdapter(lab,owner,'data')
@@ -239,6 +242,21 @@ async function run(lab,mock,browser) {
     await assign('员工 · '+a.name,3)
     await checkSources(['部门 · 销售部','用户组 · 核对项目组','个人直授'])
     await click(admin,'员工')
+    // The dialog refers to a department that has been replaced under the
+    // same label. The newly granted table must not leak to the old form.
+    await click(admin,'设置部门 '+c.name)
+    await dialog.getByLabel('所属部门').fill('复核部')
+    await pool.query(`DELETE FROM departments WHERE name='复核部';
+      INSERT INTO departments(name) VALUES ('复核部');
+      INSERT INTO resource_grants(kind,resource,revision,scope_kind,department)
+        VALUES('data','regional',1,'department','复核部')`)
+    const stale=admin.waitForResponse(r=>r.url().endsWith('/api/department'))
+    await click(dialog,'保存部门')
+    assert.equal((await stale).status(),409)
+    await dialog.getByText(/目标部门已变化/).waitFor()
+    await click(dialog,'取消')
+    await probe(c.owner,false)
+    await pool.query("DELETE FROM departments WHERE name='复核部'")
     await click(admin,'设置部门 '+a.name)
     await dialog.getByLabel('所属部门').fill('运营部')
     await confirm('保存部门')

@@ -11,8 +11,9 @@ import { availableModels } from '../../apps/platform/src/model-grants.mjs'
 import { migrate } from '../../apps/scheduler/src/deployment.mjs'
 import { configureModel } from '../../apps/scheduler/src/model-access.mjs'
 import { manageProvider,providerList } from '../../apps/scheduler/src/providers.mjs'
-import { grantFile,relayPort,reserveRelayPort,workspaceModelAccess } from '../../apps/scheduler/src/model-relay.mjs'
+import { authorizeModel,grantFile,relayPort,reserveRelayPort,workspaceCatalog,workspaceModelAccess } from '../../apps/scheduler/src/model-relay.mjs'
 import { stopStack,up } from '../../apps/scheduler/src/cli.mjs'
+import { setModelScope } from '../../apps/scheduler/src/usage.mjs'
 import { rpc } from './mcp-fixture.mjs'
 import { employee } from './employee.mjs'
 import { mock } from './model-service.mjs'
@@ -51,6 +52,7 @@ await withLab(async lab=>{
     const describe=()=>group({action:'person',login:a.name})
     const current=()=>availableModels(pool,before.owner_id)
     await setDepartment(pool,{login:a.name,department:'运营',previous:null})
+    const previousIdentity=(await pool.query("SELECT grant_identity FROM departments WHERE name='运营'")).rows[0].grant_identity
     const team=await commit({action:'save',name:'项目组',members:[a.name]})
     const other=await commit({action:'save',name:'复核组',members:[a.name]})
     const target=scope('group',team.id),second=scope('group',other.id),personal=scope('person',a.name)
@@ -157,7 +159,7 @@ await withLab(async lab=>{
     await group({...peek,proof:kept.proof})
     assert.equal((await current()).preferred,alternate)
     assert.equal(await direct(before,first),200)
-    await setDepartment(pool,{login:a.name,department:'采购',previous:'运营'})
+    await setDepartment(pool,{login:a.name,department:'采购',previous:'运营',previousIdentity})
     assert.equal(await direct(before,first),403)
     const cold=services.map(s=>s.state.turns)
     await insert(chat,'失效会话不能自动把历史发往其他模型')
@@ -188,8 +190,9 @@ await withLab(async lab=>{
     await migrate(pool,cfg)
     assert.equal(await direct(outsider,first),403)
     await commit(assignment(personal,[first]))
-    const original=await admin.evaluate(async login=>(await (await fetch('/api/overview')).json())
+    const revision=()=>admin.evaluate(async login=>(await (await fetch('/api/overview')).json())
       .employees.find(e=>e.login===login).grantRevision,a.name)
+    const original=await revision()
     await commit(assignment(personal,[first],false))
     await assert.rejects(configureModel(cfg,pool,a.name,'managed',
       {models:[first,alternate],preferred:first},original),{status:409})
@@ -198,10 +201,15 @@ await withLab(async lab=>{
     // direct grants. Removing a scope later does not restore deleted grants.
     await configureModel(cfg,pool,a.name,'managed',{models:[first,alternate],preferred:first})
     const provider=providers.find(p=>alternate.startsWith(p.binding+'/'))
+    const editable=await revision()
     await manageProvider(cfg,pool,{action:'disable',id:provider.id,revision:provider.revision})
-    await configureModel(cfg,pool,a.name,'managed',{models:[first],preferred:first})
+    const retainPrimary={models:[first],preferred:first}
+    await assert.rejects(configureModel(cfg,pool,a.name,'managed',retainPrimary,editable),{status:409})
+    const disabled=await revision()
+    await configureModel(cfg,pool,a.name,'managed',retainPrimary,disabled)
     assert.equal(await direct(before,alternate),403)
     await manageProvider(cfg,pool,{action:'enable',id:provider.id,revision:provider.revision+1})
+    await assert.rejects(configureModel(cfg,pool,a.name,'managed',retainPrimary,disabled),{status:409})
     assert.equal(await direct(before,alternate),200)
     await configureModel(cfg,pool,a.name,'off')
     await commit(assignment(target,[first]))
@@ -238,6 +246,15 @@ await withLab(async lab=>{
     assert.equal(await direct(awake,first),403)
     assert.equal(await direct(before,alternate),403)
     assert.equal(await direct(awake,alternate),200)
+    assert.equal(await workspaceCatalog(cfg,pool,workspaceModelAccess(cfg,before)),undefined)
+    const pending=await authorizeModel(cfg,pool,workspaceModelAccess(cfg,awake),true,
+      {binding:alternate.split('/')[0],model:'same-id',protocol:'anthropic-messages'})
+    assert(await pending.current())
+    await setModelScope(pool,a.name,'all',true)
+    assert(!await pending.current())
+    const paused=await workspaceCatalog(cfg,pool,workspaceModelAccess(cfg,awake))
+    assert(paused.paused&&!paused.routes.length)
+    assert.equal(await direct(awake,alternate),403)
     console.log('Scheduled wake rejected the retired model and previous generation. No history was forwarded.')
 
     assert.deepEqual(errors,[])

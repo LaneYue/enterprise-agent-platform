@@ -51,7 +51,12 @@ await withLab(async lab=>{
     // Only the immutable queued copy may appear in the final archive.
     await docker(['exec',active.container_id,'sh','-ec',
       'cd /home/workthink/.workthink/workspaces/delivery-test && test -f 成果/report.txt && printf edited > 成果/report.txt'])
-    await restartConfiguredWorkspace(cfg,pool,active)
+    // An operator-requested restart must protect the pending archive.
+    // Reproduce an unplanned shutdown separately in this disposable home.
+    await assert.rejects(restartConfiguredWorkspace(cfg,pool,active),{status:409})
+    await docker(['stop','--time','15',active.container_id])
+    await until(async()=>(await row(name)).state==='stopped','Interrupted container was not reconciled')
+    await user.wake()
     await pool.query('UPDATE runtime_policy SET archive_mib=DEFAULT')
     const {rows}=await until(async()=>{
       const data=await pool.query("SELECT name,batch,batch_size,revision FROM file_versions WHERE kind='result'")

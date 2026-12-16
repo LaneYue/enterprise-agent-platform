@@ -13,20 +13,30 @@ function departmentName(value) {
   return name
 }
 
-export async function setDepartment(pool,{login,department,previous}) {
+export async function setDepartment(pool,{login,department,previous,previousIdentity=null,departmentIdentity=null}) {
   check(validLogin(login),'请选择员工账号。')
   const name=departmentName(department)
+  const stale='所属部门或目标部门已变化，请刷新后重新核对。'
   return transaction(pool,async db=>{
-    // Prevent a rename or deletion between the previous-name check and
+    // Prevent a rename or deletion between the identity checks and
     // the write. Independent employee transfers can still run in parallel.
     await db.query('LOCK TABLE departments,employee_departments IN ROW EXCLUSIVE MODE')
     const {rows:[employee]}=await db.query('SELECT id FROM employees WHERE login=$1 FOR UPDATE',[login])
     check(employee,'员工账号不存在。',404)
-    const {rows:[old]}=await db.query('SELECT department FROM employee_departments WHERE owner_id=$1',[employee.id])
-    check((old?.department??null)===previous,'所属部门已更新，请刷新后再调整。',409)
+    const {rows:[old]}=await db.query(`SELECT d.department,t.grant_identity FROM employee_departments d
+      JOIN departments t ON t.name=d.department WHERE d.owner_id=$1`,[employee.id])
+    check((old?.department??null)===previous && (old?.grant_identity??null)===previousIdentity,stale,409)
     if ((old?.department??'')===name) return {ok:true}
     if (name) {
-      await db.query('INSERT INTO departments(name) VALUES ($1) ON CONFLICT DO NOTHING',[name])
+      // A typed new name must still be unused. Never join another operator's
+      // newly created department or recreate a renamed one from a stale form.
+      if(departmentIdentity===null) {
+        const created=await db.query('INSERT INTO departments(name) VALUES ($1) ON CONFLICT DO NOTHING',[name])
+        check(created.rowCount,stale,409)
+      } else {
+        const {rows:[target]}=await db.query('SELECT grant_identity FROM departments WHERE name=$1 FOR SHARE',[name])
+        check(target && target.grant_identity===departmentIdentity,stale,409)
+      }
       await db.query(`INSERT INTO employee_departments(owner_id,department) VALUES ($1,$2)
         ON CONFLICT(owner_id) DO UPDATE SET department=EXCLUDED.department`,[employee.id,name])
     } else await db.query('DELETE FROM employee_departments WHERE owner_id=$1',[employee.id])

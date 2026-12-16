@@ -96,7 +96,7 @@ async function prepareLegacyProfile(cfg,pool,row,spec) {
   if(!row.provisioned)return
   const managed=await availableModels(pool,row.owner_id)
   const official=await officialAccess(cfg,row)
-  const options=managed.preferred?
+  const options=managed.routes.length?
     {access:workspaceModelAccess(cfg,row),managed:{preferred:managed.preferred,routes:managed.routes}}:
     {access:official}
   const script=readFileSync(new URL('./model-profile.mjs',import.meta.url),'utf8')

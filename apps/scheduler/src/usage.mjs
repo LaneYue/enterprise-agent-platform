@@ -86,11 +86,16 @@ export class UsageTap extends Transform {
   }
 }
 
-export async function setModelScope(pool,login,models,paused) {
+export async function setModelScope(pool,login,models,paused,previous) {
   if (!['all','flash','pro'].includes(models)||typeof paused!=='boolean') throw Error('模型范围无效。')
   await transaction(pool,async db=>{
     const {rows:[user]}=await db.query('SELECT id FROM employees WHERE login=$1 FOR UPDATE',[login])
     if (!user) throw Error('账号不存在。')
+    if(previous!==undefined) {
+      const {rows:[prior]}=await db.query('SELECT models,paused FROM model_policy WHERE owner_id=$1',[user.id])
+      if((prior?.models??'all')!==previous?.models || (prior?.paused??false)!==previous?.paused)
+        throw Object.assign(Error('模型范围已变化，请刷新后重新核对。'),{status:409})
+    }
     await db.query(`INSERT INTO model_policy(owner_id,models,paused) VALUES ($1,$2,$3)
       ON CONFLICT(owner_id) DO UPDATE SET models=$2,paused=$3`,[user.id,models,paused])
     await db.query(`INSERT INTO activity(owner_id,kind,actor,resource,outcome)

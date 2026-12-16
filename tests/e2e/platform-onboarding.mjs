@@ -148,7 +148,8 @@ async function checkOnboarding(cfg,pool,web){
   await signup(tab.employee)
   assert.deepEqual(await groups('employee'),[])
   assert.deepEqual(await grants('employee'),['data'])
-  await setDepartment(pool,{login:'alpha',previous:'财务部',department:'市场部'})
+  const previousIdentity=(await query("SELECT grant_identity FROM departments WHERE name='财务部'"))[0].grant_identity
+  await setDepartment(pool,{login:'alpha',previous:'财务部',previousIdentity,department:'市场部'})
   assert.deepEqual(await grants('alpha'),['mcp','model'])
   console.log('Old formats, explicit groups, preview conflicts, activation and transfers passed.')
 
