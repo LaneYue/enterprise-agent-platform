@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { freemem } from 'node:os'
 import { randomBytes } from 'node:crypto'
+import { join } from 'node:path'
 import { readFileSync } from 'node:fs'
 import { mkdir,writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -13,7 +14,8 @@ import { employee,sendSheet } from './employee.mjs'
 import { post } from './platform-access.mjs'
 import { word,slides,workbook } from '../office/fixtures.mjs'
 import { docker } from '../../apps/scheduler/src/deployment.mjs'
-import { RuntimeHost } from '../../apps/scheduler/src/docker.mjs'
+import { RuntimeHost,resources,inspect,requireLabels } from '../../apps/scheduler/src/docker.mjs'
+import { poolFile,subnetChoices } from '../../apps/scheduler/src/network-pool.mjs'
 import { configureModel } from '../../apps/scheduler/src/model-access.mjs'
 import { reserveRelayPort } from '../../apps/scheduler/src/model-relay.mjs'
 import { digest } from '../../apps/platform/src/shared.mjs'
@@ -102,7 +104,24 @@ async function sample(lab,stats) {
 
 async function task(lab,person,start,all,barrier) {
   const {u,name,index,marker,total,sheet,owner}=person
-  const result={employee:name}
+  const result={employee:name,receivedFrames:0,ownMarker:false}
+  const channels=new Map()
+  let foreign=false
+  // Bind before the first navigation and again on a new tab after reconnect.
+  // Keep counts only. A silent listener cannot establish traffic isolation.
+  u.context.on('page',tab=>{
+    channels.set(tab,0)
+    tab.on('websocket',ws=>{
+      if(new URL(ws.url()).pathname!=='/api/remote.mux')return
+      ws.on('framereceived',({payload})=>{
+        channels.set(tab,channels.get(tab)+1)
+        result.receivedFrames++
+        const frame=payload.toString()
+        if(frame.includes(marker))result.ownMarker=true
+        if(all.some(other=>other.name!==name&&frame.includes(other.marker)))foreign=true
+      })
+    })
+  })
   const seconds=()=>round((Date.now()-start)/1000)
   const login=await post(u.context,lab.cfg.origin,'/platform/login',{username:name,password:u.password})
   assert.equal(login.status(),200)
@@ -111,13 +130,18 @@ async function task(lab,person,start,all,barrier) {
   assert([200,202].includes(wake.status()))
   let page
   try {
-    await until(async()=>{
+    const generation=await until(async()=>{
       const r=await lab.row(name)
       if(r.state==='failed') throw Error(name+' startup '+r.failure)
-      if(r.state==='ready') return true
+      if(r.state==='ready') return r.generation
       await delay(800)
     },name+' timed out waiting for capacity',1000000)
     result.ready=seconds()
+    const {rows:[stamp]}=await lab.pool.query(`SELECT extract(epoch FROM
+      (min(occurred_at) FILTER (WHERE kind='starting') - min(occurred_at) FILTER (WHERE kind='wake_requested'))) AS queued
+      FROM activity WHERE owner_id=$1 AND generation=$2`,[owner,generation])
+    assert(stamp.queued!=null&&Number(stamp.queued)>=0)
+    result.queue=round(Number(stamp.queued))
     page=await u.open()
     if (peakRunning===count) {
       barrier.arrived++
@@ -126,8 +150,6 @@ async function task(lab,person,start,all,barrier) {
         return barrier.arrived===count || barrier.earlyRelease
       },'Staggered browser warm-up timed out',165000)
     }
-    const responses=[]
-    page.on('websocket',ws=>ws.on('framereceived',f=>responses.push(f.payload.toString())))
     await sendSheet(page,sheet,prompt)
     result.sent=seconds()
     if (index===0&&live) {
@@ -162,7 +184,11 @@ async function task(lab,person,start,all,barrier) {
       assert(xml.includes(marker)&&xml.includes(String(total)),name+' received wrong report')
       assert(!all.some(other=>other.name!==name&&xml.includes(other.marker)))
     }
-    assert(!responses.some(frame=>all.some(o=>o.name!==name&&frame.includes(o.marker))))
+    await until(()=>channels.get(page)>0&&(result.ownMarker||result.tabClosed),
+      name+' missing authenticated workspace traffic',20000)
+    assert([...channels.values()].every(n=>n>0),name+' did not observe the original connection')
+    if(!result.tabClosed)assert(result.ownMarker,name+' did not receive its own report marker')
+    assert(!foreign,name+' received another employee marker')
     result.checked=seconds()
     result.execution=round(result.checked-result.sent)
     result.total=total
@@ -186,8 +212,13 @@ await withLab(async lab=>{
   await host.initialize()
   const stats={live,count,peakRunning,peakCPU:0,peakMiB:0,peakReady:0,peakQueue:0,peakStarting:0,samples:0,missedSamples:0}
   const people=[]
+  const preparing=Date.now()
   let timer,sampling
   try {
+    // Dedicated to this disposable stack. Never change the daemon defaults.
+    const pool=process.env.WORKTHINK_LOAD_CIDR
+    if(pool)await writeFile(join(lab.cfg.state,poolFile),pool,{flag:'wx',mode:0o600})
+    stats.dedicatedPool=!!pool
     await lab.pool.query('UPDATE runtime_policy SET max_running=$1,max_starting=3,idle_minutes=$2,after_hours_minutes=$2',
       [peakRunning,peakRunning===count?10:1])
     for(let i=0;i<count;i+=3) {
@@ -198,7 +229,21 @@ await withLab(async lab=>{
       console.log('Prepared synthetic employees',people.length)
     }
     assert.equal(new Set(people.map(p=>p.marker)).size,count)
+    const subnets=new Set()
+    for(const person of people){
+      const spec=resources(lab.cfg.project,await lab.row(person.name))
+      const network=await inspect('network',spec.network)
+      requireLabels(network.Labels,spec)
+      assert.equal(network.Driver,'bridge')
+      const subnet=network.IPAM.Config.find(item=>item.Subnet&&!item.Subnet.includes(':'))?.Subnet
+      assert(subnet&&!subnets.has(subnet))
+      if(pool)assert(subnetChoices(pool,spec.labels.workspace).includes(subnet))
+      subnets.add(subnet)
+    }
+    stats.distinctNetworks=subnets.size
+    assert.equal(stats.distinctNetworks,count)
     const start=Date.now()
+    stats.preparation=round((start-preparing)/1000)
     stats.started=new Date(start).toISOString()
     timer=setInterval(()=>{
       if(!sampling) sampling=sample(lab,stats).catch(()=>stats.missedSamples++).finally(()=>{sampling=null})
@@ -212,9 +257,12 @@ await withLab(async lab=>{
     stats.completed=measured.length
     stats.downloads=measured.length*3
     stats.intakeWindowSeconds=measured.length ? round(Math.max(...measured.map(m=>m.sent))-Math.min(...measured.map(m=>m.sent))):null
-    stats.simultaneous=peakRunning===count && barrier.arrived===count && !barrier.earlyRelease
+    stats.pagesWaitedTogether=peakRunning===count && barrier.arrived===count && !barrier.earlyRelease
+    stats.simultaneous=measured.length===count && Math.max(...measured.map(m=>m.sent))<Math.min(...measured.map(m=>m.published))
+    stats.observedTraffic=measured.filter(m=>m.receivedFrames>0).length
+    stats.verifiedMarkers=measured.filter(m=>m.ownMarker).length
     stats.errors=results.flatMap((r,i)=>r.status==='rejected'?[{name:people[i].name,error:r.reason.name}]:[])
-    stats.latency=Object.fromEntries(['login','ready','execution','checked'].map(key=>[key,summary(measured.map(m=>m[key]))]))
+    stats.latency=Object.fromEntries(['login','queue','ready','execution','checked'].map(key=>[key,summary(measured.map(m=>m[key]))]))
     stats.stopped=(await lab.pool.query("SELECT count(*)::int AS n FROM activity WHERE kind='idle_stopped'")).rows[0].n
     stats.usage=(await lab.pool.query(`SELECT model,outcome,count(*)::int AS requests,sum(input_tokens) AS input,
       sum(cached_tokens) AS cached,sum(output_tokens) AS output,sum(input_tokens+cached_tokens+output_tokens) AS tokens

@@ -10,7 +10,7 @@ import { memoryAvailable, reclaim } from './idle.mjs'
 import { wakeScheduled } from './automation.mjs'
 
 const failures = new Set(['volume_missing','identity_mismatch','volume_mismatch','image_changed','container_mismatch',
-  'network_mismatch','account_check','start_failed','startup_timeout','docker_timeout','docker_failed',
+  'network_mismatch','network_capacity','network_config','account_check','start_failed','startup_timeout','docker_timeout','docker_failed',
   'image_missing','invalid_image','not_found','gateway_missing'])
 
 export async function claim(pool,capacity) {

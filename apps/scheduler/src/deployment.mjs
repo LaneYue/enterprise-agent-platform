@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
+import { networkError } from './network-pool.mjs'
 import { transaction } from '../../platform/src/shared.mjs'
 import { importPersonalModels } from './personal-models.mjs'
 
@@ -53,7 +54,7 @@ export function docker(args, { env = process.env, timeout = 45000, input, stream
       // Raw docker errors may contain arguments or environment values.
       const missing = /no such (object|volume|container|network|image)|(?:network|volume) \S+ not found/i.test(stderr)
       const failure = new Error('Docker ' + args[0] + ' 操作失败。')
-      failure.code = missing ? 'not_found' : 'docker_failed'
+      failure.code = networkError(args,stderr) ?? (missing ? 'not_found' : 'docker_failed')
       if (error.killed) failure.code = 'docker_timeout'
       reject(failure)
     })

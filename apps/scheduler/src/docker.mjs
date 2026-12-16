@@ -4,6 +4,7 @@ import { derive } from '../../platform/src/shared.mjs'
 import { internalPassword } from '../../platform/src/internal-login.mjs'
 import { availableModels } from '../../platform/src/model-grants.mjs'
 import { officialAccess, relayPort, workspaceModelAccess } from './model-relay.mjs'
+import { createWorkspaceNetwork } from './network-pool.mjs'
 import { compose, docker, managedImage } from './deployment.mjs'
 
 const bootstrapSource = readFileSync(new URL('./bootstrap.mjs', import.meta.url), 'utf8')
@@ -134,7 +135,8 @@ export class RuntimeHost {
   async network(spec) {
     let net = await inspect('network', spec.network)
     if (!net) {
-      await docker(['network','create','--driver','bridge', ...flags(spec), spec.network])
+      await createWorkspaceNetwork(this.cfg.state,spec,options=>
+        docker(['network','create','--driver','bridge',...options,...flags(spec),spec.network]))
       net = await inspect('network', spec.network)
     }
     requireLabels(net.Labels, spec)
