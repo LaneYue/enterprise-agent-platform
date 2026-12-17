@@ -1,0 +1,145 @@
+// Browser presentation for the managed workspace host. RPC access is checked by the gateway.
+const mode = String.raw`const employeeApps = /^w-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.localhost$/.test(globalThis.location?.hostname ?? '');`
+const packages = ['feishu', 'wecom', 'dingtalk', 'tencent-meeting', 'notion', 'tencent-docs', 'linear']
+  .map(name => '@deepseek-ai/dsh-' + name)
+
+// These anchors belong to the distributed DSH 0.3.0-rc.1 bundles. prepareBrand
+// verifies their upstream hashes before applying the changes.
+export function employeePluginManager(input, replaceOnce) {
+  const edit = (before, after) => { input = replaceOnce(input, before, after) }
+  const guard = anchor => edit(anchor, '!employeeApps && ' + anchor)
+  const pageClass = 'PluginManagerPage_module_css_default.'
+  const tag = (kind, name) => '(0,react_jsx_runtime.' + kind + ')(`div`,{className:' + pageClass + name + ','
+  const tab = '`connectors`'
+
+  // Keep the native overlay, slot-scoped children and account registrations
+  // while replacing the global plugin panel with a connector-only route.
+  edit('const PANEL_ID=`plugins`;', [
+    mode,
+    'const employeeConnectorNames = ' + JSON.stringify(packages) + ';',
+    'const employeeAppsLabel = language => language === `zh` ? `应用` : `Apps`;',
+    'const PANEL_ID = employeeApps ? `workthink.apps` : `plugins`;',
+  ].join('\n'))
+  edit('activePanelId!==`plugins`)', 'activePanelId!==PANEL_ID)')
+  edit('order:0,label:()=>t(`panel`),locale:NS',
+    'order:employeeApps?15:0,label:()=>employeeApps?employeeAppsLabel(ctx.locale.getSnapshot().active):t(`panel`),locale:NS')
+  guard('installPluginReference(ctx,t);const controller=')
+  edit('openBundle:packageName=>{ctx.layout.selectPanel(PANEL_ID);instance.actions.setTab(`installed`);instance.actions.setView({kind:`package`,name:packageName})}',
+    'openBundle:packageName=>{\n' +
+    '  if (employeeApps && !employeeConnectorNames.includes(packageName)) return;\n' +
+    '  ctx.layout.selectPanel(PANEL_ID);\n' +
+    '  instance.actions.setTab(`installed`);\n' +
+    '  instance.actions.setView({kind:`package`,name:packageName,...(employeeApps ? {returnTab:`connectors`} : {})});\n' +
+    '}')
+
+  // The original page reads bundles and plugins in parallel. Its app details
+  // use only bundle metadata. Avoid the generic inventory and update queries.
+  edit('this.ctx.remote.pluginManager.listBundles({}),this.ctx.remote.pluginManager.listPlugins()',
+    'this.ctx.remote.pluginManager.listBundles(employeeApps ? {names:employeeConnectorNames} : {}),' +
+    'employeeApps ? {ok:true,value:[]} : this.ctx.remote.pluginManager.listPlugins()')
+  edit('if(!bundles.ok||!plugins.ok){const inventory=',
+    'if(!bundles.ok||!plugins.ok){\n' +
+    '  if (employeeApps) { this.patch({status:`error`}); continue; }\n' +
+    '  const inventory=')
+  guard('this.getSnapshot().status!==`error`)await this.checkAllVersions(')
+
+  // The two native detail types still use their existing navigation. Derive
+  // the managed list from the connector slot even before that slot has loaded.
+  edit('const tab=tabs.some(item=>item.id===selectedTab)?selectedTab:INSTALLED_TAB;',
+    'const generalTab=tabs.some(item=>item.id===selectedTab)?selectedTab:INSTALLED_TAB;')
+  edit('if(tab!==selectedTab)setTab(tab)},[tab,selectedTab,setTab]',
+    'if(!employeeApps&&generalTab!==selectedTab)setTab(generalTab)},[generalTab,selectedTab,setTab]')
+  edit('const openPkg=view.kind===`package`||view.kind===`row`?listed.find(pkg=>pkg.name===view.name):void 0;', [
+    'const bundleView = view.kind === `package` || view.kind === `row`;',
+    'const connectorDetail = employeeApps && bundleView && view.returnTab === ' + tab,
+    '  && employeeConnectorNames.includes(view.name);',
+    'const openPkg = employeeApps ? (connectorDetail ? state.packages.find(pkg => pkg.name === view.name) : void 0)',
+    '  : bundleView ? listed.find(pkg => pkg.name === view.name) : void 0;',
+  ].join('\n'))
+  edit('const onInstalled=tab===INSTALLED_TAB;', [
+    'const tab = employeeApps ? (connectorDetail ? INSTALLED_TAB : ' + tab + ') : generalTab;',
+    'const onInstalled=tab===INSTALLED_TAB;',
+  ].join('\n'))
+  edit('const showsMainList=showsCards&&!showsMoreList&&tabPage===void 0;const installedCards=onInstalled&&showsCards;',
+    'const showsMainList=!connectorDetail&&showsCards&&!showsMoreList&&tabPage===void 0;' +
+    'const installedCards=!employeeApps&&onInstalled&&showsCards;')
+  edit('openPackage:name=>{setTab(INSTALLED_TAB);setView({kind:`package`,name,returnTab:tab})}',
+    'openPackage:name=>{if(employeeApps)props.refresh();setTab(INSTALLED_TAB);setView({kind:`package`,name,returnTab:tab})}')
+  edit('installedCards&&!loaded?(0,react_jsx_runtime.jsxs)',
+    'connectorDetail && openPkg === void 0 ? (0,react_jsx_runtime.jsxs)(`div`,{className:' + pageClass + 'detail,children:[' +
+    '(0,react_jsx_runtime.jsx)(DetailTop,{crumbLabel:t(`backToPackage`,{name:employeeAppsLabel(language)}),' +
+    'crumbText:employeeAppsLabel(language),onBack:backToList}),' +
+    'refreshing||!loaded?(0,react_jsx_runtime.jsx)(ListSkeleton,{label:t(`loading`)}):' +
+    '(0,react_jsx_runtime.jsx)(FailureNotice,{message:language===`zh`?`无法读取应用详情`:`Could not load app details`,' +
+    'retryLabel:t(`retry`),onRetry:props.refresh})]}) : null,' +
+    'installedCards&&!loaded?(0,react_jsx_runtime.jsxs)')
+  edit('const tabPanel=tabPage===void 0?', 'const tabPanel=!employeeApps&&tabPage===void 0?')
+  edit('${tabs.length>0?` ${' + pageClass + 'pageBarWithTabs}',
+    '${!employeeApps&&tabs.length>0?` ${' + pageClass + 'pageBarWithTabs}')
+  edit('"data-plugin-header-part":`title`,children:t(`title`)',
+    '"data-plugin-header-part":`title`,children:employeeApps?employeeAppsLabel(language):t(`title`)')
+  guard(tag('jsxs', 'pageIntro'))
+  guard(tag('jsxs', 'toolbar'))
+  guard('tabs.length>0?' + tag('jsx', 'pageTabs'))
+  edit('name:contributedTab.label}', 'name:employeeApps?employeeAppsLabel(language):contributedTab.label}')
+  edit('crumbText:contributedTab.label,onBack:backToList',
+    'crumbText:employeeApps?employeeAppsLabel(language):contributedTab.label,onBack:backToList')
+
+  // Keep account configuration, bundle documentation and status. Generic
+  // plugin updates, removal, component rows and source controls are absent.
+  edit('crumbLabel:inMore?t(`backToPackage`,{name:t(`moreTitle`)}):t(`backToList`),crumbText:t(inMore?`moreTitle`:`crumbRoot`)',
+    'crumbLabel:employeeApps?t(`backToPackage`,{name:appsLabel}):inMore?t(`backToPackage`,{name:t(`moreTitle`)}):t(`backToList`),' +
+    'crumbText:employeeApps?appsLabel:t(inMore?`moreTitle`:`crumbRoot`)')
+  edit('renderFactory,inMore,versions,detail,onBack', 'renderFactory,inMore,versions,detail,appsLabel,onBack')
+  edit('inMore:backToMore,detail:', 'inMore:backToMore,appsLabel:employeeAppsLabel(language),detail:')
+  edit('renderSlot(`plugins.detail.actions`,{subject}),updateAvailable(pkg)?',
+    'renderSlot(`plugins.detail.actions`,{subject}),!employeeApps&&updateAvailable(pkg)?')
+  edit('newer===void 0?null:(0,react_jsx_runtime.jsx)(UpdateVersionButton,{version:newer,t,busy,onUpdate:updateVersion}),pkg.installed||pkg.removable?',
+    'employeeApps||newer===void 0?null:(0,react_jsx_runtime.jsx)(UpdateVersionButton,{version:newer,t,busy,onUpdate:updateVersion}),!employeeApps&&(pkg.installed||pkg.removable)?')
+  const updateAvailable = 'updateAvailable(pkg)||newer!==void 0'
+  const updateBadge = '?(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Tag,' +
+    '{className:' + pageClass + 'statusTag,tone:`info`,children:t(`statusUpdateAvailable`)}):null,renderSlot(`plugins.detail.badge`,{subject})'
+  edit(updateAvailable + updateBadge, '!employeeApps&&(' + updateAvailable + ')' + updateBadge)
+  guard('(0,react_jsx_runtime.jsx)(`p`,{className:' + pageClass + 'detailName,children:(0,react_jsx_runtime.jsx)(`code`,{"data-plugin-name":true,children:pkg.name})})')
+  edit('pkg.availability===`missing`||pkg.error!==void 0&&pkg.rows.length===0?null:',
+    'employeeApps||pkg.availability===`missing`||pkg.error!==void 0&&pkg.rows.length===0?null:')
+  guard('(0,react_jsx_runtime.jsx)(VersionSection,{pkg,check:versions,')
+  guard('(0,react_jsx_runtime.jsx)(SourceSection,{pkg,t})')
+  return input
+}
+
+export function employeeConnectors(input, replaceOnce) {
+  const edit = (before, after) => { input = replaceOnce(input, before, after) }
+  edit('const zh={title:`连接器`,official:`官方连接器`,',
+    mode + '\nconst zh={title:employeeApps?`应用`:`连接器`,official:employeeApps?`官方应用`:`官方连接器`,')
+  edit('const imports=new ImportServersController(scope);',
+    'if (employeeApps) return;\nconst imports=new ImportServersController(scope);')
+
+  // The image carries the fixed connector packages. Native installation
+  // buttons select a bundled package in the employee profile.
+  edit('const{t,install,openPackage,page,openPage,closePage,ensure,retry,setEnabled,version}=props;', [
+    'const{t,openPackage,page,openPage,closePage,ensure,retry,setEnabled,version}=props;',
+    'const install = employeeApps ? ({spec}) => {',
+    '  const connector = CONNECTORS.find(item => spec === `${item.packageName}@${version}`);',
+    '  if (connector) setEnabled(connector.packageName, true);',
+    '} : props.install;',
+  ].join('\n'))
+  edit('function statusOf(bundle){if(bundle?.installed!==true)',
+    'function statusOf(bundle){if(employeeApps&&bundle?.enabled&&bundle.availability!==`missing`)return`enabled`;if(bundle?.installed!==true)')
+  edit('async setEnabled(packageName,enabled){this.patch({busy:',
+    'async setEnabled(packageName,enabled){if(employeeApps&&this.store.getSnapshot().busy.includes(packageName))return;this.patch({busy:')
+  edit('function ConnectorPage({connector,icon,status,version,language,t,install,openPackage})',
+    'function ConnectorPage({connector,icon,status,version,language,t,install,openPackage,busy,failed})')
+  edit('status:state.connectors[opened.packageName],version,language,t,install,openPackage',
+    'status:state.connectors[opened.packageName],version,language,t,install,openPackage,' +
+    'busy:employeeApps&&state.busy.includes(opened.packageName),failed:employeeApps&&state.failed===opened.packageName')
+  const button = '"aria-label":t(`installTitle`,{name:title}),onClick:installConnector,children:t(`install`)'
+  edit('version!==void 0?(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button,{variant:`outline`,size:`sm`,' + button + '}):null,status===`installed`',
+    'version!==void 0?(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button,{variant:`outline`,size:`sm`,disabled:busy,' + button + '}):null,status===`installed`')
+  edit('size:`sm`,' + button + '}):null]})]})}',
+    'size:`sm`,disabled:employeeApps&&busy,' + button + '}):null]})]})}')
+  const preview = '(0,react_jsx_runtime.jsx)(`img`,{className:ConnectorsTab_module_css_default.preview,'
+  edit(preview, 'failed?(0,react_jsx_runtime.jsx)(`p`,{' +
+    'className:ConnectorsTab_module_css_default.notice,role:`alert`,children:t(`switchFailed`,{name:title})}):null,' + preview)
+  return input
+}

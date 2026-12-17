@@ -174,7 +174,9 @@ window.__ModuleLoader__.load({
         !resume && action(archiveError?'文件记录 · 归档异常':'文件记录',
           'M5 8v12h14V8M3 4h18v4H3zM10 12h4',()=>showHistory(true)),
         history && h(FileHistory,{close:()=>showHistory(false)}),
-        action(failed ? '退出失败，点击重试' : '退出登录','M9 4H4v16h5M9 12h12m-5-5 5 5-5 5', signOut))
+        // Settings → Account handles normal sign-out. Keep the gateway
+        // fallback only while the workspace needs to be reopened.
+        resume && action(failed ? '退出失败，点击重试' : '退出登录','M9 4H4v16h5M9 12h12m-5-5 5 5-5 5', signOut))
     }
     function Suggestions({ context, sessionId, inputActions, useInput }) {
       const {useEffect,useRef}=require('react')

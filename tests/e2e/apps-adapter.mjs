@@ -1,0 +1,46 @@
+// Offline model for the disposable workspace. Only the two synthetic fields
+// parsed from the live MCP tool result may enter the workbook.
+import { LlmAdapter } from '@deepseek-ai/dsh-llm'
+
+function* call(id,name,input) {
+  const args=JSON.stringify(input)
+  yield {type:'block-start',index:0,blockType:'tool-call'}
+  yield {type:'tool-call-delta',index:0,id,name,argumentsDelta:args}
+  yield {type:'block-end',index:0,block:{type:'tool-call',id,name,arguments:args}}
+  yield {type:'finish',reason:{kind:'tool-calls'}}
+}
+export const inject=['llm']
+export function apply(ctx) {
+  ctx.llm.registerAdapter(['test-plan'],new class extends LlmAdapter {
+    async listModels(provider){return [{provider,id:'local',name:'应用验收'}]}
+    async *stream({purpose,messages,tools=[]}) {
+      const current=messages.slice(messages.findLastIndex(m=>m.role==='user'))
+      const called=id=>current.findLast(m=>m.role==='tool'&&m.toolCallId===id)
+      const notes='mcp__agenda__notes'
+      const check=/APP-ACCESS-(CHAT|SCHEDULE)-(DISABLED|REMOVED)/.exec(JSON.stringify(current[0])??'')
+      let text='合成纪要'
+      if(!purpose&&check) {
+        const exposed=tools.some(t=>t.name===notes)
+        const result=called('revoked-notes')
+        // Even a model that remembers the old tool name must be refused.
+        if(!exposed&&!result) return yield* call('revoked-notes',notes,{})
+        text='APP-RESULT-'+check[1]+'-'+check[2]+(exposed||!result?.isError?' FAILED':' DENIED')
+      }else if(!purpose){
+        if(!called('get-notes'))return yield* call('get-notes',notes,{})
+        const match=/OWNER=(Test[A-Z]+) DUE=(\d{4}-\d{2}-\d{2})/.exec(JSON.stringify(called('get-notes')))
+        text='未取得模拟纪要'
+        if(match){
+          if(!called('create'))return yield* call('create','bash',{
+            command:`/opt/workthink/office-env/bin/python -c 'from openpyxl import Workbook; w=Workbook(); w.active.append(["负责人","截止日期"]); w.active.append(["${match[1]}","${match[2]}"]); w.save("actions.xlsx")'`,
+            description:'用个人连接读取的两项合成数据生成 Excel'})
+          if(!called('deliver'))return yield* call('deliver','present',{files:[{path:'actions.xlsx',description:'模拟会议待办'}]})
+          text=called('deliver').isError?'未能交付待办':'已交付待办 '+match[1]+' '+match[2]
+        }
+      }
+      yield {type:'block-start',index:0,blockType:'text'}
+      yield {type:'text-delta',index:0,text}
+      yield {type:'block-end',index:0,block:{type:'text',text}}
+      yield {type:'finish',reason:{kind:'stop'}}
+    }
+  })
+}

@@ -3,7 +3,7 @@ import { docker } from '../../apps/scheduler/src/deployment.mjs'
 
 // Offline test plugin for one disposable QA workspace, never a live home.
 export async function installAdapter(lab,row,kind) {
-  if(!/^qa[a-f0-9]{18}$/.test(lab.cfg.stack) || !['automation','data','mcp','delivery','packages'].includes(kind)) throw Error('Invalid test lab')
+  if(!/^qa[a-f0-9]{18}$/.test(lab.cfg.stack) || !['automation','data','mcp','delivery','packages','apps'].includes(kind)) throw Error('Invalid test lab')
   const fake=await readFile(new URL(kind+'-adapter.mjs',import.meta.url),'utf8')
   const setup=[
     "import {mkdirSync,writeFileSync,appendFileSync} from 'node:fs'",

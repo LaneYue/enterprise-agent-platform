@@ -16,6 +16,11 @@ export const template = join(project, 'dsh/profiles/employee')
 const read = file => readFileSync(file, 'utf8')
 const json = file => JSON.parse(read(file))
 const required = json(join(template, 'package.json')).dsh.profile.bundles
+// DSH appends enabled bundles to the personal profile. The original required
+// prefix and the source of every active bundle stay pinned across restarts.
+const officialApps = new Set(['feishu','wecom','dingtalk','tencent-docs','tencent-meeting','notion','linear']
+  .map(id => '@deepseek-ai/dsh-' + id))
+const useApps = options => options.personal && options.managedApps && !options.existing && options.mode === 'employee'
 
 export function settings(env = process.env) {
   if (!['', '0', '1'].includes(env.WORKTHINK_EXISTING_WEB ?? '')) throw new Error('WORKTHINK_EXISTING_WEB 只支持 0 或 1。')
@@ -61,6 +66,29 @@ export function checkProfile({ home, existing }) {
 // bundles. Preferences, credentials, sessions and documents remain in place.
 export function runtimeDirectory(options, create = false) {
   const original = checkProfile(options)
+  // Keep the Web manifest readable by a pre-Apps image on rollback. Only
+  // DSH's optional bundle selection lives here, not a second user profile.
+  if (useApps(options)) {
+    const dir = join(original, 'workthink-apps')
+    const file = join(dir, 'package.json')
+    if (!existsSync(dir)) {
+      if (!create) return dir
+      mkdirSync(dir, { mode:0o700 })
+    }
+    if (!lstatSync(dir).isDirectory() || existsSync(join(dir,'node_modules'))) {
+      throw new Error('个人应用配置目录异常。')
+    }
+    if (create && readdirSync(dir).length === 0) {
+      writeFileSync(file, read(join(template,'package.json')), {flag:'wx',mode:0o600})
+    }
+    if (!existsSync(file) || !lstatSync(file).isFile()) throw new Error('个人应用清单不可用。')
+    const names = json(file).dsh?.profile?.bundles
+    if (!Array.isArray(names) || required.some((name,i) => names[i] !== name) ||
+        new Set(names).size !== names.length || names.slice(required.length).some(name => !officialApps.has(name))) {
+      throw new Error('个人应用列表与当前版本不匹配。')
+    }
+    return dir
+  }
   if (!options.existing) return original
   const dir = join(options.home, 'profiles', 'workthink-web')
   const pkg = join(dir, 'package.json')
@@ -90,7 +118,7 @@ export async function resolvedWebProfile(options, create = false) {
   let profile
   try {
     profile = loadProfileDirectory('dsh', original, installAnchor)
-    if (options.existing && existsSync(dir)) {
+    if (dir !== original && existsSync(dir)) {
       const runtime = loadProfileDirectory('dsh', dir, installAnchor, { userLayer: false })
       return { ...runtime, patchPath: profile.patchPath, patches: profile.patches }
     }
@@ -123,6 +151,7 @@ export function initProfile(options) {
     const dest = join(dir, name)
     if (!existsSync(dest)) writeFileSync(dest, read(join(template, name)), { flag: 'wx', mode: 0o600 })
   }
+  if (useApps(options)) runtimeDirectory(options,true)
   // Keep the default workspace local to this isolated instance. The profile
   // layer remains DSH-owned; machine-specific absolute paths stay outside Git.
   const local = join(dir, 'workthink-local.yml')
@@ -146,6 +175,7 @@ export function patchFiles(options) {
     for (const file of ['office-native.yml', 'office-sidebar.yml']) {
       files.push(join(template, 'patches', file))
     }
+    if (useApps(options)) files.push(join(template, 'patches', 'office-apps.yml'))
   }
   return files
 }
@@ -270,7 +300,8 @@ export async function preflight(options) {
   const profile = await resolvedWebProfile(options)
   if (profile.skippedBundles.length) throw new Error('存在未加载的 Web 组件。')
   const resolution = await createRuntimeResolution({ installAnchor, profile, home: options.home })
-  for (const name of required) {
+  const selectedApps = useApps(options) ? json(join(profile.dir,'package.json')).dsh.profile.bundles.slice(required.length) : []
+  for (const name of [...required, ...selectedApps]) {
     const found = resolution.entries.find(entry => entry.name === name)
     if (!found || realpathSync(found.packageDir) !== realpathSync(join(modules, name))) {
       throw new Error('运行时组件来源与锁定的安装不一致。组件 ' + name)
@@ -337,7 +368,8 @@ export function checkComposition(entries, options) {
   const tabs = row('better-sidebar').config?.tabsEnabled
   if (mode === 'employee' && (row('ui-chat').config?.transcriptView !== 'compact' ||
       row('ui-chat').config?.linkOpening !== 'sidebar' || row('ui-settings')?.config?.enabled !== false ||
-      row('ui-sidebar-terminal')?.disabled !== true || row('ui-plugin-manager')?.disabled !== true ||
+      row('ui-sidebar-terminal')?.disabled !== true || row('ui-plugin-manager')?.disabled !== !useApps(options) ||
+      (useApps(options) && row('client-ui-connectors')?.name !== '@deepseek-ai/dsh-client-ui-connectors') ||
       tabs?.['terminal-bottom'] !== false || !tabs.browser || !tabs.files || !tabs.editor)) {
     throw new Error('员工显示配置未正确合并。')
   }

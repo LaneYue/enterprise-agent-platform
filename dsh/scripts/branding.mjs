@@ -3,7 +3,10 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import sharp from 'sharp'
+import { employeePluginManager, employeeConnectors } from '../patches/employee-apps.mjs'
+import { oauthCallback } from '../patches/oauth-callback.mjs'
 import { createOfficeInteractions, createOfficeLogin } from '../patches/office-interactions.mjs'
+import { createConnectorSessionCheck, createPersonalConnectors } from '../patches/personal-connectors.mjs'
 
 const assets = fileURLToPath(new URL('../branding/', import.meta.url))
 const web = '@deepseek-ai/dsh-web-frontend/dist'
@@ -83,6 +86,81 @@ function loginInteractions(js) {
   ].join('\n'))
 }
 
+function loginConnectors(js) {
+  const cryptoImport = 'import { randomBytes } from "node:crypto";'
+  js = replaceOnce(js, cryptoImport, 'import { createHash as workthinkConnectorHash, randomBytes } from "node:crypto";')
+  js = replaceOnce(js, 'function createApiBridgeAuth(deps) {', [
+    'const verifyWorkthinkConnectorDigest = (' + createConnectorSessionCheck.toString().replaceAll('\r\n', '\n') + ')(',
+    '  signal => readFile("/tmp/workthink-intake.json", {encoding:"utf8", signal})',
+    ');',
+    'function verifyWorkthinkConnectorToken(token, signal) {',
+    '  return verifyWorkthinkConnectorDigest(workthinkConnectorHash("sha256").update(token).digest("hex"), signal);',
+    '}',
+    'function createApiBridgeAuth(deps) {',
+  ].join('\n'))
+  const init = 'const ownership = new OwnershipIndex(join4(dataDir, "ownership.json"));'
+  js = replaceOnce(js, init, init + '\n  const connectorAccess = (' +
+    createPersonalConnectors.toString().replaceAll('\r\n', '\n') + ')(\n' +
+    '    process.env.WORKTHINK_MANAGED, process.env.WORKTHINK_CONNECTOR_OWNER,\n' +
+    '    () => ctx.get("configEditor")?.configuration() ?? [], process.env.WORKTHINK_RELAY_PORT\n' +
+    '  );')
+  js = replaceOnce(js, 'createApiBridgeAuth({\n        interactions,', 'createApiBridgeAuth({\n        connectorAccess,\n        interactions,')
+  js = replaceOnce(js, '!deps.interactions?.accepts(request)) {',
+    '!deps.interactions?.accepts(request) && !deps.connectorAccess.accepts(request.url?.split("?")[0].slice(5), user)) {')
+  js = replaceOnce(js, 'if (request.method !== "POST") return next();', [
+    'if (request.method !== "POST") {',
+    '      if (deps.connectorAccess.refusesBundleFile(request.url, user)) return deny403(response);',
+    '      if (deps.connectorAccess.checksBundleFile(request.url, user) &&',
+    '          !await verifyWorkthinkConnectorToken(token)) return deny403(response);',
+    '      return next();',
+    '    }',
+  ].join('\n'))
+  const tag = 'Symbol("dsh-login.peer-user");'
+  js = replaceOnce(js, tag, tag + '\nvar personalConnectorSessions = new WeakMap();')
+  js = replaceOnce(js, '    tagPeer(peer, user);\n    peers.set(token, peer);',
+    '    tagPeer(peer, user);\n    personalConnectorSessions.set(peer, token);\n    peers.set(token, peer);')
+  js = replaceOnce(js, '  cache.set(key, wrapper);',
+    '  personalConnectorSessions.set(wrapper, token);\n  cache.set(key, wrapper);')
+  js = replaceOnce(js, 'const guardDeps = {\n      store,',
+    'const guardDeps = {\n      connectorAccess,\n      store,')
+  js = replaceOnce(js, 'function dispatchVerdict(endpoint, payload, peer, deps, warnedUnknown, warn) {\n  const user = peerUser(peer);', [
+    'function liveConnectorOwner(peer, deps) {',
+    '  if (!deps.connectorAccess.isOwner(peerUser(peer))) return false;',
+    '  const token = personalConnectorSessions.get(peer);',
+    '  const session = token === undefined ? undefined : deps.store.verify(token);',
+    '  return deps.connectorAccess.isOwner({ username: session?.user, isAdmin: session?.isAdmin });',
+    '}',
+    'async function verifyConnectorOwner(peer, deps, signal) {',
+    '  return liveConnectorOwner(peer, deps) &&',
+    '    await verifyWorkthinkConnectorToken(personalConnectorSessions.get(peer), signal) && liveConnectorOwner(peer, deps);',
+    '}',
+    'function dispatchVerdict(endpoint, payload, peer, deps, warnedUnknown, warn) {',
+    '  const user = peerUser(peer);',
+    '  if (!user?.isAdmin && deps.connectorAccess.handles(endpoint)) {',
+    '    return liveConnectorOwner(peer, deps) && deps.connectorAccess.rpc(endpoint, payload?.args) ? "pass" : "deny";',
+    '  }',
+  ].join('\n'))
+  js = replaceOnce(js, '    const result = await original.apply(this, args);\n    if (endpoint === WORKSPACE_FOLLOW_ENDPOINT)', [
+    '    if (!peerUser(args[3])?.isAdmin && deps.connectorAccess.scopedStream(endpoint)) {',
+    '      const live = () => verifyConnectorOwner(args[3], deps, args[4]);',
+    '      if (!await live()) throw deniedStreamError(endpoint);',
+    '      const result = await original.apply(this, args);',
+    '      return deps.connectorAccess.scopeStream(endpoint, result, live);',
+    '    }',
+    '    const result = await original.apply(this, args);',
+    '    if (endpoint === WORKSPACE_FOLLOW_ENDPOINT)',
+  ].join('\n'))
+  js = replaceOnce(js, 'return deniedRpc();\n    return original.apply(this, args);', [
+    'return deniedRpc();',
+    '    if (!peerUser(args[3])?.isAdmin && deps.connectorAccess.handles(args[0])) {',
+    '      return deps.connectorAccess.authorizeRpc(args[0], () => original.apply(this, args),',
+    '        () => verifyConnectorOwner(args[3], deps, args[2]), deniedRpc);',
+    '    }',
+    '    return original.apply(this, args);',
+  ].join('\n'))
+  return js
+}
+
 function docxViewer(input) {
   const patch = text(new URL('../patches/dsh-better-sidebar-0.34.1-docx.patch', import.meta.url))
   // The tree and chat must use the same session-scoped Office address.
@@ -144,13 +222,16 @@ function atomicWrite(file, bytes) {
 export async function prepareBrand(modules, { check = false } = {}) {
   const logo = readFileSync(join(assets, 'mark.svg'))
   const transforms = {
-    '@islibaodong/dsh-login/dist/index.js': js => loginInteractions(loginView(js, logo)),
+    '@islibaodong/dsh-login/dist/index.js': js => loginConnectors(loginInteractions(loginView(js, logo))),
     '@deepseek-ai/dsh-api-gateway/lib/index.js': js => js,
     '@deepseek-ai/dsh-client-ui-layout/lib/client.js': js =>
       replaceOnce(js, 'const productTitle=\x60DeepSeek Harness\x60', 'const productTitle=\x60workthink\x60'),
     '@deepseek-ai/dsh-client-ui-conversation/lib/client.js': heroCopy,
     '@deepseek-ai/dsh-client-ui-settings-models/lib/client.js': welcomeCopy,
     '@deepseek-ai/dsh-config-editor/lib/index.js': configEditor,
+    '@deepseek-ai/dsh-client-ui-plugin-manager/lib/client.js': js => employeePluginManager(js, replaceOnce),
+    '@deepseek-ai/dsh-client-ui-connectors/lib/client.js': js => employeeConnectors(js, replaceOnce),
+    '@deepseek-ai/dsh-mcp-client/lib/index.js': js => oauthCallback(js, replaceOnce),
     'dsh-better-sidebar/lib/client.js': docxViewer,
     [web + '/index.html']: html => replaceOnce(
       replaceOnce(html, '<title>DeepSeek Harness</title>', '<title>workthink</title>'),

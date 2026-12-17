@@ -2,6 +2,7 @@ import { request } from 'node:http'
 import { isIPv4 } from 'node:net'
 import { pipeline } from 'node:stream'
 import { internalPassword } from './internal-login.mjs'
+import { digest } from './shared.mjs'
 import { HttpError, activeSessions } from './store.mjs'
 
 // Validate both sides independently. Never turn a browser Host, URL, cookie
@@ -11,6 +12,28 @@ export function target(address) {
     throw new HttpError(503, '个人工作区尚未就绪。')
   }
   return address + ':3080'
+}
+
+const oauthCallbackPattern = /^\/mcp\/oauth\/callback\/[a-f0-9]{64}$/
+export const isOAuthCallback = path => oauthCallbackPattern.test(path)
+
+export function oauthCallbackQuery(query) {
+  if (typeof query !== 'string' || Buffer.byteLength(query) > 8192) {
+    throw new HttpError(400,'应用授权返回参数无效。')
+  }
+  const received = new URLSearchParams(query)
+  const callback = new URLSearchParams()
+  for (const name of ['state','code','error','iss']) {
+    const values = received.getAll(name)
+    if (values.length > 1 || values[0] === '' || /[\x00-\x1f\x7f]/.test(values[0] ?? '')) {
+      throw new HttpError(400,'应用授权返回参数无效。')
+    }
+    if (values.length) callback.set(name,values[0])
+  }
+  if (!/^[A-Za-z0-9_-]{43}$/.test(callback.get('state') ?? '') || callback.has('code') === callback.has('error')) {
+    throw new HttpError(400,'应用授权返回参数无效。')
+  }
+  return callback
 }
 
 export function allowedPath(url, upgrade = false) {
@@ -112,6 +135,22 @@ export class Gateway {
     }
   }
 
+  async connectorSession(route, tokenHash) {
+    if (!/^[a-f0-9]{64}$/.test(tokenHash)) return false
+    const matches = entry => entry.id === route.id && entry.generation === route.generation &&
+      entry.address === route.address && !entry.closed
+    // Only DSH sessions created for a real platform login can authorize an
+    // application call. The container sends a digest, never its login cookie.
+    for (const [sid, entry] of this.entries) {
+      if (!matches(entry)) continue
+      const token = /^dsh_session=([a-f0-9]{64})$/.exec(entry.cookie ?? '')?.[1]
+      if (!token || digest(token) !== tokenHash) continue
+      const [current] = await activeSessions(this.pool, [sid])
+      return this.entries.get(sid) === entry && !!current && current.sid === sid && matches(current)
+    }
+    return false
+  }
+
   disconnect(sid, logout = false) {
     const entry = this.entries.get(sid)
     if (!entry) return
@@ -147,13 +186,18 @@ export class Gateway {
     return entry
   }
 
-  async forward(row, req, res, head) {
+  async forwardOAuthCallback(row, req, res, path, query) {
+    if (!isOAuthCallback(path)) throw new HttpError(403,'应用授权返回地址无效。')
+    await this.forward(row,req,res,undefined,{path:path+'?'+oauthCallbackQuery(query)})
+  }
+
+  async forward(row, req, res, head, callback) {
     const upgrade = head !== undefined
     const entry = await this.connect(row)
     if (res.destroyed) return
     const upstream = request({
-      host:entry.address, port:3080, path:req.url, method:req.method,
-      agent:false, headers:forwardedHeaders(req.headers,entry.address,entry.cookie,upgrade),
+      host:entry.address, port:3080, path:callback?.path ?? req.url, method:callback ? 'GET' : req.method,
+      agent:false, headers:forwardedHeaders(callback ? {accept:'text/html'} : req.headers,entry.address,entry.cookie,upgrade),
     })
     const channels = entry.channels
     channels.add(upstream)

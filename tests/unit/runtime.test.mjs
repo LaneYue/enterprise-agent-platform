@@ -69,6 +69,42 @@ test('only the dedicated container entrypoint opts into the personal preset', as
   assert.deepEqual(await composition(local, profile), baseline)
 })
 
+test('only managed employees get Apps and its selection survives a restart without changing the legacy Web manifest',async t=>{
+  const local=testHome(t)
+  initProfile(local)
+  const original=checkProfile(local)
+  const originalFile=join(original,'package.json')
+  const originalText=readFileSync(originalFile,'utf8')
+  const managed={...local,personal:true,host:'172.18.0.2',managedApps:true}
+  mkdirSync(join(original,'workthink-apps')) // Interrupted first start
+  initProfile(managed)
+  const apps=runtimeDirectory(managed)
+  assert.notEqual(apps,original)
+  const file=join(apps,'package.json')
+  const config=JSON.parse(readFileSync(file,'utf8'))
+  const names=config.dsh.profile.bundles
+  names.push('@deepseek-ai/dsh-notion')
+  writeFileSync(file,JSON.stringify(config))
+  initProfile(managed)
+  const profile=await resolvedWebProfile(managed)
+  assert.equal(profile.dir,apps)
+  assert.equal(profile.patchPath,join(original,'cordis.patch.yml'))
+  const plan=await composition(managed,profile)
+  checkComposition(plan.entries,managed)
+  assert(plan.entries.some(e=>e.id==='notion'))
+  assert(plan.entries.some(e=>e.id==='client-ui-connectors'))
+  assert.equal(readFileSync(originalFile,'utf8'),originalText)
+  assert.equal(runtimeDirectory(local),original)
+  const web=await composition(local,await resolvedWebProfile(local))
+  assert(!web.entries.some(e=>e.id==='client-ui-connectors'||e.id==='notion'))
+  for(const invalid of ['@deepseek-ai/dsh-notion','other-plugin']){
+    names.push(invalid)
+    writeFileSync(file,JSON.stringify(config))
+    assert.throws(()=>runtimeDirectory(managed),/个人应用列表/)
+    names.pop()
+  }
+})
+
 test('reruns preserve settings, and refuse a mismatched profile', t => {
   const options = testHome(t)
   initProfile(options)
