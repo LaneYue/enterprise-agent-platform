@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
 import { createConnectorSessionCheck, createPersonalConnectors } from '../../dsh/patches/personal-connectors.mjs'
 
 const own = { username: 'employee-a', isAdmin: false }
@@ -11,11 +13,20 @@ const configRow = (id, serverName, inserted) => ({
   entry: { options: {
     name: '@deepseek-ai/dsh-mcp-manager/server',
     id,
-    config: { serverName, oauth: { credentialKey: 'mcp-client/' + serverName } },
+    config: { serverName, transport: 'streamable-http', oauth: { credentialKey: 'mcp-client/' + serverName } },
   } },
 })
 const rows = [configRow(customId, 'reports', true), configRow(systemId, 'finance', false)]
-const access = () => createPersonalConnectors('1', own.username, () => rows, '4000')
+const network = async host => ({
+  blocked: ['172.18.0.1', '172.18.0.2'],
+  targets: host === 'alias.example' ? ['192.0.2.1', '172.18.0.2'] : [host],
+})
+const access = () => createPersonalConnectors('1', own.username, () => rows, '4000', network)
+const draft = {
+  name: 'reports', transport: 'streamable-http', url: 'https://example.com/mcp',
+  command: '', args: [], cwd: '', env: [], headers: [], auth: 'none', token: '', clientId: '', scope: '',
+}
+const endpoint = 'connectors/saveServer'
 
 test('only the designated managed employee can reach the connector RPCs', () => {
   assert.equal(access().accepts('connectors/saveServer', own), true)
@@ -62,32 +73,97 @@ test('personal rows and OAuth actions exclude inherited settings and unrelated a
   assert.equal(policy.rpc('connectorAccounts/cancel', { key: 'provider-account' }), false)
 })
 
-test('custom drafts support stdio and personal HTTP servers while refusing arbitrary credential templates', () => {
+test('only authorized remote drafts reach native save, including edits', async () => {
   const policy = access()
-  const draft = {
-    name: 'reports', transport: 'streamable-http', url: 'https://example.com/mcp',
-    command: '', args: [], cwd: '', env: [], headers: [], clientId: '', scope: '',
+  const save = (patch, id) => {
+    const args = { draft: { ...draft, ...patch }, id }
+    assert.equal(policy.rpc(endpoint, args), true)
+    return policy.authorizeRpc(endpoint, () => ({ ok: true }), () => true, assert.fail, args)
   }
-  const save = (patch = {}, id) => policy.rpc('connectors/saveServer', { draft: { ...draft, ...patch }, id })
-  assert.equal(save(), true)
-  assert.equal(save({ url: 'http://127.0.0.1:9000/mcp' }, customId), true)
-  assert.equal(save({ transport: 'stdio', command: 'node', args: ['server.mjs'] }), true)
-  assert.equal(save({ headers: [{ key: 'Authorization', value: 'synthetic', secret: true }] }), true)
-  assert.equal(save({}, systemId), false)
-  for (const patch of [
-    { name: 'workthink-enterprise' },
-    { name: 'tencent_docs' },
-    { url: 'http://127.0.0.1:4000/mcp' },
-    { url: 'http://localhost:3080/api' },
-    { url: 'http://example.com/mcp' },
-    { url: 'https://example.com/${credential:TEST}' },
-    { url: 'https://example.com/mcp?access%5ftoken=synthetic' },
-    { url: 'https://example.com/mcp#secret' },
-    { headers: [{ key: 'Authorization', value: '${credential:TEST}', secret: false }] },
-    { headers: [{ key: 'x-api-key', value: 'synthetic', secret: false }] },
-    { headers: [{ key: 'Authorization', value: '', secret: true, ref: 'MCP_OTHER_TOKEN' }] },
-    { transport: 'stdio', command: 'node', args: ['${credential:TEST}'] },
-  ]) assert.equal(save(patch), false)
+  assert.equal(policy.rpc(endpoint, { draft, id: systemId }), false)
+  for (const host of ['127.0.0.1', 'localhost', '[::1]', '10.0.0.1', '172.16.0.1', '172.31.255.254', '192.168.0.1']) {
+    assert.deepEqual(await save({ url: 'http://' + host + ':8000/mcp' }, customId), { ok: true })
+  }
+  assert.deepEqual(await save({ headers: [{ key: 'Authorization', value: 'synthetic', secret: true }] }), { ok: true })
+  for (const [patch, hint] of [
+    ...['notion', 'Feishu', 'workthink-enterprise', 'tencent_docs'].map(name => [{ name }, /保留/]),
+    ...['http://example.com', 'http://10.external.example', 'http://172.15.255.255', 'http://172.32.0.1', 'ftp://10.0.0.1',
+      'https://example.com/${credential:TEST}', 'https://example.com/mcp?access%5ftoken=synthetic',
+      'https://example.com/mcp#synthetic', 'https://user:synthetic@example.com'].map(url => [{ url }, /地址/]),
+    ...['127.0.0.1:4000', 'example.com:4000', 'localhost:3080', '10.0.0.1:3090', '[::1]:3091',
+      'wt-test-gateway-1', 'Host.Docker.Internal.', '169.254.169.254', '0xa9fea9fe', '[fe80::1]',
+      '[febf::3]', '[::ffff:169.254.0.2]', '172.18.0.1', '172.18.0.2', '[::ffff:172.18.0.2]', 'alias.example']
+      .flatMap(host => ['https://', 'http://'].map(scheme => [{ url: scheme + host }, /地址/])),
+    [{ transport: 'stdio', command: 'node', args: ['server.mjs'] }, /远程/],
+    [{ command: 'node' }, /远程/], [{ env: [{ key: 'KEY' }] }, /远程/], [{ cwd: '/tmp' }, /远程/],
+    [{ headers: [{ key: 'Authorization', value: 'synthetic', secret: false }] }, /作为密钥/],
+    [{ headers: [{ key: 'x-api-key', value: 'synthetic', secret: false }] }, /作为密钥/],
+    [{ headers: [{ key: 'Authorization', value: '', secret: true, ref: 'MCP_OTHER_TOKEN' }] }, /认证/],
+    [{ headers: [{ key: 'Other', value: '${credential:TEST}', secret: false }] }, /认证/],
+    [{ headers: [{ key: 'Authorization', value: {}, secret: true }] }, /认证/],
+    [{ token: {} }, /认证/],
+  ]) {
+    for (const id of [undefined, customId]) {
+      const result = await save(patch, id)
+      assert.equal(result.ok, false, JSON.stringify(patch))
+      assert.equal(result.error.code, 'connectors/refused')
+      assert.deepEqual(result.error.details, {})
+      assert.match(result.error.message, hint)
+      assert.doesNotMatch(result.error.message, /synthetic|not permitted/)
+    }
+  }
+})
+
+test('legacy commands stay removable and a saved address is rechecked after restore', async () => {
+  const row = configRow(customId, 'reports', true)
+  const policy = createPersonalConnectors('1', own.username, () => [row], '4000', network)
+  const config = row.entry.options.config
+  config.transport = 'stdio'
+  const legacy = { id: customId, name: 'reports', state: 'off', raw: { ...config, command: 'synthetic-private' } }
+  const stream = policy.scopeStream('connectors/watchServers', [{ available: true, servers: [legacy] }], () => true)
+  assert.deepEqual((await stream.next()).value.servers[0].raw, { transport: 'streamable-http', url: '' })
+  const enable = 'connectors/setServerEnabled'
+  const probe = 'mcpManager/probe'
+  const args = { id: customId, name: 'reports', enabled: true }
+  assert.equal(policy.rpc(enable, args), false)
+  assert.equal(policy.rpc(probe, args), false)
+  assert.equal(policy.rpc(enable, { ...args, enabled: false }), true)
+  assert.equal(policy.rpc('connectors/removeServer', args), true)
+  config.transport = 'streamable-http'
+  config.url = 'https://alias.example'
+  for (const method of [probe, enable, 'connectorAccounts/start']) {
+    const result = await policy.authorizeRpc(method, assert.fail, () => true, assert.fail,
+      { ...args, key: 'mcp:reports', operation: 'connect' })
+    assert.equal(result.error.code, 'connectors/refused')
+    assert.match(result.error.message, /保留范围/)
+  }
+  config.url = draft.url
+  const concurrent = createPersonalConnectors('1', own.username, () => [row], '4000', host => {
+    config.url = 'https://alias.example'
+    return network(host)
+  })
+  const conflict = await concurrent.authorizeRpc(probe, assert.fail, () => true, assert.fail, args)
+  assert.equal(conflict.error.code, 'connectors/conflict')
+})
+
+test('installed login shadows preserve untagged CLI peers and administrators', async () => {
+  const source = readFileSync(new URL('../../node_modules/@islibaodong/dsh-login/dist/index.js', import.meta.url), 'utf8')
+  const guards = source.slice(source.indexOf('function shadowRpc('), source.indexOf('function readDispatchArgs('))
+  const target = { dispatchRpc: method => method, openWireStream: method => method }
+  const deps = { connectorAccess: access() }
+  runInNewContext(guards + '\nshadowRpc(target, deps); shadowStream(target, deps);', {
+    peerUser: peer => peer?.user, target, deps, WORKSPACE_FOLLOW_ENDPOINT: 'workspace/follow',
+    deniedRpc: () => 'denied', deniedStreamError: () => Error('denied'),
+  })
+  for (const peer of [{}, { user: { isAdmin: true } }]) {
+    for (const rpc of ['pluginManager/listBundles', 'pluginManager/installBundle']) {
+      assert.equal(await target.dispatchRpc(rpc, {}, undefined, peer), rpc)
+    }
+    assert.equal(await target.openWireStream('connectors/watchServers', {}, undefined, peer), 'connectors/watchServers')
+  }
+  const stranger = { user: { username: 'other', isAdmin: false } }
+  assert.equal(await target.dispatchRpc(endpoint, {}, undefined, stranger), 'denied')
+  await assert.rejects(target.openWireStream('connectors/watchServers', {}, undefined, stranger), /denied/)
 })
 
 test('managed streams project personal connector rows and end before forwarding a revoked session update', async () => {
@@ -143,7 +219,7 @@ test('revoked managed requests cannot run and in-flight results are withheld aft
     called++
     live = false
     return { ok: true, value: 'synthetic result' }
-  }, async () => live, denied)
+  }, async () => live, denied, { draft })
   assert.deepEqual(await invoke(), denied())
   assert.equal(called, 0)
   live = true

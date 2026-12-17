@@ -16,6 +16,7 @@ const callbackState = 'c'.repeat(43)
 const path = '/mcp/oauth/callback/' + 'a'.repeat(64)
 const query = 'state=' + callbackState + '&code=synthetic%26code'
 const callbackURL = path + '?' + query
+const deniedQuery = 'state='+callbackState+'&error=access_denied'
 const externalPort = 3090
 const authority = hostname(workspace,externalPort)
 
@@ -64,7 +65,7 @@ test('OAuth landing page is static and submits only through a current same-origi
     assert.equal(current,row)
     assert.equal(req.method,'POST')
     assert.equal(head,undefined)
-    assert.deepEqual(options,{path:callbackURL})
+    assert([callbackURL,path+'?'+deniedQuery].includes(options.path))
     res.writeHead(200).end('accepted')
   })
   const server = platform(pool,{port:externalPort,key:'synthetic'})
@@ -83,20 +84,30 @@ test('OAuth landing page is static and submits only through a current same-origi
   const script = /<script>([\s\S]*?)<\/script>/.exec(landing.body)[1]
   const hash = createHash('sha256').update(script).digest('base64')
   assert(landing.headers['content-security-policy'].includes("'sha256-"+hash+"'"))
-  const history = {replaceState:t.mock.fn()}
-  const fetch = t.mock.fn(async (url,options)=>{
-    assert.equal(history.replaceState.mock.callCount(),1)
-    assert.equal(history.replaceState.mock.calls[0].arguments[2],path)
-    assert.equal(url,path)
-    assert.equal(options.mode,'same-origin')
-    assert.equal(options.credentials,'same-origin')
-    assert.deepEqual(JSON.parse(options.body),{query})
-    return {ok:true}
-  })
-  const status = {}
-  await runInNewContext(script,{location:{pathname:path,search:'?'+query},history,document:{querySelector:()=>status},fetch})
-  assert.match(status.textContent,/已返回 workthink/)
-  assert.equal(fetch.mock.callCount(),1)
+  for (const [search,message] of [[query,/已返回 workthink/],[deniedQuery,/授权未完成。.*重试/]]) {
+    const history = {replaceState:t.mock.fn()}
+    const fetch = t.mock.fn(async (url,options)=>{
+      assert.equal(history.replaceState.mock.callCount(),1)
+      assert.equal(history.replaceState.mock.calls[0].arguments[2],path)
+      assert.equal(url,path)
+      assert.equal(options.mode,'same-origin')
+      assert.equal(options.credentials,'same-origin')
+      assert.deepEqual(JSON.parse(options.body),{query:search})
+      return {ok:true}
+    })
+    const status = {}
+    await runInNewContext(script,{location:{pathname:path,search:'?'+search},URLSearchParams,history,document:{querySelector:()=>status},fetch})
+    assert.match(status.textContent,message)
+    assert.equal(fetch.mock.callCount(),1)
+  }
+
+  const refreshed = await call(port,{path})
+  assert.equal(refreshed.status,200)
+  assert.equal(refreshed.headers['cache-control'],'no-store')
+  assert.match(refreshed.headers['content-type'],/^text\/html/)
+  assert.match(refreshed.body,/请回到本人工作区的应用页面查看连接状态/)
+  assert.doesNotMatch(refreshed.body,/<script>/)
+  assert.equal(forwarded.mock.callCount(),0)
 
   const validHeaders = {'content-type':'application/json',origin:'http://'+authority,
     'sec-fetch-site':'same-origin',cookie:'wt_space_'+externalPort+'='+accountCookie}
@@ -111,13 +122,14 @@ test('OAuth landing page is static and submits only through a current same-origi
   assert.equal((await call(port,{...post,payload:JSON.stringify({query:query+'&state=duplicate'})})).status,400)
   assert.equal(forwarded.mock.callCount(),0)
   assert.equal((await call(port,post)).body,'accepted')
-  assert.equal(forwarded.mock.callCount(),1)
+  assert.equal((await call(port,{...post,payload:JSON.stringify({query:deniedQuery})})).status,200)
+  assert.equal(forwarded.mock.callCount(),2)
   generation++
   assert.equal((await call(port,post)).status,401)
   generation--
   revoked = true
   assert.equal((await call(port,post)).status,401)
-  assert.equal(forwarded.mock.callCount(),1)
+  assert.equal(forwarded.mock.callCount(),2)
 })
 
 test('the managed compatibility patch advertises only the configured workthink origin',()=>{

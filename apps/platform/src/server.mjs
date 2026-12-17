@@ -46,12 +46,13 @@ export function parseURL(raw) {
 const oauthLandingScript = `
 const path = location.pathname
 const query = location.search.slice(1)
+const denied = new URLSearchParams(query).has('error')
 history.replaceState(null,'',path)
 const status = document.querySelector('p')
 fetch(path,{method:'POST',mode:'same-origin',credentials:'same-origin',
   headers:{'content-type':'application/json'},body:JSON.stringify({query})})
   .then(response => {
-    status.textContent = response.ok
+    status.textContent = response.ok && !denied
       ? '已返回 workthink。请回到应用页面查看连接状态。'
       : '授权未完成。请回到本人工作区的应用页面重试。'
   })
@@ -61,6 +62,9 @@ const oauthLandingHash = createHash('sha256').update(oauthLandingScript).digest(
 const oauthLanding = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
   '<meta name="viewport" content="width=device-width, initial-scale=1"><title>workthink 应用授权</title>' +
   '<main><p role="status">正在完成应用授权…</p></main><script>' + oauthLandingScript + '</script></html>'
+const oauthReturn = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
+  '<meta name="viewport" content="width=device-width, initial-scale=1"><title>workthink 应用授权</title>' +
+  '<main><p>请回到本人工作区的应用页面查看连接状态。</p></main></html>'
 
 function sameOrigin(req, origin) {
   if (req.headers.origin !== origin || req.headers['sec-fetch-site'] === 'cross-site') {
@@ -189,11 +193,11 @@ export function platform(pool, {port,key,gateway = new Gateway(pool,key)}) {
     }
     const oauthCallback = workspace && isOAuthCallback(path)
     if (oauthCallback && method === 'GET') {
-      oauthCallbackQuery(url.search.slice(1))
+      if (url.search) oauthCallbackQuery(url.search.slice(1))
       res.setHeader('referrer-policy','same-origin')
       res.setHeader('content-security-policy',"default-src 'none'; script-src 'sha256-" + oauthLandingHash +
         "'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-      return send(res,200,oauthLanding,'text/html')
+      return send(res,200,url.search ? oauthLanding : oauthReturn,'text/html')
     }
     if (method !== 'GET' && method !== 'HEAD') sameOrigin(req,local)
     if (portal) {

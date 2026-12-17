@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Synthetic meeting minutes, served only inside a disposable test container."""
+"""Synthetic meeting minutes served by a dedicated disposable HTTP MCP fixture."""
 import json
-import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -19,7 +18,7 @@ def reply(request):
                                  annotations={"readOnlyHint": True})]}
     elif request["method"] == "tools/call":
         assert request["params"]["name"] == "notes"
-        with Path(__file__).with_suffix(".calls").open("a", encoding="utf-8") as calls:
+        with Path("/tmp/meeting.calls").open("a", encoding="utf-8") as calls:
             calls.write("called\n")
         result = {"content": [{"type": "text", "text": "OWNER=TestA DUE=2026-12-27"}]}
     return {"jsonrpc": "2.0", "id": request["id"], "result": result}
@@ -42,10 +41,5 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(json.dumps(data).encode())
 
 
-if "--http" in sys.argv:
-    HTTPServer(("127.0.0.1", 18494), Handler).serve_forever()
-else:
-    for line in sys.stdin:
-        response = reply(json.loads(line))
-        if response:
-            print(json.dumps(response), flush=True)
+if __name__ == "__main__":
+    HTTPServer(("0.0.0.0", 18494), Handler).serve_forever()

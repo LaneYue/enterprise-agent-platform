@@ -27,7 +27,7 @@ export function createConnectorSessionCheck(readIntake, request = fetch) {
   }
 }
 
-export function createPersonalConnectors(managed, owner, readRows, relayPort) {
+export function createPersonalConnectors(managed, owner, readRows, relayPort, network) {
   const enabled = managed === '1' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(owner ?? '')
   const packageName = name => '@deepseek-ai/dsh-' + name
   const cliOperations = new Map([
@@ -48,7 +48,6 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort) {
   const serverName = /^[A-Za-z0-9_-]{1,32}$/
   const reserved = /^(?:workthink|dsh|sys)(?:[-_]|$)/i
   const sensitiveHeader = /^(?:(?:proxy-)?authorization|(?:set-)?cookie|(?:x-)?(?:api-?key|auth-?token|access-?token|client-?secret))$/i
-  const sensitiveEnv = /(?:^|_)(?:API_KEY|TOKEN|PASSWORD|SECRET)$/i
   const sensitiveQuery = /^(?:(?:xamz|xgoog).+|apikey|key|auth|authorization|authtoken|accesstoken|token|idtoken|refreshtoken|clientsecret|secret|password|signature|sig|credential|code)$/i
   const storedRef = /^(?:Bearer )?\$\{credential:[A-Za-z_][A-Za-z0-9_]*\}$/
 
@@ -57,21 +56,21 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort) {
   const safeName = name => typeof name === 'string' && serverName.test(name) &&
     !reserved.test(name) && !bundles.has(packageName(name.toLowerCase().replaceAll('_', '-')))
   const personalRow = (id, name) => safeName(name) && id === 'mcp-server-' + name
-  function isPersonalRow(test) {
+  function findPersonal(test) {
     try {
-      return readRows().some(({ inserted, entry }) => {
+      return readRows().find(({ inserted, entry }) => {
         const { id, name, config } = entry.options
         return inserted && name === '@deepseek-ai/dsh-mcp-manager/server' &&
           personalRow(id, config?.serverName) && test(id, config)
-      })
+      })?.entry.options.config
     } catch {
-      return false
+      return undefined
     }
   }
-  const ownsId = id => isPersonalRow(row => row === id)
-  const ownsName = name => isPersonalRow((_row, config) => config.serverName === name)
-  const ownsOAuth = name => isPersonalRow((_row, config) =>
-    config.serverName === name && config.oauth?.credentialKey === 'mcp-client/' + name)
+  const byId = id => findPersonal(row => row === id)
+  const remote = name => findPersonal((_row, config) =>
+    config.serverName === name && config.transport === 'streamable-http')
+  const ownsOAuth = name => remote(name)?.oauth?.credentialKey === 'mcp-client/' + name
 
   function accountOperations(key) {
     if (typeof key !== 'string') return
@@ -90,36 +89,71 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort) {
       [...url.searchParams.keys()].some(key => sensitiveQuery.test(key.replace(/[-_\s]/g, '')))
   }
 
-  function safeUrl(input) {
-    if (typeof input !== 'string' || input.includes('${')) return false
-    try {
-      const url = new URL(input)
-      if (urlHasSecret(url)) return false
-      if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
-        return ['http:', 'https:'].includes(url.protocol) && url.port !== String(relayPort) && url.port !== '3080'
-      }
-      return url.protocol === 'https:'
-    } catch {
-      return false
+  const protectedAddress = '此地址或端口属于平台或系统保留范围，请更换 MCP 服务地址。'
+  const invalidAddress = '请输入有效的远程服务地址，公网请用 https://，公司内网可用 http://。'
+  const privateV4 = /^(?:10\.\d+|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d+\.\d+$/
+  // URL canonicalizes abbreviated IPv4 and compresses IPv6, including mapped IPv4.
+  function address(host) {
+    const ip = host.replace(/^\[|\]$|\.$/g, '').toLowerCase()
+    const mapped = /^::ffff:([a-f\d]+):([a-f\d]+)$/.exec(ip)
+    if (!mapped) return ip
+    return mapped.slice(1).flatMap(hex => [parseInt(hex, 16) >> 8, parseInt(hex, 16) & 255]).join('.')
+  }
+  function sensitive(host) {
+    return /^(?:169\.254\.|0\.|fe[89ab][a-f\d]:|::$)/.test(host) ||
+      /^(?:wt-.*-gateway-1|(?:host|gateway)\.docker\.internal)(?:\.|$)/.test(host)
+  }
+  function urlProblem(input) {
+    if (typeof input !== 'string' || !/^https?:\/\//i.test(input) || input.includes('${')) return invalidAddress
+    let url
+    try { url = new URL(input) } catch { return invalidAddress }
+    if (urlHasSecret(url) || input.includes('#')) {
+      return '请从地址中移除账号、密钥参数和 # 片段，令牌请填入认证栏。'
+    }
+    const host = address(url.hostname)
+    const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80))
+    if (sensitive(host) || [0, 3080, 3090, 3091, Number(relayPort)].includes(port)) return protectedAddress
+    if (url.protocol === 'http:' && !privateV4.test(host) && !['localhost', '127.0.0.1', '::1'].includes(host)) {
+      return '公网地址请使用 https://，http:// 仅支持公司内网 IP 或测试回环地址。'
     }
   }
 
-  // The native form creates row-owned credential references when a user enters
-  // a secret. Free-form templates could resolve unrelated DSH credentials or
-  // process variables. Existing saved references remain subject to upstream's
-  // check against the previous values of this specific row.
-  function safeDraft(draft) {
-    if (!safeName(draft?.name) || !['stdio', 'streamable-http'].includes(draft.transport) ||
-        !Array.isArray(draft.args) || !Array.isArray(draft.headers) || !Array.isArray(draft.env)) return false
+  // Check both Docker peers on this workspace's current network, including
+  // DNS aliases. No raw address or credential is reflected in a refusal.
+  async function checkTarget(input) {
+    const problem = urlProblem(input)
+    if (problem) return problem
+    const host = address(new URL(input).hostname)
+    try {
+      const { blocked, targets } = await network(host)
+      if (!targets.length || targets.map(address).some(ip => sensitive(ip) || blocked.includes(ip))) return protectedAddress
+    } catch {
+      return '无法解析服务地址，请检查地址和网络连接后重试。'
+    }
+  }
+
+  // The native remote form also sends empty placeholders for local fields.
+  // Keep credential references scoped to this row. Upstream verifies that a
+  // retained reference was actually used by its previous configuration.
+  async function draftProblem(draft) {
+    if (draft?.transport !== 'streamable-http' || (draft.command ?? '') !== '' || (draft.cwd ?? '') !== '' ||
+        [draft.args, draft.env].some(value => value !== undefined && (!Array.isArray(value) || value.length))) {
+      return '个人 MCP 仅支持远程服务，请填写服务地址，移除本地命令及其参数。'
+    }
+    if (!safeName(draft.name)) return '服务名称无效或为系统保留名称，请换用 1 至 32 位字母、数字、短横线或下划线。'
+    const invalid = '请检查认证字段和请求头的格式，移除变量引用后重试。'
     const literal = value => typeof value === 'string' && !value.includes('${')
-    if (![draft.command, draft.cwd, ...draft.args, draft.clientId, draft.scope].every(literal)) return false
+    if (typeof draft.token !== 'string' || ![draft.clientId, draft.scope].every(literal) ||
+        !Array.isArray(draft.headers)) return invalid
     const prefix = ('MCP_' + draft.name + '_').toUpperCase().replaceAll('-', '_')
     const ownedRef = ref => ref === undefined || (typeof ref === 'string' && ref.startsWith(prefix))
-    const validFields = (fields, sensitive) => fields.every(row => literal(row?.key) && ownedRef(row?.ref) &&
-      (row.secret === true || (literal(row.value) && !sensitive.test(row.key.trim()))))
-    if (!ownedRef(draft.tokenRef) || !validFields(draft.headers, sensitiveHeader) ||
-        !validFields(draft.env, sensitiveEnv)) return false
-    return draft.transport === 'stdio' || safeUrl(draft.url)
+    if (!ownedRef(draft.tokenRef)) return invalid
+    for (const row of draft.headers) {
+      if (!literal(row?.key) || typeof row.value !== 'string' || !ownedRef(row.ref)) return invalid
+      if (row.secret !== true && sensitiveHeader.test(row.key.trim())) return '敏感请求头请勾选「作为密钥」后再保存。'
+      if (row.secret !== true && !literal(row.value)) return invalid
+    }
+    return checkTarget(draft.url)
   }
 
   function rpc(endpoint, args) {
@@ -128,12 +162,15 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort) {
       case 'connectorAccounts/watch':
         return true
       case 'connectors/saveServer':
-        return safeDraft(args?.draft) && (args.id === undefined || ownsId(args.id))
+        return args?.id === undefined || byId(args.id) !== undefined
       case 'connectors/removeServer':
-      case 'connectors/setServerEnabled':
-        return ownsId(args?.id)
+        return byId(args?.id) !== undefined
+      case 'connectors/setServerEnabled': {
+        const config = byId(args?.id)
+        return !!config && (args.enabled === false || config.transport === 'streamable-http')
+      }
       case 'mcpManager/probe':
-        return ownsName(args?.name)
+        return remote(args?.name) !== undefined
       case 'connectorAccounts/start':
         return accountOperations(args?.key)?.includes(args?.operation) === true
       case 'connectorAccounts/cancel':
@@ -160,7 +197,7 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort) {
     }
     if (endpoint === 'mcpManager/probe') {
       const { cleanupError, ...probe } = result.value
-      if (!probe.ok) probe.message = '无法验证 MCP 服务，请检查地址、启动命令或授权。'
+      if (!probe.ok) probe.message = '无法验证 MCP 服务，请检查服务地址、网络或授权后重试。'
       if (cleanupError !== undefined) probe.cleanupError = 'MCP 服务未能完成清理。'
       return { ok: true, value: probe }
     }
@@ -177,13 +214,16 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort) {
 
   function scopeRow({ raw, ...row }) {
     if (row.state === 'failed') row.error = 'MCP 服务无法启动，请检查连接配置。'
+    // Keep Settings and Delete available for preview rows without sending
+    // the old command, its arguments or its environment to the browser.
+    if (raw?.transport === 'stdio') return { ...row, raw: { transport: 'streamable-http', url: '' } }
     // An older, manually written row may contain inline auth data. Leave
     // management available while withholding its editable form and secrets.
     const hasLiteralSecret = (fields, sensitive) => Object.entries(fields ?? {}).some(([name, value]) =>
       sensitive.test(name.trim()) && value && (typeof value !== 'string' || !storedRef.test(value)))
-    if ((raw?.transport === 'streamable-http' && !safeUrl(raw.url)) ||
-        hasLiteralSecret(raw?.headers, sensitiveHeader) || hasLiteralSecret(raw?.env, sensitiveEnv)) return row
-    return raw === undefined ? row : { ...row, raw }
+    if (raw?.transport !== 'streamable-http' || urlProblem(raw.url) || raw.env || raw.command ||
+        hasLiteralSecret(raw.headers, sensitiveHeader)) return row
+    return { ...row, raw }
   }
 
   async function* scopeStream(endpoint, source, live) {
@@ -199,8 +239,26 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort) {
     }
   }
 
-  async function authorizeRpc(endpoint, run, live, denied) {
-    if (!await live()) return denied()
+  async function authorizeRpc(endpoint, run, live, denied, args) {
+    if (!await live() || !rpc(endpoint, args)) return denied()
+    // Re-check saved targets before reconnecting. A workspace can change
+    // networks on restore, and a previously safe hostname may now resolve locally.
+    let target
+    if (endpoint === 'mcpManager/probe') target = remote(args?.name)
+    if (endpoint === 'connectors/setServerEnabled' && args?.enabled) target = byId(args.id)
+    if (endpoint === 'connectorAccounts/start' && args?.key?.startsWith('mcp:') &&
+        !mcpBundles.has(args.key) && args.operation !== 'sign-out') target = remote(args.key.slice(4))
+    if (endpoint === 'connectors/saveServer' || target) {
+      const url = target?.url
+      const name = target?.serverName
+      const message = target ? await checkTarget(url) : await draftProblem(args?.draft)
+      if (message) return { ok: false, error: { code: 'connectors/refused', message, details: {} } }
+      // DNS resolution can outlive the session or the original row.
+      if (!await live() || !rpc(endpoint, args)) return denied()
+      if (target && remote(name)?.url !== url) {
+        return { ok: false, error: { code: 'connectors/conflict', message: '服务地址已更改，请重新打开后再试。', details: {} } }
+      }
+    }
     const result = await run()
     if (!await live()) return denied()
     return scopeResult(endpoint, result)

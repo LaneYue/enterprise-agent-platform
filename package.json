@@ -16,7 +16,7 @@
     "platform": "node apps/scheduler/src/cli.mjs",
     "test:platform": "node --test tests/platform/*.test.mjs",
     "test:platform:web": "node tests/e2e/platform.mjs",
-    "test:platform:apps": "node tests/e2e/platform-apps-oauth.mjs && node tests/e2e/platform-apps.mjs",
+    "test:platform:apps": "node tests/e2e/platform-apps-oauth.mjs && node tests/e2e/platform-apps-gateway-oauth.mjs && node tests/e2e/platform-apps.mjs",
     "test:platform:model": "node tests/e2e/model-relay.mjs",
     "test:platform:live": "node tests/e2e/platform-live.mjs",
     "test:platform:admin": "node tests/e2e/platform-admin.mjs",

@@ -105,6 +105,24 @@ test('only managed employees get Apps and its selection survives a restart witho
   }
 })
 
+test('a managed restart keeps legacy personal commands offline without rewriting the profile', async t => {
+  const local = testHome(t)
+  const managed = { ...local, personal: true, host: '172.18.0.2', managedApps: true }
+  initProfile(managed)
+  const original = [
+    '- insert:', '    - id: mcp-server-legacy', "      name: '@deepseek-ai/dsh-mcp-manager/server'",
+    '      config:', '        serverName: legacy', '        transport: stdio', '        command: synthetic-command', '',
+  ].join('\n')
+  writeFileSync(join(checkProfile(managed), 'cordis.patch.yml'), original)
+  const profile = await resolvedWebProfile(managed)
+  const plan = await composition(managed, profile)
+  assert.equal(plan.entries.find(row => row.id === 'mcp-server-legacy').disabled, true)
+  assert.doesNotMatch(plan.display, /synthetic-command/)
+  assert.equal(readFileSync(profile.patchPath, 'utf8'), original)
+  const shared = await composition(local, await resolvedWebProfile(local))
+  assert(!shared.entries.find(row => row.id === 'mcp-server-legacy').disabled)
+})
+
 test('reruns preserve settings, and refuse a mismatched profile', t => {
   const options = testHome(t)
   initProfile(options)

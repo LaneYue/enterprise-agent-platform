@@ -88,11 +88,18 @@ function loginInteractions(js) {
 
 function loginConnectors(js) {
   const cryptoImport = 'import { randomBytes } from "node:crypto";'
-  js = replaceOnce(js, cryptoImport, 'import { createHash as workthinkConnectorHash, randomBytes } from "node:crypto";')
+  js = replaceOnce(js, cryptoImport, 'import { createHash as workthinkConnectorHash, randomBytes } from "node:crypto";\n' +
+    'import { lookup as workthinkLookup } from "node:dns/promises";')
   js = replaceOnce(js, 'function createApiBridgeAuth(deps) {', [
-    'const verifyWorkthinkConnectorDigest = (' + createConnectorSessionCheck.toString().replaceAll('\r\n', '\n') + ')(',
-    '  signal => readFile("/tmp/workthink-intake.json", {encoding:"utf8", signal})',
-    ');',
+    'const workthinkIntake = signal => readFile("/tmp/workthink-intake.json", {encoding:"utf8", signal});',
+    'const verifyWorkthinkConnectorDigest = (' + createConnectorSessionCheck.toString().replaceAll('\r\n', '\n') + ')(workthinkIntake);',
+    'async function workthinkNetwork(hostname) {',
+    '  const {host, bridge} = JSON.parse(await workthinkIntake());',
+    '  if (!bridge) throw Error("missing workspace bridge");',
+    '  const addresses = async name => (await workthinkLookup(name, {all: true})).map(row => row.address);',
+    '  const [gateway, targets] = await Promise.all([addresses(host), addresses(hostname)]);',
+    '  return { blocked: [bridge, ...gateway], targets };',
+    '}',
     'function verifyWorkthinkConnectorToken(token, signal) {',
     '  return verifyWorkthinkConnectorDigest(workthinkConnectorHash("sha256").update(token).digest("hex"), signal);',
     '}',
@@ -102,7 +109,7 @@ function loginConnectors(js) {
   js = replaceOnce(js, init, init + '\n  const connectorAccess = (' +
     createPersonalConnectors.toString().replaceAll('\r\n', '\n') + ')(\n' +
     '    process.env.WORKTHINK_MANAGED, process.env.WORKTHINK_CONNECTOR_OWNER,\n' +
-    '    () => ctx.get("configEditor")?.configuration() ?? [], process.env.WORKTHINK_RELAY_PORT\n' +
+    '    () => ctx.get("configEditor")?.configuration() ?? [], process.env.WORKTHINK_RELAY_PORT, workthinkNetwork\n' +
     '  );')
   js = replaceOnce(js, 'createApiBridgeAuth({\n        interactions,', 'createApiBridgeAuth({\n        connectorAccess,\n        interactions,')
   js = replaceOnce(js, '!deps.interactions?.accepts(request)) {',
@@ -136,12 +143,13 @@ function loginConnectors(js) {
     '}',
     'function dispatchVerdict(endpoint, payload, peer, deps, warnedUnknown, warn) {',
     '  const user = peerUser(peer);',
-    '  if (!user?.isAdmin && deps.connectorAccess.handles(endpoint)) {',
+    '  if (user !== void 0 && !user.isAdmin && deps.connectorAccess.handles(endpoint)) {',
     '    return liveConnectorOwner(peer, deps) && deps.connectorAccess.rpc(endpoint, payload?.args) ? "pass" : "deny";',
     '  }',
   ].join('\n'))
   js = replaceOnce(js, '    const result = await original.apply(this, args);\n    if (endpoint === WORKSPACE_FOLLOW_ENDPOINT)', [
-    '    if (!peerUser(args[3])?.isAdmin && deps.connectorAccess.scopedStream(endpoint)) {',
+    '    const user = peerUser(args[3]);',
+    '    if (user !== void 0 && !user.isAdmin && deps.connectorAccess.scopedStream(endpoint)) {',
     '      const live = () => verifyConnectorOwner(args[3], deps, args[4]);',
     '      if (!await live()) throw deniedStreamError(endpoint);',
     '      const result = await original.apply(this, args);',
@@ -152,9 +160,10 @@ function loginConnectors(js) {
   ].join('\n'))
   js = replaceOnce(js, 'return deniedRpc();\n    return original.apply(this, args);', [
     'return deniedRpc();',
-    '    if (!peerUser(args[3])?.isAdmin && deps.connectorAccess.handles(args[0])) {',
+    '    const user = peerUser(args[3]);',
+    '    if (user !== void 0 && !user.isAdmin && deps.connectorAccess.handles(args[0])) {',
     '      return deps.connectorAccess.authorizeRpc(args[0], () => original.apply(this, args),',
-    '        () => verifyConnectorOwner(args[3], deps, args[2]), deniedRpc);',
+    '        () => verifyConnectorOwner(args[3], deps, args[2]), deniedRpc, args[1]?.args);',
     '    }',
     '    return original.apply(this, args);',
   ].join('\n'))

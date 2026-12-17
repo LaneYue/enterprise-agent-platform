@@ -211,6 +211,7 @@ export class RuntimeHost {
     const data = {
       official:await officialAccess(this.cfg,row),
       intake:{host:this.cfg.project+'-gateway-1',id:row.id,generation:row.generation,
+        bridge:current.NetworkSettings.Networks[spec.network].Gateway,
         models:{access:workspaceModelAccess(this.cfg,row),port:await relayPort(this.cfg)},
         key:derive(this.cfg.userKey,'ingest',row.id+':'+row.generation)},
       first, employee:{username:row.login, password:internalPassword(this.cfg.userKey,row)},

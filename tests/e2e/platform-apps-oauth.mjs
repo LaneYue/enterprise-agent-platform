@@ -84,8 +84,10 @@ const syntheticMcp = createMcpHandler(()=>{
 })
 const codes = new Map()
 let exchanges = 0
+let deny = false
 let issuer
-const oidc = createServer((req,res)=>handleIssuer(req,res).catch(()=>{
+const oidc = createServer((req,res)=>handleIssuer(req,res).catch(error=>{
+  console.error('Synthetic OAuth provider failed for '+new URL(req.url,issuer).pathname,error.message)
   res.writeHead(500).end()
 }))
 
@@ -126,10 +128,11 @@ async function handleIssuer(req,res) {
     assert.equal(params.get('redirect_uri'),callback)
     assert.equal(params.get('code_challenge_method'),'S256')
     const code = randomUUID()
-    codes.set(code,params.get('code_challenge'))
+    if (!deny) codes.set(code,params.get('code_challenge'))
     const response = new URL(callback)
     response.searchParams.set('state',params.get('state'))
-    response.searchParams.set('code',code)
+    if (deny) response.searchParams.set('error','access_denied')
+    else response.searchParams.set('code',code)
     const link = response.href.replaceAll('&','&amp;')
     return res.writeHead(200,{'content-type':'text/html; charset=utf-8'})
       .end('<!doctype html><a href="'+link+'">Return to workthink</a>')
@@ -205,7 +208,12 @@ try {
   }
   const employee = await browserPage(browserSession)
   const other = await browserPage(otherSession)
-  const authorizing = native => waitFor(()=>native.current(),view=>view?.phase==='waiting-browser','DSH did not publish an OAuth authorization URL')
+  const authorizing = async native => {
+    const view = await waitFor(()=>native.current(),current=>['waiting-browser','failed'].includes(current?.phase),
+      'DSH did not publish an OAuth authorization URL')
+    assert.equal(view.phase,'waiting-browser',view.lastError)
+    return view
+  }
   async function returnThroughBrowser(page,url,expected) {
     await page.goto(url)
     const returned = page.waitForResponse(response=>response.url()===callback && response.request().method()==='POST')
@@ -238,6 +246,18 @@ try {
   await returnThroughBrowser(employee,expiring.authorizationUrl,[404,410])
   await expiringOwner.dispose()
   assert.equal(exchanges,0)
+
+  deny = true
+  await owner.start()
+  const denied = await authorizing(owner)
+  await returnThroughBrowser(employee,denied.authorizationUrl,200)
+  await employee.getByRole('status').filter({hasText:'授权未完成。'}).waitFor()
+  const refreshed = await employee.reload()
+  assert.equal(refreshed.status(),200)
+  await employee.getByText('请回到本人工作区的应用页面查看连接状态。').waitFor()
+  assert.equal(owner.current().phase,'cancelled')
+  assert.equal(exchanges,0)
+  deny = false
 
   await owner.start()
   const valid = await authorizing(owner)

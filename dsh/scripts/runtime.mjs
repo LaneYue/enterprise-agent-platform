@@ -244,10 +244,17 @@ export async function composition(options, profile) {
     if (!display.length) return { entries: defaults, files }
     const patches = display.flatMap(file => loadOverlayPatches('dsh', file))
     const merged = displayOverrides(defaults, patches)
+    // The earlier Apps preview could save a local command. Do not start it
+    // on wake, or copy its arguments/secrets into the generated overlay.
+    if (useApps(options)) {
+      for (const row of defaults) {
+        if (row.name === '@deepseek-ai/dsh-mcp-manager/server' && row.config?.transport === 'stdio' &&
+            row.id === 'mcp-server-' + row.config.serverName) merged.push({ id: row.id, disabled: true })
+      }
+    }
     const entries = composeEntries([base, merged])
     if (isDeepStrictEqual(merged, patches)) return { entries, files }
-    // Only the three display rows can carry inherited fields. Keep model
-    // config, credentials and other profile layers out of the UI overlay.
+    // Only the three display rows can carry inherited fields.
     return { entries, files: baseFiles, display: stringifyEntryYaml(merged) }
   } catch {
     // A parser error can quote personal settings.

@@ -115,6 +115,22 @@ export function employeeConnectors(input, replaceOnce) {
   edit('const imports=new ImportServersController(scope);',
     'if (employeeApps) return;\nconst imports=new ImportServersController(scope);')
 
+  // Reuse the native remote form and submission flow in managed workspaces.
+  edit('const[draft,setDraft]=(0,react.useState)(initial);',
+    'const[draft,setDraft]=(0,react.useState)(()=>employeeApps&&initial.transport===`stdio`' +
+    '?{...initial,transport:`streamable-http`,command:``,args:[],env:[],cwd:``}:initial);')
+  edit('onChange:editName}),(0,react_jsx_runtime.jsxs)(`div`,{className:CustomServers_module_css_default.field,',
+    'onChange:editName}),!employeeApps?(0,react_jsx_runtime.jsxs)(`div`,{className:CustomServers_module_css_default.field,')
+  edit('onChange:setTransport})]}),draft.transport===`stdio`?',
+    'onChange:setTransport})]}):null,!employeeApps&&draft.transport===`stdio`?')
+  edit('onChange:onUrl}),(0,react_jsx_runtime.jsxs)',
+    'onChange:onUrl}),employeeApps?(0,react_jsx_runtime.jsx)(`p`,{' +
+    'className:CustomServers_module_css_default.empty,children:t(`form.employeeUrlHint`)}):null,(0,react_jsx_runtime.jsxs)')
+  edit('"form.urlPlaceholder":`https://`,"form.auth":`认证`,',
+    '"form.urlPlaceholder":`https://`,"form.employeeUrlHint":`公网服务使用 https://，内网服务可使用 http://。`,"form.auth":`认证`,')
+  edit('"form.urlPlaceholder":`https://`,"form.auth":`Authentication`,',
+    '"form.urlPlaceholder":`https://`,"form.employeeUrlHint":`Use https:// for public services. Internal services may use http://.`,"form.auth":`Authentication`,')
+
   // The image carries the fixed connector packages. Native installation
   // buttons select a bundled package in the employee profile.
   edit('const{t,install,openPackage,page,openPage,closePage,ensure,retry,setEnabled,version}=props;', [
