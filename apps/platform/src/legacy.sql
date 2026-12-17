@@ -17,6 +17,8 @@ BEGIN
       ADD CONSTRAINT employee_identity CHECK (
         length(login) BETWEEN 1 AND 80 AND login !~ '[[:cntrl:]]' AND btrim(login)<>''
         AND (legacy_id IS NULL) = (legacy_tenant IS NULL)
+        AND (legacy_id IS NOT NULL OR login ~ '^[a-z0-9][a-z0-9_-]{0,31}$'
+          OR login ~ '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$')
         AND must_change_password = (activation_hash IS NOT NULL)
         AND (activation_hash IS NULL OR activation_hash ~ '^[a-f0-9]{64}$'));
     ALTER TABLE invitations DROP CONSTRAINT IF EXISTS invitations_login_check,

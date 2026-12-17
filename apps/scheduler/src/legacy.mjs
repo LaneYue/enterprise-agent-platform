@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { createHash,randomUUID } from 'node:crypto'
 import { lstatSync,readFileSync,writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { derive,digest,hashPassword,isLegacyHash,loginKey,token,transaction,validAccount,validToken } from '../../platform/src/shared.mjs'
+import { derive,digest,hashPassword,isLegacyHash,loginKey,token,transaction,validAccount,validPassword,validToken } from '../../platform/src/shared.mjs'
 import { withDeploymentLock } from './deployment-lock.mjs'
 import { backup,dbOnly,verifyBackup } from './recovery.mjs'
 import { legacyAssets } from './legacy-assets.mjs'
@@ -32,9 +32,11 @@ export async function migrateLegacy(cfg,root,tenant,proof) {
 
 function initialPassword(cfg) {
   const path=join(cfg.state,'legacy-initial')
-  const info=lstatSync(path)
-  if(!info.isFile() || info.size>1026 || (info.mode&0o077)) throw Error('初始密码文件须仅对部署账号可读。')
-  return readFileSync(path,'utf8').replace(/\r?\n$/,'')
+  const info=lstatSync(path,{throwIfNoEntry:false})
+  if(!info?.isFile() || info.size>1026 || (info.mode&0o077)) throw Error('初始密码文件须仅对部署账号可读。')
+  const value=new TextDecoder('utf-8',{fatal:true}).decode(readFileSync(path)).replace(/\r?\n$/,'')
+  if(!validPassword(value) || /[\r\n]/.test(value)) throw Error('初始密码须为一行 8 到 256 个字符。')
+  return value
 }
 
 const accounts=`SELECT u.id,u.name AS login,u.role,u.password,
@@ -55,7 +57,7 @@ function blocked(row,logins,ids) {
   if(row.role==='admin') return '管理员需单独确认'
   if(row.role==='pending') return '待审批'
   if(row.role!=='user') return '未知角色'
-  if(!validAccount(row.login) || !/^[a-zA-Z0-9_-]{1,80}$/.test(row.id)) return '账号格式无效'
+  if(!validAccount(row.login) || typeof row.id!=='string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(row.id)) return '账号格式无效'
   if(row.display!==null && (typeof row.display!=='string' || [...row.display].length>120 ||
     /[\x00-\x1f]/.test(row.display))) return '姓名无效'
   if(row.copies!==1) return '旧账号重复'
@@ -118,7 +120,7 @@ async function apply(db,plan,tenant,source,root,initial,cfg,backupId) {
     if(code) codes.push({login:row.login,code})
     const id=randomUUID()
     owners.set(row.id,id)
-    people.push({id,login:row.login,display:row.display||null,legacy_id:row.id,
+    people.push({id,login:row.login,display:row.display===''?null:row.display,legacy_id:row.id,
       hash:row.initial?await hashPassword(initial):row.password,activation:code?digest(code):null})
   }
   await db.query(`WITH imported AS (

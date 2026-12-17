@@ -38,6 +38,7 @@
     "test:business:audit-plan": "node tests/business/audit-plan/run.mjs",
     "test:business": "node tests/business/office.mjs",
     "test:platform:recovery": "node tests/e2e/platform-recovery.mjs",
+    "test:platform:legacy": "node tests/e2e/platform-legacy.mjs",
     "test:platform:migration": "node tests/e2e/platform-migration.mjs",
     "test:platform:upgrade": "node tests/e2e/platform-upgrade.mjs",
     "test:platform:load": "node tests/e2e/platform-load.mjs",

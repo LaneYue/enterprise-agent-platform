@@ -9,7 +9,7 @@ export const derive = (key, purpose, id) => createHmac('sha256', key).update(pur
 // may create those identities. Normal invitations accept short IDs or email.
 export const validAccount = name => typeof name==='string' && name.isWellFormed() &&
   name.trim()!=='' && [...name].length<=80 && !/[\x00-\x1f\x7f]/.test(name)
-export const shortLogin = name => /^[a-z0-9][a-z0-9_-]{0,31}$/.test(name)
+export const shortLogin = name => typeof name==='string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(name)
 export const validLogin = name => validAccount(name) && (shortLogin(name) || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(name))
 // Match SQLite NOCASE for duplicate checks. Login itself uses the stored spelling.
 export const loginKey = name => name.replace(/[A-Z]/g,c=>c.toLowerCase())
