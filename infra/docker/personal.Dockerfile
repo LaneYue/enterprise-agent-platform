@@ -4,6 +4,8 @@ COPY --from=node /usr/local/ /usr/local/
 WORKDIR /opt/workthink
 
 FROM base AS build
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
 COPY dsh/package.json ./dsh/
 COPY plugins/office-ui/package.json ./plugins/office-ui/

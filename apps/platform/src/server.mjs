@@ -1,9 +1,10 @@
 import { createServer } from 'node:http'
+import { createHash } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
 import { readFileSync } from 'node:fs'
 import pg from 'pg'
 import { activate, login, revoke, session, status, ensure, issueTicket, redeem, HttpError } from './store.mjs'
-import { Gateway, allowedPath } from './gateway.mjs'
+import { Gateway, allowedPath, isOAuthCallback, oauthCallbackQuery } from './gateway.mjs'
 import { internalServer, listFiles, serveFile, touch, transfer } from './files.mjs'
 import { library, modifySkill, personalNameTaken } from './skills.mjs'
 import { InvalidSkill } from '../../../skills/definitions.mjs'
@@ -40,6 +41,31 @@ export function parseURL(raw) {
   if (url.pathname !== raw.split('?')[0] || url.searchParams.has('token')) throw new HttpError(400,'无效的请求地址。')
   return url
 }
+
+// Commit a same-origin document before using the Strict workspace cookie.
+// The landing page is static and drops the query before making a request.
+const oauthLandingScript = `
+const path = location.pathname
+const query = location.search.slice(1)
+const denied = new URLSearchParams(query).has('error')
+history.replaceState(null,'',path)
+const status = document.querySelector('p')
+fetch(path,{method:'POST',mode:'same-origin',credentials:'same-origin',
+  headers:{'content-type':'application/json'},body:JSON.stringify({query})})
+  .then(response => {
+    status.textContent = response.ok && !denied
+      ? '已返回 workthink。请回到应用页面查看连接状态。'
+      : '授权未完成。请回到本人工作区的应用页面重试。'
+  })
+  .catch(() => { status.textContent = '授权未完成。请回到本人工作区的应用页面重试。' })
+`
+const oauthLandingHash = createHash('sha256').update(oauthLandingScript).digest('base64')
+const oauthLanding = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
+  '<meta name="viewport" content="width=device-width, initial-scale=1"><title>workthink 应用授权</title>' +
+  '<main><p role="status">正在完成应用授权…</p></main><script>' + oauthLandingScript + '</script></html>'
+const oauthReturn = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
+  '<meta name="viewport" content="width=device-width, initial-scale=1"><title>workthink 应用授权</title>' +
+  '<main><p>请回到本人工作区的应用页面查看连接状态。</p></main></html>'
 
 function sameOrigin(req, origin) {
   if (req.headers.origin !== origin || req.headers['sec-fetch-site'] === 'cross-site') {
@@ -118,8 +144,7 @@ function throttle() {
   }
 }
 
-export function platform(pool, {port,key}) {
-  const gateway = new Gateway(pool,key)
+export function platform(pool, {port,key,gateway = new Gateway(pool,key)}) {
   const origin = 'http://127.0.0.1:' + port
   const portalName = 'wt_portal_' + port
   const workspaceName = 'wt_space_' + port
@@ -166,6 +191,14 @@ export function platform(pool, {port,key}) {
     }
     if (workspace && method === 'GET' && path === '/platform/entered.js') {
       return send(res,200,'location.replace("/")','text/javascript')
+    }
+    const oauthCallback = workspace && isOAuthCallback(path)
+    if (oauthCallback && method === 'GET') {
+      if (url.search) oauthCallbackQuery(url.search.slice(1))
+      res.setHeader('referrer-policy','same-origin')
+      res.setHeader('content-security-policy',"default-src 'none'; script-src 'sha256-" + oauthLandingHash +
+        "'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+      return send(res,200,url.search ? oauthLanding : oauthReturn,'text/html')
     }
     if (method !== 'GET' && method !== 'HEAD') sameOrigin(req,local)
     if (portal) {
@@ -254,6 +287,11 @@ export function platform(pool, {port,key}) {
     if (req.headers['service-worker'] || (req.headers.origin && req.headers.origin !== local)) {
       throw new HttpError(403,'请从本人工作区访问。')
     }
+    if (oauthCallback && method === 'POST') {
+      if (url.search) throw new HttpError(400,'应用授权返回地址无效。')
+      const {query} = await read(req,'application/json',16384)
+      return gateway.forwardOAuthCallback(current,req,res,path,query)
+    }
     if (method==='GET' && workspaceAssets.has(path)) {
       const [type,data]=workspaceAssets.get(path)
       return send(res,200,data,type)
@@ -337,11 +375,12 @@ if (import.meta.main) {
   }
   const pool = new pg.Pool({max:16, connectionTimeoutMillis:3500, statement_timeout:7000})
   pool.on('error',()=>console.error('Metadata connection closed'))
-  const server = platform(pool,{port,key})
+  const gateway = new Gateway(pool,key)
+  const server = platform(pool,{port,key,gateway})
   // Only listen on the control bridge, never any employee-facing interface.
   const {address} = await lookup('workthink-control-entry',{family:4})
   server.listen(3090,address,()=>console.log('workthink gateway ready'))
-  const internal=internalServer(pool,key)
+  const internal=internalServer(pool,key,gateway)
   internal.listen(3091,'0.0.0.0')
   process.once('SIGTERM',()=>{
     internal.close();internal.closeAllConnections()

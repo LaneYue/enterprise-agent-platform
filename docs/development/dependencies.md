@@ -5,6 +5,7 @@
 | 组件 | 固定版本 | 作用 |
 |---|---|---|
 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.3.0-rc.1) | `0.3.0-rc.1` | 原生 Web、会话与 Agent |
+| [DSH 官方应用](apps.md) | `0.3.0-rc.1` | 飞书、企业微信、钉钉、腾讯会议、Notion、腾讯文档、Linear。通过锁文件引入，个人工作区按需启用。飞书 CLI 的安装脚本还需 curl、根证书和上游二进制下载源。 |
 | [PostgreSQL](https://www.postgresql.org/) | `16-alpine` 镜像 | 本地统一入口的账号、工作区、会话与事件 |
 | [node-postgres](https://node-postgres.com/) | `8.23.1` | 统一入口和调度器连接 PostgreSQL |
 | [dsh-login](https://github.com/islibaodong/dsh-login) | `0.3.26` | 本地登录与账号管理 |

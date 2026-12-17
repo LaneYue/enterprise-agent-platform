@@ -10,3 +10,10 @@
         apiKeyEnv: WORKTHINK_OFFICIAL_ACCESS
 - id: session-log-deepseek
   config: {enabled: false}
+
+# Managed workspaces use the platform login. Without the separate DeepSeek
+# account launcher, DSH renders its own Settings button in the same slot.
+- id: ui-settings-account
+  disabled: true
+- id: ui-account-notifications
+  disabled: true

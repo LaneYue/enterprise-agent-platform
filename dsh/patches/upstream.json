@@ -1,4 +1,7 @@
 {
+  "@deepseek-ai/dsh-client-ui-plugin-manager/lib/client.js": "0fad6320d976c3d4ccf66793d7215a4ca34ec8ff4621a628c2c81fda96cf82a4",
+  "@deepseek-ai/dsh-client-ui-connectors/lib/client.js": "8d17bdd51f430f715adfca817d46852b74da979dcc901f6556817484a4b75fe0",
+  "@deepseek-ai/dsh-mcp-client/lib/index.js": "2b75e7f32dd32674cc634eaadd62d51a2686c38eafc5cf9504089472cb39cd5b",
   "@islibaodong/dsh-login/dist/index.js": "a5c467a3c54154a42435faa033d0f2e7152d405ab899c364b915c9cee8092b19",
   "@deepseek-ai/dsh-api-gateway/lib/index.js": "9040b94bf15da33ff8a0756e7cd408b269c149657d5ca3a1b1692892a22bf1b0",
   "@deepseek-ai/dsh-client-ui-layout/lib/client.js": "d6648aaaf9cca96387c3b835c7fbd1d9eddcfe4751336b50b59597756023b9ec",
