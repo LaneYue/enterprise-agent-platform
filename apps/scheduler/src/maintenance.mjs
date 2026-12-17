@@ -92,7 +92,7 @@ async function inventory(db,run,id=null) {
 
 async function inspectLive(cfg,row) {
   const current=await inspect('container',row.container_id)
-  const spec=resources(cfg.project,row)
+  const spec=resources(cfg.project,row,cfg.relayBridge)
   requireQuiet(current?.State.Running&&current.Id===row.container_id&&current.Name==='/'+spec.name&&
     current.State.StartedAt===row.started_at)
   verifyContainer(current,spec)
@@ -121,7 +121,7 @@ async function checkGateway(cfg,id) {
 async function disconnectIdle(cfg,gateway,rows) {
   const networks=gateway.NetworkSettings.Networks
   for(const row of rows) {
-    const spec=resources(cfg.project,row)
+    const spec=resources(cfg.project,row,cfg.relayBridge)
     if(!networks[spec.network]) continue
     const net=await inspect('network',spec.network)
     requireLabels(net?.Labels,spec)

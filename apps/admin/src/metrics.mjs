@@ -58,7 +58,7 @@ const readers=new WeakMap()
 export const measuring=pool=>!!readers.get(pool)
 
 export async function volumeBytes(host,row,run=docker,lookup=inspect) {
-  const spec=resources(host.cfg.project,row.workspace?{id:row.workspace,owner_id:row.id,volume_id:row.volume_id}:row)
+  const spec=resources(host.cfg.project,row.workspace?{id:row.workspace,owner_id:row.id,volume_id:row.volume_id}:row,host.cfg.relayBridge)
   const worker=await lookup('container',row.container_id)
   if(!worker?.State.Running||worker.Id!==row.container_id||worker.Name!=='/'+spec.name||
     !/^sha256:[a-f0-9]{64}$/.test(worker.Image)) return null

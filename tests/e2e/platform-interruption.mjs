@@ -67,7 +67,7 @@ await withLab(async({cfg,pool,row})=>{
   await writeFile(join(cfg.state,'backups',id,'upgrade.json'),JSON.stringify(plan),{flag:'wx',mode:0o600})
   for(const count of [1,2]) {
     for(const entry of plan.workspaces.slice(0,count)) {
-      const spec=resources(cfg.project,entry)
+      const spec=resources(cfg.project,entry,cfg.relayBridge)
       const previous=await inspect('container',spec.name)
       verifyContainer(previous,spec)
       assert(!previous.State.Running && previous.Id===entry.previous)

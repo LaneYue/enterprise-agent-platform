@@ -123,7 +123,7 @@ async function scenario({cfg,pool,row}) {
     for (const person of [a,b]) {
       const record = await row(person.name)
       assert.equal(record.state,'ready')
-      const spec = resources(cfg.project,record)
+      const spec = resources(cfg.project,record,cfg.relayBridge)
       const container = await inspect('container',spec.name)
       verifyContainer(container,spec)
       assert.equal(await docker(['port',container.Id]),'')
@@ -203,7 +203,7 @@ async function scenario({cfg,pool,row}) {
     // Simulate loss of just the disposable container. Keep the volume, then
     // check ownership, tools, chat and the actual edited file after recovery.
     const container = await inspect('container',a2.container_id)
-    verifyContainer(container,resources(cfg.project,a2))
+    verifyContainer(container,resources(cfg.project,a2,cfg.relayBridge))
     await docker(['stop','--time','10',container.Id])
     await docker(['rm',container.Id])
     await until(async ()=>(await row(a.name)).state==='stopped','Container removal was not detected')
@@ -251,7 +251,7 @@ async function scenario({cfg,pool,row}) {
     await c.page.getByRole('button',{name:'重新进入',exact:true}).waitFor()
     assert.match(await c.page.locator('#progress').innerText(),/原工作区/)
     assert.equal((await row(c.name)).failure,'volume_missing')
-    const missingSpec = resources(cfg.project,missing)
+    const missingSpec = resources(cfg.project,missing,cfg.relayBridge)
     assert.equal(await inspect('volume',missingSpec.volume),null)
     assert.equal(await inspect('container',missingSpec.name),null)
     assert.equal((await post(c.context,origin,'/platform/workspace/open')).status(),409)

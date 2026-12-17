@@ -30,7 +30,7 @@ export async function preflightUpgrade(cfg) {
     for (const row of rows) {
       requireState(!['starting','queued'].includes(row.state),'仍有工作区正在启动，请稍后重试。')
       if (!row.volume_registered) continue
-      const spec=resources(cfg.project,row)
+      const spec=resources(cfg.project,row,cfg.relayBridge)
       await host.volume(row,spec)
       const previous=await inspect('container',spec.name)
       if (!previous) continue
@@ -94,7 +94,7 @@ async function upgradeLocked(cfg) {
   console.log('加密备份已验证',id,'个人卷数量',homes)
   await writeFile(join(cfg.state,'backups',id,'upgrade.json'),JSON.stringify(plan),{mode:0o600,flag:'wx',flush:true})
   for (const row of plan.workspaces) {
-    const spec=resources(cfg.project,row)
+    const spec=resources(cfg.project,row,cfg.relayBridge)
     const old=await inspect('container',spec.name)
     verifyContainer(old,spec)
     requireState(!old.State.Running && old.Id===row.previous,'原容器发生变化。')
@@ -121,7 +121,7 @@ async function rollbackLocked(cfg,id) {
   const changes=[]
   const host=new RuntimeHost(cfg)
   for (const row of plan.workspaces) {
-    const spec=resources(cfg.project,row)
+    const spec=resources(cfg.project,row,cfg.relayBridge)
     await host.volume({...row,volume_registered:true},spec)
     requireState(/^[a-f0-9]{64}$/.test(row.previous),'原容器标识无效。')
     const old=await inspect('container',row.previous)

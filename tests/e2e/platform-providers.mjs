@@ -7,7 +7,7 @@ import { chromium } from 'playwright-core'
 import { digest,token } from '../../apps/platform/src/shared.mjs'
 import { manageProvider,providerList,selectionFor } from '../../apps/scheduler/src/providers.mjs'
 import { configureModel,restartConfiguredWorkspace } from '../../apps/scheduler/src/model-access.mjs'
-import { authorizeModel,grantFile,relayPort,reserveRelayPort,workspaceModelAccess } from '../../apps/scheduler/src/model-relay.mjs'
+import { authorizeModel,grantFile,relayPort,relayHost,reserveRelayPort,workspaceModelAccess } from '../../apps/scheduler/src/model-relay.mjs'
 import { employee } from './employee.mjs'
 import { withLab,until } from './platform-lab.mjs'
 import { mock } from './model-service.mjs'
@@ -127,7 +127,7 @@ await withLab(async lab=>{
     for(const bearer of [stale,legacy]) assert.equal(await authorizeModel(cfg,pool,bearer,true,
       {binding:provider.binding,model:id,protocol:provider.protocol}),undefined)
     const port=await relayPort(cfg)
-    const call=async(body={},binding=provider.binding)=>fetch('http://127.0.0.1:'+port+'/provider/'+binding+'/v1/chat/completions',
+    const call=async(body={},binding=provider.binding)=>fetch('http://'+relayHost(cfg)+':'+port+'/provider/'+binding+'/v1/chat/completions',
       {method:'POST',headers:{authorization:'Bearer '+access,'content-type':'application/json'},
         body:JSON.stringify({model:id,stream:true,max_tokens:2048,messages:[{role:'user',content:'QA-direct'}],...body})})
     const denied=async(promise,status)=>{
