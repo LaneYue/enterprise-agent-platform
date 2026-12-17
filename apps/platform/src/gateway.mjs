@@ -1,7 +1,7 @@
 import { request } from 'node:http'
 import { isIPv4 } from 'node:net'
 import { pipeline } from 'node:stream'
-import { internalPassword } from './internal-login.mjs'
+import { internalPassword, internalUsername } from './internal-login.mjs'
 import { digest } from './shared.mjs'
 import { HttpError, activeSessions } from './store.mjs'
 
@@ -87,14 +87,14 @@ async function signIn(row, key) {
   })
   const login = await call('/api/auth/login', {
     method:'POST', headers:{origin, 'content-type':'application/json'},
-    body:JSON.stringify({username:row.login,password:internalPassword(key,row)}),
+    body:JSON.stringify({username:internalUsername(row),password:internalPassword(key,row)}),
   })
   const cookie = login.headers.getSetCookie().find(c => c.startsWith('dsh_session='))?.split(';')[0]
   await login.body?.cancel()
   if (!login.ok || !cookie) throw new Error('Internal session unavailable')
   const identity = await call('/api/auth/me', {headers:{cookie}})
   const user = await identity.json()
-  if (!identity.ok || user.username !== row.login || user.isAdmin !== false) throw new Error('Internal identity unavailable')
+  if (!identity.ok || user.username !== internalUsername(row) || user.isAdmin !== false) throw new Error('Internal identity unavailable')
   const home = await call('/', {headers:{cookie}})
   await home.body?.cancel()
   if (!home.ok) throw new Error('Internal home unavailable')

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { derive } from '../../platform/src/shared.mjs'
-import { internalPassword } from '../../platform/src/internal-login.mjs'
+import { internalPassword, internalUsername } from '../../platform/src/internal-login.mjs'
 import { availableModels } from '../../platform/src/model-grants.mjs'
 import { officialAccess, relayPort, workspaceModelAccess } from './model-relay.mjs'
 import { createWorkspaceNetwork } from './network-pool.mjs'
@@ -166,7 +166,7 @@ export class RuntimeHost {
       if(!port)throw problem('account_check')
       const image = await createPersonal(spec,currentImage,args=>docker([
         ...args.slice(0,-1),'-e','WORKTHINK_RELAY_PORT='+port,
-        '-e','WORKTHINK_CONNECTOR_OWNER='+row.login,
+        '-e','WORKTHINK_CONNECTOR_OWNER='+internalUsername(row),
         '-e','WORKTHINK_OAUTH_ORIGIN=http://w-'+row.id+'.localhost:'+this.cfg.port,args.at(-1)]))
       container = await inspect('container', spec.name)
       verifyContainer(container, spec)
@@ -214,7 +214,7 @@ export class RuntimeHost {
         bridge:current.NetworkSettings.Networks[spec.network].Gateway,
         models:{access:workspaceModelAccess(this.cfg,row),port:await relayPort(this.cfg)},
         key:derive(this.cfg.userKey,'ingest',row.id+':'+row.generation)},
-      first, employee:{username:row.login, password:internalPassword(this.cfg.userKey,row)},
+      first, employee:{username:internalUsername(row), password:internalPassword(this.cfg.userKey,row)},
       ...(first && {admin:{username:'sys_' + row.id.replaceAll('-', '').slice(0,24),
         password:internalPassword(this.cfg.adminKey,row,true)}}),
     }

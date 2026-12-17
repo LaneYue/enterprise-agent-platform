@@ -49,7 +49,7 @@ export async function dashboard(cfg,pool,readMetrics) {
         sum(input_tokens) AS input,sum(output_tokens) AS output,
         count(*) FILTER(WHERE outcome='incomplete')::int AS incomplete FROM model_usage WHERE started_at>=`+monthStart+` GROUP BY owner_id
     ),versions AS (SELECT owner_id,count(*)::int AS files,sum(size_bytes) AS bytes FROM file_versions GROUP BY owner_id)
-    SELECT e.id,e.login,e.enabled,d.department,w.id AS workspace,w.volume_id,w.container_id,w.state,w.failure,w.generation,
+    SELECT e.id,e.login,e.display_name,e.enabled,d.department,w.id AS workspace,w.volume_id,w.container_id,w.state,w.failure,w.generation,
       w.last_active_at,w.pending_at,w.runtime_busy,w.archive_error,w.archive_pending,w.pulse_at,w.automation_at,
       u.requests,u.limited,u.tokens,u.cached,u.input,u.output,u.incomplete,v.files,v.bytes,
       p.paused,coalesce(p.models,'all') AS models,
@@ -80,7 +80,7 @@ export async function dashboard(cfg,pool,readMetrics) {
   const available=new Set(providers.filter(p=>p.enabled&&p.configured)
     .flatMap(p=>p.models.map(model=>p.binding+'/'+model.id)))
   const employees=await Promise.all(rows.map(async r=>({
-    login:r.login,enabled:r.enabled,department:r.department,state:r.state,generation:r.generation,failure:r.failure,lastActive:r.last_active_at,
+    login:r.login,displayName:r.display_name,enabled:r.enabled,department:r.department,state:r.state,generation:r.generation,failure:r.failure,lastActive:r.last_active_at,
     busy:r.runtime_busy,draining:!!r.pending_at,archiveError:r.archive_error,pending:r.archive_pending,nextRun:r.automation_at,
     fresh:!!r.pulse_at && Date.now()-r.pulse_at.getTime()<10000,metrics:samples.items[r.container_id]??null,
     files:r.files??0,bytes:Number(r.bytes),requests:r.requests??0,limited:r.limited??0,tokens:Number(r.tokens),

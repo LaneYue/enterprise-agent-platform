@@ -63,7 +63,7 @@ async function extract(cfg,folder,id,part,args) {
   }
 }
 
-async function dbOnly(cfg,fn) {
+export async function dbOnly(cfg,fn) {
   if(await compose(cfg,['ps','-q','gateway'])) throw Error('请先保存工作并用 platform stop 停止此部署。')
   const wasRunning=await compose(cfg,['ps','-q','db'])
   if (!wasRunning) await compose(cfg,['up','-d','--no-build','--wait','db'],{timeout:120000})

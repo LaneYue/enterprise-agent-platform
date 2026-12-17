@@ -11,7 +11,10 @@ import { session, status } from '../../apps/platform/src/store.mjs'
 test('employee IDs stay compatible with both the database and ordinary DSH logins',()=>{
   for (const name of ['pilot01','a','demo-1_me','b'.repeat(32)]) assert(validLogin(name))
   for (const name of ['','UPPER','a'.repeat(33),'-admin','a b','员工','x/..',null,{}]) assert(!validLogin(name))
-  for (const value of [null,{},'','x'.repeat(11),'a'.repeat(257)]) assert(!validPassword(value))
+  for (const value of [null,{},'','x'.repeat(7),'a'.repeat(257)]) assert(!validPassword(value))
+  assert(validPassword('x'.repeat(8)))
+  assert(validPassword('🐳'.repeat(256)))
+  assert(!validPassword('🐳'.repeat(7)))
   assert(validPassword('x'.repeat(12)))
   assert(validPassword('y'.repeat(256)))
 })

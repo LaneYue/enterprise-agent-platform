@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { HttpError } from '../../platform/src/store.mjs'
-import { digest, token, transaction, validLogin } from '../../platform/src/shared.mjs'
+import { digest, token, transaction, validAccount } from '../../platform/src/shared.mjs'
 import { docker } from './deployment.mjs'
 import { inspect, resources, verifyContainer } from './docker.mjs'
 import { onlyRuntime } from './idle.mjs'
@@ -21,7 +21,7 @@ async function runningContainer(cfg,row) {
 // Group membership and personal assignment are different sources. Only
 // the explicit "model" operation replaces an employee's personal choices.
 export async function configureModel(cfg,pool,login,source,selection,previous,expectedGeneration) {
-  if (!validLogin(login)) throw new Error('账号格式不正确。')
+  if (!validAccount(login)) throw new Error('账号格式不正确。')
   const {rows:[row]} = await pool.query(`SELECT w.*, e.enabled FROM workspaces w
     JOIN employees e ON w.owner_id=e.id WHERE e.login=$1`,[login])
   if (!row) throw new Error('账号不存在。')

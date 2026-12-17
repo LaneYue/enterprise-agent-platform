@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { compose, database, deployment, docker, gatewayImage, managedImage, migrate, root } from './deployment.mjs'
-import { digest, event, lockLogin, token, transaction, validLogin } from '../../platform/src/shared.mjs'
+import { digest, event, lockLogin, token, transaction, validAccount, validLogin, shortLogin, activationURL } from '../../platform/src/shared.mjs'
 import { RuntimeHost } from './docker.mjs'
 import { keepBeforeBuild } from './image-history.mjs'
 import { withDeploymentLock } from './deployment-lock.mjs'
@@ -98,7 +98,7 @@ async function waitForEntry(cfg) {
 }
 
 export async function invite(pool, login, previous) {
-  if (!validLogin(login)) throw new Error('账号由 1 至 32 位小写字母、数字、下划线或连字符组成，以字母或数字开头。')
+  if (!validLogin(login)) throw new Error('请使用工作邮箱或 1 至 32 位小写短账号。')
   const value = token()
   await transaction(pool,async db=>{
     await lockLogin(db,login)
@@ -111,11 +111,11 @@ export async function invite(pool, login, previous) {
           AND (SELECT groups FROM invitation_presets WHERE login=$1)=$5::jsonb RETURNING department`,
         [login,digest(value),previous.expires_at,previous.department,JSON.stringify(previous.groups??[])])
       : await db.query(`INSERT INTO invitations (login,token_hash,expires_at)
-          SELECT $1,$2,clock_timestamp()+interval '24 hours' WHERE NOT EXISTS(SELECT 1 FROM employees WHERE login=$1)
-          ON CONFLICT(login) DO UPDATE SET token_hash=excluded.token_hash,expires_at=excluded.expires_at,
+          SELECT $1,$2,clock_timestamp()+interval '24 hours' WHERE NOT EXISTS(SELECT 1 FROM employees WHERE public.login_key(login)=public.login_key($1))
+          ON CONFLICT(public.login_key(login)) DO UPDATE SET login=excluded.login,token_hash=excluded.token_hash,expires_at=excluded.expires_at,
             department=NULL,preset_groups='{}'
           WHERE invitations.expires_at<=clock_timestamp()
-            OR (invitations.department IS NULL AND cardinality(invitations.preset_groups)=0) RETURNING department`,
+            OR (invitations.login=excluded.login AND invitations.department IS NULL AND cardinality(invitations.preset_groups)=0) RETURNING department`,
         [login,digest(value)])
     if (!result.rowCount) throw new Error('账号已启用或邀请包含部门、用户组或已失效，请在管理后台刷新后核对。')
     await db.query(`INSERT INTO activity(kind,actor,resource,source,outcome)
@@ -126,11 +126,11 @@ export async function invite(pool, login, previous) {
 
 export async function inviteFile(cfg, pool, login) {
   const value = await invite(pool,login)
-  const url = cfg.origin + '/#activate=' + value + '&user=' + login
-  const path = join(cfg.state, 'invite-' + login + '.html')
+  const url = activationURL(cfg.origin,value,login)
+  const path = join(cfg.state, 'invite-' + (shortLogin(login)?login:digest(login)) + '.html')
   writeFileSync(path, '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>启用 workthink</title>' +
     '<body style="margin:10%;font:16px/1.6 system-ui;color:#172137"><h1>workthink</h1>' +
-    '<p>账号 ' + login + ' · 链接 24 小时内有效，仅可使用一次。</p>' +
+    '<p>账号 ' + login.replaceAll('&','&amp;').replaceAll('<','&lt;') + ' · 链接 24 小时内有效，仅可使用一次。</p>' +
     '<a style="color:#365ec1" href="' + url.replace('&','&amp;') + '">设置密码并进入个人工作区</a></body></html>',
   {mode:0o600})
   console.log('一次性启用文件，请仅交给账号本人',path)
@@ -138,7 +138,7 @@ export async function inviteFile(cfg, pool, login) {
 }
 
 export async function setEnabled(pool, login, enabled) {
-  if (!validLogin(login)) throw new Error('账号格式不正确。')
+  if (!validAccount(login)) throw new Error('账号格式不正确。')
   await transaction(pool, async db => {
     await lockLogin(db,login)
     const {rows:[user]} = await db.query('UPDATE employees SET enabled=$2 WHERE login=$1 RETURNING id', [login, enabled])
@@ -190,7 +190,25 @@ function main(args) {
   return run(args)
 }
 
-async function run([action, arg, source, option]) {
+async function run([action, arg, source, option, ...rest]) {
+  if (action==='legacy-preview' || action==='legacy-import') {
+    const {migrateLegacy}=await import('./legacy.mjs')
+    const preview=action==='legacy-preview'
+    const flags=preview && option!==undefined?[option,...rest]:rest
+    if(flags.length && (flags.length!==1 || flags[0]!=='--with-archives'))
+      throw Error('迁移范围参数无效。默认只迁移账号，同时迁入个人归档需加 --with-archives。')
+    const result=await migrateLegacy(deployment(),arg,source,preview?undefined:option??'',{withArchives:flags.length===1})
+    if(preview) {
+      console.log(result.withArchives?'迁移账号和个人归档':'仅迁移账号')
+      console.table(result.rows)
+      console.log('可导入',result.count,'需初始密码',result.initial,'全员授权',result.grants)
+      if(result.count) console.log('确认码',result.proof)
+    } else {
+      console.log('导入完成，员工数量',result.count,'已验证备份',result.backup)
+      if(result.codes) console.log('请将个人启用码分别交给本人，文件位于',result.codes)
+    }
+    return
+  }
   if (action === 'budget') throw Error('已停止按金额设置预算。请用 model-scope 设置模型范围或暂停调用。')
   if (action === 'build') return build()
   if (['upgrade','rollback','check-upgrade'].includes(action)) {
@@ -218,6 +236,7 @@ async function run([action, arg, source, option]) {
     return
   }
   if (!['up','status','invite','disable','enable','restart-scheduler','model','stop','admin','model-scope','publish-data'].includes(action)) {
+    console.log('npm run platform -- legacy-preview <旧快照目录> <租户> [--with-archives] | legacy-import <旧快照目录> <租户> <确认码> [--with-archives]')
     console.log('npm run platform -- publish-data <JSON 文件> [要替换的当前版本号]')
     console.log('npm run platform -- admin | model-scope <账号> <all|flash|pro> <active|paused>')
     console.log('npm run platform -- backup | verify-backup <编号> | restore <编号> <新部署名> <端口>')

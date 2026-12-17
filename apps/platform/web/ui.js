@@ -289,21 +289,42 @@ async function connect() {
   }
 }
 
+function promptPasswordChange(username, password) {
+  el('title').textContent = '首次登录，请修改初始密码'
+  el('hint').textContent = '请输入管理员单独发给你的个人启用码，再设置新密码。'
+  el('username').value = username
+  el('password').value = password
+  el('username').readOnly = el('password').readOnly = true
+  el('passwordLabel').textContent = '初始密码'
+  el('activationLabel').hidden = el('newPasswordLabel').hidden = el('confirmLabel').hidden = false
+  el('activationCode').required = el('newPassword').required = el('confirm').required = true
+  el('submit').textContent = '修改密码并进入工作区'
+  el('existing').textContent = '返回登录'
+  el('submit').disabled = el('existing').hidden = false
+  el('activationCode').focus()
+}
+
 el('auth').addEventListener('submit',async event => {
   event.preventDefault()
   if (el('submit').disabled) return
   const password = el('password').value
-  if (code && password !== el('confirm').value) {
+  const changing = !el('newPasswordLabel').hidden
+  const newPassword = changing ? el('newPassword').value : password
+  if ((code || changing) && newPassword !== el('confirm').value) {
     el('error').textContent = '两次输入的密码不一致。'
     return
   }
   el('submit').disabled = true
   el('error').textContent = ''
-  const username = el('username').value.trim().toLowerCase()
+  const username = el('username').value
   try {
     if (code) await api('activate', {invitation:code,password})
-    else await api('login', {username,password})
-    el('password').value = el('confirm').value = ''
+    else {
+      const change = changing ? {newPassword,activationCode:el('activationCode').value.trim()} : {}
+      const result = await api('login', {username,password,...change})
+      if (result.mustChangePassword) return promptPasswordChange(username,password)
+    }
+    el('password').value = el('confirm').value = el('newPassword').value = el('activationCode').value = ''
     await connect()
   } catch (error) {
     el('error').textContent = error.message
@@ -319,13 +340,12 @@ window.addEventListener('pageshow',event => { if (event.persisted) location.relo
 if (code) {
   document.title = '启用账号 · WorkThink'
   el('title').textContent = '启用工作账号'
-  el('hint').textContent = '为你的账号设置一个至少 12 个字符的密码。'
+  el('hint').textContent = '请设置 8 至 256 个字符的密码。'
   el('username').value = invitation.get('user') ?? ''
   el('username').readOnly = true
   el('passwordLabel').textContent = '设置密码'
-  el('password').placeholder = '至少 12 个字符'
+  el('password').placeholder = '8 至 256 个字符'
   el('password').autocomplete = 'new-password'
-  el('password').minLength = 12
   el('confirmLabel').hidden = el('existing').hidden = false
   el('confirm').required = true
   el('submit').textContent = '启用并进入工作区'

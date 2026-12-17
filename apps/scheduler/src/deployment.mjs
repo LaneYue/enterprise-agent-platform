@@ -12,7 +12,7 @@ export const root = fileURLToPath(new URL('../../../', import.meta.url))
 // Versioned tags let us build a release alongside the previous pilot.
 export const managedImage = 'workthink-managed:v0.1.0'
 export const gatewayImage = 'workthink-control:v0.1.0'
-const schema = ['schema','admin','mcp','groups','onboarding','maintenance'].map(name=>
+const schema = ['schema','admin','mcp','groups','onboarding','maintenance','legacy'].map(name=>
   readFileSync(new URL('../../platform/src/'+name+'.sql',import.meta.url),'utf8')).join('\n')
 const secret = () => randomBytes(32).toString('hex')
 const keyNames = ['dbOwner', 'dbWeb', 'userKey', 'adminKey']

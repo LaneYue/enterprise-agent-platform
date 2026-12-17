@@ -26,11 +26,15 @@
         </div>
         <form id="auth" method="post" action="/platform/login">
           <label><span>账号</span><input id="username" name="username" placeholder="请输入工作账号" autocomplete="username"
-            autocapitalize="off" spellcheck="false" maxlength="32" required></label>
+            autocapitalize="off" spellcheck="false" required></label>
           <label><span id="passwordLabel">密码</span><input type="password" id="password" name="password"
-            placeholder="请输入密码" autocomplete="current-password" maxlength="256" required></label>
+            placeholder="请输入密码" autocomplete="current-password" required></label>
+          <label hidden id="activationLabel"><span>个人启用码</span><input type="password" id="activationCode"
+            placeholder="粘贴管理员发给你的启用码" autocomplete="one-time-code"></label>
+          <label hidden id="newPasswordLabel"><span>新密码</span><input type="password" id="newPassword"
+            placeholder="8 至 256 个字符" autocomplete="new-password"></label>
           <label hidden id="confirmLabel"><span>确认密码</span><input type="password" id="confirm" placeholder="请再次输入密码"
-            autocomplete="new-password" maxlength="256"></label>
+            autocomplete="new-password"></label>
           <p id="error" role="alert"></p>
           <button id="submit" type="submit">登录</button>
         </form>

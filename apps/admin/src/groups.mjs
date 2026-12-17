@@ -1,4 +1,4 @@
-import { derive,digest,transaction,validLogin,validToken } from '../../platform/src/shared.mjs'
+import { derive,digest,transaction,validAccount,validToken } from '../../platform/src/shared.mjs'
 import { monthStart } from '../../scheduler/src/usage.mjs'
 import { personalState } from '../../scheduler/src/personal-models.mjs'
 import { availableModels } from '../../platform/src/model-grants.mjs'
@@ -154,7 +154,7 @@ function membership(snapshot,input) {
   const name=removing?current.name:groupName(input.name)
   check(!snapshot.groups.some(g=>g.name===name && g.id!==id),'已有同名用户组，请换一个名称。')
   const requested=removing?[]:input.members
-  check(Array.isArray(requested) && requested.every(validLogin) && requested.length===new Set(requested).size,
+  check(Array.isArray(requested) && requested.every(validAccount) && requested.length===new Set(requested).size,
     '请选择不同的员工账号。',400)
   const before=new Set(current?.members),after=new Set(requested)
   const members=snapshot.people.filter(p=>after.has(p.login) && (p.enabled||before.has(p.login))).map(p=>p.login)
@@ -297,7 +297,7 @@ export async function manageGroups(cfg,pool,input) {
     return await transaction(pool,async db=>{
       await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
       if(action==='person') {
-        check(validLogin(input.login),'请选择员工。',400)
+        check(validAccount(input.login),'请选择员工。',400)
         const {rows:[person]}=await db.query(`SELECT e.id,e.enabled,w.id AS workspace,w.volume_id,w.state,w.pending_at IS NOT NULL AS draining,
           d.department,coalesce(policy.paused,false) AS paused,coalesce(policy.models,'all') AS models,
           coalesce((SELECT sum(input_tokens+cached_tokens+output_tokens)::text FROM model_usage u

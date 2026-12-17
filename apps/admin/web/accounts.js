@@ -53,7 +53,7 @@ function bulkEmployees() {
   const fields=el('fields')
   const label=create('label','员工账号和部门')
   const input=create('textarea')
-  input.placeholder='员工账号,部门\nsales-01,销售部\nsales-02,销售部'
+  input.placeholder='员工账号,部门\nsales-01@example.test,销售部\nsales-02,销售部'
   input.required=true
   input.maxLength=64000
   label.append(input)
@@ -114,10 +114,10 @@ function resetEmployee(row) {
     await request('people',{action:'password',login:row.login,password:first.value})
     return '已重置密码，员工需重新登录。'
   },true)
-  const attrs={required:true,minLength:12,maxLength:256,autoComplete:'new-password'}
+  const attrs={required:true,minLength:8,maxLength:512,autoComplete:'new-password'}
   const first=field('新密码','','password',attrs)
   const second=field('再次输入密码','','password',attrs)
-  el('fields').append(paragraph('使用 12 至 256 个字符。重置后原密码和原登录会话立即失效。个人文件、对话及工作区保留。请单独通知本人。'))
+  el('fields').append(paragraph('使用 8 至 256 个字符。重置后原密码和原登录会话立即失效。个人文件、对话及工作区保留。请单独通知本人。'))
   first.focus()
 }
 

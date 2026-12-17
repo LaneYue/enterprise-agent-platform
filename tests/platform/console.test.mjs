@@ -21,6 +21,18 @@ test('imports honor CSV quotes and record boundaries before validating names and
     assert.throws(()=>parsePeople(text),{status:400})
 })
 
+test('email invitations preserve the address while matching ASCII case variants as duplicates',()=>{
+  const email='Ada+ops&qa/#.'+'x'.repeat(54)+'@example.test'
+  assert.equal(email.length,80)
+  const rows=parsePeople([email,email.toLowerCase(),'a'+email,'a@b','a b@c.d','DEMO-1'].join('\n'))
+  assert.equal(rows[0].login,email)
+  assert.equal(rows[0].error,'')
+  assert.match(rows[1].error,/重复/)
+  for(const row of rows.slice(2,5))assert.match(row.error,/无效/)
+  assert.equal(rows[5].login,'demo-1')
+  assert.equal(parsePeople('📨'.repeat(67)+'@example.test')[0].error,'')
+})
+
 test('audit text preserves ordinary identifiers and CSV cells cannot become formulas',()=>{
   const login='task-202612151234'
   assert.equal(publicText(login),login)

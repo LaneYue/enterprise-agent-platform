@@ -138,7 +138,7 @@ function throttle() {
     active++
     try {
       const result = await fn()
-      buckets.delete(name)
+      if (result !== null) buckets.delete(name)
       return result
     } finally { active-- }
   }
@@ -213,10 +213,11 @@ export function platform(pool, {port,key,gateway = new Gateway(pool,key)}) {
       if (method === 'POST' && ['/platform/login','/platform/activate'].includes(path)) {
         const body = await read(req)
         const activation = path === '/platform/activate'
-        const attempt = activation ? 'activation' : 'login:' + (typeof body.username === 'string' ? body.username.slice(0,32) : '')
+        const attempt = activation ? 'activation' : 'login:' + (typeof body.username === 'string' ? body.username : '')
         const token = await authenticate(attempt, () => activation
           ? activate(pool,body.invitation,body.password,value)
-          : login(pool,body.username,body.password,value))
+          : login(pool,body.username,body.password,value,body))
+        if (token === null) return send(res,200,{mustChangePassword:true})
         setCookie(res,name,token)
         return send(res,200,{ok:true})
       }
@@ -252,7 +253,8 @@ export function platform(pool, {port,key,gateway = new Gateway(pool,key)}) {
       if (workspace && (current.state !== 'ready' || current.login_generation !== current.generation)) {
         return send(res,409,{state:'reconnect'})
       }
-      if (workspace) return send(res,200,{login:current.login,pending:current.archive_pending,
+      if (workspace) return send(res,200,{login:current.login,displayName:current.display_name ?? undefined,
+        pending:current.archive_pending,
         archiveError:current.archive_error,pausing:!!current.pending_at})
       return send(res,200,current ? {login:current.login} : {login:null})
     }

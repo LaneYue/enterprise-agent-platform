@@ -2,7 +2,7 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { digest, token, validToken, validLogin, event } from '../../platform/src/shared.mjs'
+import { activationURL, digest, token, validToken, validAccount, validLogin, event } from '../../platform/src/shared.mjs'
 import { invite, setEnabled } from '../../scheduler/src/cli.mjs'
 import { setModelScope } from '../../scheduler/src/usage.mjs'
 import { configureModel, restartConfiguredWorkspace } from '../../scheduler/src/model-access.mjs'
@@ -16,7 +16,7 @@ import { manageGroups } from './groups.mjs'
 import { manageMcp } from './mcp.mjs'
 import { manageMaintenance,checkMaintenance } from './maintenance.mjs'
 import { manageProvider } from '../../scheduler/src/providers.mjs'
-import { managePeople } from './accounts.mjs'
+import { invitedLogin, managePeople } from './accounts.mjs'
 import { report } from './reports.mjs'
 
 function check(ok,status=400,message='请检查提交的内容。') {
@@ -140,16 +140,18 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
       try {await changePolicy(pool,body)} catch {throw new PublicError(400,'请核对资源上限和空闲时间，并行启动数不能大于运行上限。')}
       return send(res,200,{ok:true})
     }
-    const {login}=body
-    check(validLogin(login),400,'账号须以小写字母或数字开头，最多 32 位，可含下划线和连字符。')
+    const inviting=path==='/api/invite'
+    const login=inviting?invitedLogin(body.login):body.login
+    if(inviting)check(validLogin(login),400,'请输入 80 个字符以内的邮箱，或以小写字母或数字开头的短账号（最多 32 位，可含下划线和连字符）。')
+    else check(validAccount(login),400,'请选择员工账号。')
     check(!actions.has(login),409,'该账号的变更尚未完成。')
     actions.add(login)
     try {
-      if(path==='/api/invite') {
+      if(inviting) {
         let value
         try {value=await invite(pool,login,body.previous)}
         catch {throw new PublicError(409,'该账号已启用或邀请已变化，请在员工列表核对后重新邀请。')}
-        return send(res,200,{url:cfg.origin+'/#activate='+value+'&user='+login})
+        return send(res,200,{url:activationURL(cfg.origin,value,login)})
       }
       if(path==='/api/enabled') {
         check(typeof body.enabled==='boolean')

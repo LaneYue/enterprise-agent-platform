@@ -1,4 +1,4 @@
-import { transaction, validLogin } from '../../platform/src/shared.mjs'
+import { transaction, validAccount } from '../../platform/src/shared.mjs'
 import { HttpError } from '../../platform/src/store.mjs'
 import { groupOptions } from './groups.mjs'
 
@@ -14,7 +14,7 @@ function departmentName(value) {
 }
 
 export async function setDepartment(pool,{login,department,previous,previousIdentity=null,departmentIdentity=null}) {
-  check(validLogin(login),'请选择员工账号。')
+  check(validAccount(login),'请选择员工账号。')
   const name=departmentName(department)
   const stale='所属部门或目标部门已变化，请刷新后重新核对。'
   return transaction(pool,async db=>{
@@ -122,7 +122,7 @@ export async function review(pool,{id,decision,audience}) {
         scope=[]
         source='部门 · '+department
       } else if (audience!=='all') {
-        check(Array.isArray(audience) && audience.length && audience.every(validLogin),'请选择可使用此版本的员工。')
+        check(Array.isArray(audience) && audience.length && audience.every(validAccount),'请选择可使用此版本的员工。')
         const {rows}=await db.query('SELECT id FROM employees WHERE login=ANY($1::text[]) AND enabled FOR SHARE',[audience])
         check(rows.length===audience.length,'可用账号已变化，请重新选择。',409)
         scope=rows.map(r=>r.id)
