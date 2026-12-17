@@ -165,7 +165,9 @@ export class RuntimeHost {
       const port=await relayPort(this.cfg)
       if(!port)throw problem('account_check')
       const image = await createPersonal(spec,currentImage,args=>docker([
-        ...args.slice(0,-1),'-e','WORKTHINK_RELAY_PORT='+port,args.at(-1)]))
+        ...args.slice(0,-1),'-e','WORKTHINK_RELAY_PORT='+port,
+        '-e','WORKTHINK_CONNECTOR_OWNER='+row.login,
+        '-e','WORKTHINK_OAUTH_ORIGIN=http://w-'+row.id+'.localhost:'+this.cfg.port,args.at(-1)]))
       container = await inspect('container', spec.name)
       verifyContainer(container, spec)
       if (container.Image !== image) throw problem('image_changed')
@@ -209,6 +211,7 @@ export class RuntimeHost {
     const data = {
       official:await officialAccess(this.cfg,row),
       intake:{host:this.cfg.project+'-gateway-1',id:row.id,generation:row.generation,
+        bridge:current.NetworkSettings.Networks[spec.network].Gateway,
         models:{access:workspaceModelAccess(this.cfg,row),port:await relayPort(this.cfg)},
         key:derive(this.cfg.userKey,'ingest',row.id+':'+row.generation)},
       first, employee:{username:row.login, password:internalPassword(this.cfg.userKey,row)},

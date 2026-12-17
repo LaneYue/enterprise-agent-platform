@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createServer } from 'node:net'
@@ -67,6 +67,97 @@ test('only the dedicated container entrypoint opts into the personal preset', as
   assert.throws(() => webArgs({ ...personal, host:'0.0.0.0' }))
   assert.throws(() => checkComposition(baseline.entries, personal), /执行配置/)
   assert.deepEqual(await composition(local, profile), baseline)
+})
+
+test('only managed employees get Apps and its selection survives a restart without changing the legacy Web manifest',async t=>{
+  const local=testHome(t)
+  initProfile(local)
+  const original=checkProfile(local)
+  const originalFile=join(original,'package.json')
+  const originalText=readFileSync(originalFile,'utf8')
+  const managed={...local,personal:true,host:'172.18.0.2',managedApps:true}
+  mkdirSync(join(original,'workthink-apps')) // Interrupted first start
+  initProfile(managed)
+  const apps=runtimeDirectory(managed)
+  assert.notEqual(apps,original)
+  const file=join(apps,'package.json')
+  const config=JSON.parse(readFileSync(file,'utf8'))
+  const names=config.dsh.profile.bundles
+  names.push('@deepseek-ai/dsh-notion')
+  writeFileSync(file,JSON.stringify(config))
+  initProfile(managed)
+  const profile=await resolvedWebProfile(managed)
+  assert.equal(profile.dir,apps)
+  assert.equal(profile.patchPath,join(original,'cordis.patch.yml'))
+  const plan=await composition(managed,profile)
+  checkComposition(plan.entries,managed)
+  assert(plan.entries.some(e=>e.id==='notion'))
+  assert(plan.entries.some(e=>e.id==='client-ui-connectors'))
+  assert.equal(readFileSync(originalFile,'utf8'),originalText)
+  assert.equal(runtimeDirectory(local),original)
+  const web=await composition(local,await resolvedWebProfile(local))
+  assert(!web.entries.some(e=>e.id==='client-ui-connectors'||e.id==='notion'))
+  for(const invalid of ['@deepseek-ai/dsh-notion','other-plugin']){
+    names.push(invalid)
+    writeFileSync(file,JSON.stringify(config))
+    assert.throws(()=>runtimeDirectory(managed),/个人应用列表/)
+    names.pop()
+  }
+})
+
+test('only managed startup disables preview commands in the editable profile, once', async t => {
+  const local = testHome(t)
+  const managed = { ...local, personal: true, host: '172.18.0.2', managedApps: true }
+  initProfile(managed)
+  const original = [
+    '- insert:', '    - id: mcp-server-legacy', "      name: '@deepseek-ai/dsh-mcp-manager/server'",
+    '      config:', '        serverName: legacy', '        transport: stdio', '        command: synthetic-command',
+    '        env: { TOKEN: "${credential:MCP_LEGACY_TOKEN}" }',
+    '# Preserve other settings', '- id: ui-chat', '  disabled: !!js false', '',
+  ].join('\n')
+  writeFileSync(join(checkProfile(managed), 'cordis.patch.yml'), original)
+  const profile = await resolvedWebProfile(managed)
+  const plan = await composition(managed, profile)
+  assert.equal(plan.entries.find(row => row.id === 'mcp-server-legacy').disabled, true)
+  assert.doesNotMatch(plan.display ?? '', /mcp-server-legacy|synthetic-command|MCP_LEGACY_TOKEN/)
+  assert.equal(readFileSync(profile.patchPath, 'utf8'), original)
+  const shared = await composition(local, await resolvedWebProfile(local))
+  assert(!shared.entries.find(row => row.id === 'mcp-server-legacy').disabled)
+  const paths = startupPatches(profile, plan)
+  const migrated = readFileSync(profile.patchPath, 'utf8')
+  assert.match(migrated, /# Preserve other settings/)
+  const backups = () => readdirSync(dirname(profile.patchPath)).filter(name => name.endsWith('.before-remote-mcp'))
+  assert.equal(backups().length, 1)
+  assert.equal(readFileSync(join(dirname(profile.patchPath), backups()[0]), 'utf8'), original)
+  const reloaded = await resolvedWebProfile(managed)
+  assert.deepEqual(reloaded.patches, profile.patches)
+  assert.deepEqual(reloaded.patches.at(-1), { id: 'mcp-server-legacy', disabled: true })
+  const ctx = { ...reloaded, home: managed.home, overlayPaths: paths, installAnchor }
+  const entries = composeEntries([readProfilePatches('dsh', ctx, reloaded)])
+  assert.deepEqual(entries, plan.entries)
+  const again = await composition(managed, reloaded)
+  startupPatches(reloaded, again)
+  assert.equal(readFileSync(profile.patchPath, 'utf8'), migrated)
+  assert.equal(backups().length, 1)
+})
+
+test('managed startup refuses a concurrent personal edit before replacing a legacy profile', async t => {
+  const managed = { ...testHome(t), personal: true, managedApps: true, host: '172.18.0.2' }
+  initProfile(managed)
+  const file = join(checkProfile(managed), 'cordis.patch.yml')
+  const input = `- insert:
+    - id: mcp-server-test
+      name: '@deepseek-ai/dsh-mcp-manager/server'
+      config: { serverName: test, transport: stdio, command: synthetic }
+`
+  writeFileSync(file, input)
+  const profile = await resolvedWebProfile(managed)
+  const plan = await composition(managed, profile)
+  const edit = input.replace('synthetic', 'edited')
+  writeFileSync(file, edit)
+  assert.throws(() => startupPatches(profile, plan), /无法安全停用/)
+  assert.equal(readFileSync(file, 'utf8'), edit)
+  assert(!readdirSync(dirname(file)).some(name => name.endsWith('.tmp')))
 })
 
 test('reruns preserve settings, and refuse a mismatched profile', t => {

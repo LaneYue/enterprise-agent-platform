@@ -59,6 +59,12 @@ export async function exerciseOffice(a, b, id, other, screenshot) {
     await page.getByText(docText,{exact:true}).first().click()
     await page.keyboard.press('End')
     await page.keyboard.type(' PILOT-A-EDIT',{delay:35})
+    // Switching the global main panel must not discard an unsaved editor.
+    await page.getByRole('button',{name:'应用',exact:true}).click()
+    await page.getByRole('button',{name:'添加 MCP 服务器',exact:true}).waitFor()
+    await page.getByText('新会话',{exact:true}).last().click()
+    await page.getByRole('textbox',{name:/SuperDoc body/}).waitFor()
+    assert((await page.locator('body').innerText()).includes('PILOT-A-EDIT'))
     await page.getByRole('button',{name:'保存',exact:true}).click()
     await until(()=>checkSaved(id),'DOCX edits did not reach the personal volume',12000)
     await screenshot(page,'word')

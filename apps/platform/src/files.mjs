@@ -91,13 +91,20 @@ async function read(req,limit) {
 
 // This listener has no published host port. Each managed instance knows
 // only its own short-lived upload capability, rotated at every wake.
-export function internalServer(pool,key) {
+export function internalServer(pool,key,gateway) {
   let writes=0
   return createServer(async (req,res)=>{
     try {
       check(req.method==='POST' && !req.headers.origin,403)
-      const path=/^\/internal\/([0-9a-f-]{36})\/([0-9]{1,9})\/(pulse|snapshot|catalog|skill|mcp)$/.exec(req.url)
+      const path=/^\/internal\/([0-9a-f-]{36})\/([0-9]{1,9})\/(pulse|snapshot|catalog|skill|mcp|connector-session)$/.exec(req.url)
       check(path && req.headers.authorization==='Bearer '+derive(key,'ingest',path[1]+':'+path[2]),403)
+      if (path[3]==='connector-session') {
+        const tokenHash=(await read(req,64)).toString('utf8')
+        const route={id:path[1],generation:Number(path[2]),address:req.socket.remoteAddress}
+        check(await gateway?.connectorSession(route,tokenHash),403)
+        res.writeHead(204,{'cache-control':'no-store'}).end()
+        return
+      }
       const {rows:[row]}=await pool.query(`SELECT w.id,w.owner_id,w.generation FROM workspaces w
         JOIN employees e ON e.id=w.owner_id WHERE w.id=$1 AND w.generation=$2 AND e.enabled
         AND w.state='ready' AND w.address=$3::inet`,[path[1],path[2],req.socket.remoteAddress])

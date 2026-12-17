@@ -13,7 +13,8 @@ if (process.platform !== 'linux' || !existsSync('/.dockerenv') || process.getuid
 }
 const addresses = Object.values(networkInterfaces()).flat().filter(n => !n.internal && n.family === 'IPv4')
 if (addresses.length !== 1) throw new Error('个人容器需要一个独立的 IPv4 网络。')
-const config = { ...settings(), personal: true, host: addresses[0].address }
+const config = { ...settings(), personal: true, host: addresses[0].address,
+  managedApps:process.env.WORKTHINK_MANAGED==='1' && !!process.env.WORKTHINK_CONNECTOR_OWNER }
 initProfile(config)
 // Only hot-reloadable images use this overlay. Strip the legacy static
 // section from a temporary copy, including the high-precedence default:

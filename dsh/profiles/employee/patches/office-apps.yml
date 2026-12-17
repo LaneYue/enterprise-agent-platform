@@ -1,0 +1,7 @@
+# Only loaded after office-native.yml for a gateway-managed, single-owner
+# workspace. The managed client limits this panel to the Connectors tab.
+- id: ui-plugin-manager
+  disabled: false
+- insert:
+    - id: client-ui-connectors
+      name: '@deepseek-ai/dsh-client-ui-connectors'
