@@ -100,6 +100,64 @@ async function remoteOnly(page) {
   }
 }
 
+const legacy='legacy-preview'
+
+async function legacyProfile(container,seed) {
+  const script=[
+    "import assert from 'node:assert/strict'",
+    "import { writeFileSync } from 'node:fs'",
+    "import { join } from 'node:path'",
+    "import { stringify } from 'yaml'",
+    "import { resolvedWebProfile,settings } from './dsh/scripts/runtime.mjs'",
+    "const options={...settings(),personal:true,managedApps:true}",
+    "const profile=await resolvedWebProfile(options)",
+    "assert.equal(profile.patchPath,join(options.home,'profiles/web/cordis.patch.yml'))",
+    "const id='mcp-server-legacy-preview'",
+    "const insert=(profile.patches??[]).flatMap(patch=>patch.insert??[]).filter(row=>row.id===id)",
+    "const switches=(profile.patches??[]).filter(row=>row.id===id)",
+    seed ?
+      "assert.deepEqual(profile.patches,[]); writeFileSync(profile.patchPath,stringify([{insert:[{id,name:'@deepseek-ai/dsh-mcp-manager/server',config:{serverName:'legacy-preview',transport:'stdio',command:'/nonexistent/workthink-qa-preview'}}]}]))" :
+      "assert.equal(insert.length,1); assert.equal(insert[0].config.transport,'stdio'); assert.deepEqual(switches,[{id,disabled:true}])",
+  ].join('\n')
+  await docker(['exec','-i',container,'node','--input-type=module'],{input:script})
+}
+
+async function legacyMigration(page,origin) {
+  const settings=legacy+' 的设置'
+  const enabled=toggle(page,'启用 '+legacy)
+  assert.equal(await enabled.getAttribute('aria-checked'),'false')
+  await click(page,settings)
+  await remoteOnly(page)
+  await page.getByPlaceholder('https://').fill(origin+'/mcp')
+  await text(page,'Bearer 令牌').click()
+  await page.getByLabel('令牌',{exact:true}).fill('synthetic-test-token')
+  await click(page,'保存')
+  if(await enabled.getAttribute('aria-checked')==='false') await enabled.click()
+  await until(async()=>await enabled.getAttribute('aria-checked')==='true','Converted legacy MCP did not enable')
+  await click(page,settings)
+  await click(page,'测试连接')
+  await visible(page,'连接成功，共 1 个工具')
+  await back(page)
+  await remove(page,legacy)
+  await server(page,legacy,origin)
+  assert.equal(await enabled.getAttribute('aria-checked'),'true')
+  await remove(page,legacy)
+  console.log('Disabled preview command migrated to a URL and worked immediately after a same-name recreation')
+}
+
+async function dockerHostAddresses(container) {
+  const script=[
+    "import { lookup } from 'node:dns/promises'",
+    "const names=['host.docker.internal','gateway.docker.internal']",
+    "for(const name of names){",
+    "  try { for(const {address} of await lookup(name,{all:true}))console.log(address) }",
+    "  catch(error) { if(!['ENOTFOUND','EAI_NONAME'].includes(error.code))throw error }",
+    "}",
+  ].join('\n')
+  return (await docker(['exec','-i',container,'node','--input-type=module'],{input:script}))
+    .split(/\r?\n/).filter(Boolean)
+}
+
 async function refusedDrafts(page,origin,blockedAddresses,id) {
   const draft={name:'agenda',transport:'streamable-http',url:origin+'/mcp',
     command:'',args:[],cwd:'',env:[],headers:[],auth:'none',token:'',clientId:'',scope:''}
@@ -108,7 +166,10 @@ async function refusedDrafts(page,origin,blockedAddresses,id) {
     [{url:origin+'/mcp?access_token=synthetic'},/地址/],
     [{headers:[{key:'Authorization',value:'synthetic',secret:false}]},/作为密钥/],
     [{name:'workthink-test'},/保留名称/],
-    ...blockedAddresses.map(address=>[{url:'http://'+address+':18494/mcp'},/平台或系统保留范围/]),
+    ...blockedAddresses.map(address=>[
+      {url:'https://'+(address.includes(':')?'['+address+']':address)+':18494/mcp'},
+      /平台或系统保留范围/,
+    ]),
   ]) {
     const result=await page.evaluate(async args=>{
       const method='connectors/saveServer'
@@ -243,9 +304,11 @@ await withLab(async lab=>{
     const user=await employee(browser,lab,'apps-a')
     const initial=await lab.row(user.name)
     await installAdapter(lab,initial,'apps')
+    await legacyProfile(initial.container_id,true)
     await restartConfiguredWorkspace(lab.cfg,lab.pool,initial)
     const active=await lab.row(user.name)
     const cid=active.container_id
+    await legacyProfile(cid,false)
     const code=await readFile(new URL('./apps-minutes.py',import.meta.url),'utf8')
     const network=resources(lab.cfg.project,active).network
     const worker=await inspect('container',cid)
@@ -253,6 +316,7 @@ await withLab(async lab=>{
     const blockedAddresses=[worker.NetworkSettings.Networks[network].Gateway,
       gateway.NetworkSettings.Networks[network].IPAddress]
     assert(blockedAddresses.every(Boolean))
+    blockedAddresses.push(...await dockerHostAddresses(cid))
     // Share only networking so the scheduler still sees just its own
     // endpoints. The fixture uses a separate filesystem and PID namespace.
     const startMock=async container=>{
@@ -265,8 +329,10 @@ await withLab(async lab=>{
     page=await user.open()
     await list(page)
     await shot(page,'apps')
+    await refusedDrafts(page,origin,[...new Set(blockedAddresses)])
+    await legacyMigration(page,origin)
+    if(process.env.WORKTHINK_APPS_FOCUS==='legacy') return
     await official(page)
-    await refusedDrafts(page,origin,blockedAddresses)
     await server(page,'agenda',origin)
     await refusedDrafts(page,origin,blockedAddresses,'mcp-server-agenda')
     await server(page,'lookup',origin)

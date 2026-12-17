@@ -27,6 +27,30 @@ export function createConnectorSessionCheck(readIntake, request = fetch) {
   }
 }
 
+// Docker Desktop's host mappings need not match either workspace gateway.
+// Native Linux may omit them. Other resolver errors cannot establish safety.
+export function createConnectorNetwork(readIntake, lookup) {
+  const addresses = async name => (await lookup(name, { all: true })).map(row => row.address)
+  async function dockerAddresses(name) {
+    try {
+      return await addresses(name)
+    } catch (error) {
+      if (error.code === 'ENOTFOUND' || error.code === 'EAI_NONAME') return []
+      throw error
+    }
+  }
+  return async hostname => {
+    const { host, bridge } = JSON.parse(await readIntake())
+    if (!bridge || !host) throw Error('missing workspace network')
+    const [gateway, desktop, router, targets] = await Promise.all([
+      addresses(host), dockerAddresses('host.docker.internal'),
+      dockerAddresses('gateway.docker.internal'), addresses(hostname),
+    ])
+    if (!gateway.length) throw Error('missing workspace gateway')
+    return { blocked: [bridge, ...gateway, ...desktop, ...router], targets }
+  }
+}
+
 export function createPersonalConnectors(managed, owner, readRows, relayPort, network) {
   const enabled = managed === '1' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(owner ?? '')
   const packageName = name => '@deepseek-ai/dsh-' + name
@@ -92,9 +116,12 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort, ne
   const protectedAddress = '此地址或端口属于平台或系统保留范围，请更换 MCP 服务地址。'
   const invalidAddress = '请输入有效的远程服务地址，公网请用 https://，公司内网可用 http://。'
   const privateV4 = /^(?:10\.\d+|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d+\.\d+$/
-  // URL canonicalizes abbreviated IPv4 and compresses IPv6, including mapped IPv4.
+  // DNS may return dotted mapped IPv4. Use the same canonical IPv6 form
+  // for resolver answers, blocked peers and addresses from a URL.
   function address(host) {
-    const ip = host.replace(/^\[|\]$|\.$/g, '').toLowerCase()
+    const bare = host.replace(/^\[|\]$|\.$/g, '').toLowerCase()
+    if (!bare.includes(':')) return bare
+    const ip = new URL('http://[' + bare + ']').hostname.slice(1, -1)
     const mapped = /^::ffff:([a-f\d]+):([a-f\d]+)$/.exec(ip)
     if (!mapped) return ip
     return mapped.slice(1).flatMap(hex => [parseInt(hex, 16) >> 8, parseInt(hex, 16) & 255]).join('.')
@@ -126,7 +153,8 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort, ne
     const host = address(new URL(input).hostname)
     try {
       const { blocked, targets } = await network(host)
-      if (!targets.length || targets.map(address).some(ip => sensitive(ip) || blocked.includes(ip))) return protectedAddress
+      const restricted = new Set(blocked.map(address))
+      if (!targets.length || targets.map(address).some(ip => sensitive(ip) || restricted.has(ip))) return protectedAddress
     } catch {
       return '无法解析服务地址，请检查地址和网络连接后重试。'
     }

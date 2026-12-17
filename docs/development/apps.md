@@ -23,7 +23,8 @@
 
 - 仅在平台托管的个人工作区启用[应用组合](../../dsh/profiles/employee/patches/office-apps.yml)。[界面适配](../../dsh/patches/employee-apps.mjs)复用 DSH 的 `sidebar.panellist`、`main`、`plugins.tab` 和账号组件。应用列表与配置使用上游原生流程，普通员工不能经此入口安装任意插件、扫描个人配置文件或访问通用插件管理。
 - [登录适配](../../dsh/patches/personal-connectors.mjs)核对容器绑定的员工身份、允许操作的应用、个人 MCP 行和账号。通过内部接口提交当前 DSH 会话的摘要，[网关](../../apps/platform/src/gateway.mjs)复查平台登录、工作区地址和运行代次。查询失败时拒绝操作，原版 3080 与单人 Compose 不增加这些权限。
-- 保存个人 MCP 时，服务端检查地址和解析结果，拒绝平台网关及其工作区网桥地址、宿主映射、链路本地地址、工作台和网关端口（3080、3090、3091）以及当前模型中继端口。平台会话、接口权限和配置归属仍由登录层核对。表单错误返回 `connectors/refused` 和中文修正建议，不回显输入的凭据。未标记的本地 CLI 和 SDK 调用沿用 DSH 原有规则。
+- 保存、启用、探测个人 MCP 或发起个人 OAuth 时，服务端核对服务地址和 DNS 返回的全部地址。工作区网桥、平台网关、Docker 宿主映射（含 `host.docker.internal` 和 `gateway.docker.internal` 解析出的 IP）、链路本地地址、工作台和网关端口（3080、3090、3091）及模型中继端口均不可用。IPv4 和映射到 IPv6 的同一地址按同一个目标检查。原生 Linux 没有 Docker Desktop 专用域名时仍可配置服务。解析异常时请检查网络后重试。
+- 平台会话、接口权限和配置归属仍由登录层核对。表单错误返回 `connectors/refused` 和中文修正建议，不回显输入的凭据。未标记的本地 CLI 和 SDK 沿用 DSH 原有规则。以上地址校验发生在配置和管理操作时，无法保证后续实际建连时 DNS 结果不变，也不覆盖所有 HTTP 跳转。
 - [OAuth 回调](../../dsh/patches/oauth-callback.mjs)使用调度器传入的个人工作区地址。跨站返回后先清除地址栏参数，再通过同源请求检查平台会话。DSH 核对一次性状态和 PKCE。取消时仍将结果交给 DSH 清理状态，页面提示授权未完成。刷新后只显示返回应用页的说明，不会重复授权。第三方是否接受本机 `*.localhost` 回调需要逐家实测。
 - 应用启用清单保存在个人卷 `$DSH_HOME/profiles/web/workthink-apps/package.json`，原有 Web 清单不变。个人 MCP 配置仍使用 DSH 的 Web 配置层。个人授权可能由 DSH 或对应 CLI 保存在个人卷，按敏感资料保护该卷与备份。企业服务的长期凭据仍留在平台端。独立恢复后先检查外部授权和定时计划，避免误用复制的个人授权。
 
@@ -37,6 +38,18 @@
 | `npm run test:platform:web` | Word 编辑、应用页面往返、工作区恢复、员工退出与账号切换 |
 | `npm run test:platform:mcp` | 原有企业只读服务、撤权、定时唤醒与审计 |
 
+只复查远程地址和旧配置迁移时，可在 PowerShell 中运行以下命令。第二条只启动临时测试平台，检查地址拒绝、原条目改用 URL 和同名重建。
+
+```powershell
+node --test tests/unit/personal-connectors.test.mjs tests/unit/runtime.test.mjs
+$env:WORKTHINK_APPS_FOCUS = 'legacy'
+try { node tests/e2e/platform-apps.mjs } finally { Remove-Item Env:WORKTHINK_APPS_FOCUS }
+```
+
 隔离测试使用合成材料和离线模型。原生 Notion 插件从模拟服务读取会议纪要。独立的授权用例经真实网关、dsh-login 和容器内的 DSH 验证取消、刷新、重放、重试和连接。个人 MCP 用例通过内网 HTTP 服务读取纪要，由 DSH 运行 Python，下载 Excel 后核对内容。启用时调用调度器的 `onlyRuntime` 检查容器进程。这项检查只覆盖休眠的进程条件。未使用真实个人账号，供应商实际登录、续期、撤销及 Linux 兼容性仍需专项验收。
 
-原地切换前按[升级手册](platform.md#停机备份与升级)确认无人操作、验证数据库及全部个人卷备份，保留原版本。网关、调度器和个人镜像需配套更新。托管工作区启动时会停用早期预览版保存的个人本地命令，保留原始配置。回退前按需要断开账号、停用或删除个人 MCP，尤其要核对旧命令。旧镜像可能再次加载个人卷中的原始配置。回退不会清除第三方授权，需复核账号、会话、文件和既有授权。
+原地切换前按[升级手册](platform.md#停机备份与升级)确认无人操作、验证数据库及全部个人卷备份，保留原版本。网关、调度器和个人镜像需配套更新。
+
+托管工作区启动时，若发现预览版曾在 Web 个人配置里启用本地命令，会先在同目录备份并校验 `cordis.patch.yml`，文件名以 `.before-remote-mcp` 结尾。备份含原始配置，按个人卷敏感资料保护。系统通过 DSH 可编辑的开关停用旧命令，保留命令和凭据引用。员工可以将旧条目改为远程地址后直接启用，也可以删除后用原名新建，无需重启。已停用项不会反复迁移。
+
+回退前按需要断开账号、停用或删除个人 MCP，尤其要核对旧命令。恢复迁移前的配置可能重新启用命令。回退不会清除第三方授权，需复核账号、会话、文件和既有授权。

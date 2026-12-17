@@ -6,7 +6,7 @@ import sharp from 'sharp'
 import { employeePluginManager, employeeConnectors } from '../patches/employee-apps.mjs'
 import { oauthCallback } from '../patches/oauth-callback.mjs'
 import { createOfficeInteractions, createOfficeLogin } from '../patches/office-interactions.mjs'
-import { createConnectorSessionCheck, createPersonalConnectors } from '../patches/personal-connectors.mjs'
+import { createConnectorNetwork, createConnectorSessionCheck, createPersonalConnectors } from '../patches/personal-connectors.mjs'
 
 const assets = fileURLToPath(new URL('../branding/', import.meta.url))
 const web = '@deepseek-ai/dsh-web-frontend/dist'
@@ -93,13 +93,7 @@ function loginConnectors(js) {
   js = replaceOnce(js, 'function createApiBridgeAuth(deps) {', [
     'const workthinkIntake = signal => readFile("/tmp/workthink-intake.json", {encoding:"utf8", signal});',
     'const verifyWorkthinkConnectorDigest = (' + createConnectorSessionCheck.toString().replaceAll('\r\n', '\n') + ')(workthinkIntake);',
-    'async function workthinkNetwork(hostname) {',
-    '  const {host, bridge} = JSON.parse(await workthinkIntake());',
-    '  if (!bridge) throw Error("missing workspace bridge");',
-    '  const addresses = async name => (await workthinkLookup(name, {all: true})).map(row => row.address);',
-    '  const [gateway, targets] = await Promise.all([addresses(host), addresses(hostname)]);',
-    '  return { blocked: [bridge, ...gateway], targets };',
-    '}',
+    'const workthinkNetwork = (' + createConnectorNetwork.toString().replaceAll('\r\n', '\n') + ')(workthinkIntake, workthinkLookup);',
     'function verifyWorkthinkConnectorToken(token, signal) {',
     '  return verifyWorkthinkConnectorDigest(workthinkConnectorHash("sha256").update(token).digest("hex"), signal);',
     '}',

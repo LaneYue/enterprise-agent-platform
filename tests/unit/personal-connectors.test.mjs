@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
-import { createConnectorSessionCheck, createPersonalConnectors } from '../../dsh/patches/personal-connectors.mjs'
+import { createConnectorNetwork, createConnectorSessionCheck, createPersonalConnectors } from '../../dsh/patches/personal-connectors.mjs'
 
 const own = { username: 'employee-a', isAdmin: false }
 const official = '@deepseek-ai/dsh-feishu'
@@ -27,6 +27,62 @@ const draft = {
   command: '', args: [], cwd: '', env: [], headers: [], auth: 'none', token: '', clientId: '', scope: '',
 }
 const endpoint = 'connectors/saveServer'
+
+const gatewayHost = 'wt-test-gateway-1'
+const dockerNames = ['host.docker.internal', 'gateway.docker.internal']
+const targetHost = 'example.com'
+
+function dnsSave(overrides) {
+  const responses = { [gatewayHost]: ['172.18.0.2'], [targetHost]: ['192.0.2.20'], ...overrides }
+  const network = createConnectorNetwork(async () => JSON.stringify({ host: gatewayHost, bridge: '172.18.0.1' }),
+    async (name, options) => {
+      assert.deepEqual(options, { all: true })
+      const response = responses[name]
+      if (!Array.isArray(response)) throw Object.assign(Error('fixture DNS failure'), { code: response ?? 'ENOTFOUND' })
+      return response.map(address => ({ address, family: address.includes(':') ? 6 : 4 }))
+    })
+  const policy = createPersonalConnectors('1', own.username, () => rows, '4000', network)
+  return policy.authorizeRpc(endpoint, () => ({ ok: true }), () => true, assert.fail, { draft })
+}
+
+test('Docker Desktop names contribute every resolved address to the blocked aliases', async () => {
+  const desktop = ['192.168.65.254', 'fd00::25']
+  const router = ['192.168.65.1', 'fd00::26']
+  const records = { [dockerNames[0]]: desktop, [dockerNames[1]]: router }
+  for (const address of [...desktop, ...router]) {
+    const result = await dnsSave({ ...records, [targetHost]: ['192.0.2.20', address] })
+    assert.equal(result.error?.code, 'connectors/refused', address)
+  }
+  assert.deepEqual(await dnsSave(records), { ok: true })
+})
+
+test('missing optional Docker DNS records are allowed while required and unexpected failures refuse saves', async () => {
+  for (const missing of ['ENOTFOUND', 'EAI_NONAME']) {
+    assert.deepEqual(await dnsSave({ [dockerNames[0]]: missing, [dockerNames[1]]: missing }), { ok: true })
+    for (const name of [gatewayHost, targetHost]) {
+      assert.equal((await dnsSave({ [name]: missing })).error?.code, 'connectors/refused', name)
+    }
+  }
+  for (const name of [...dockerNames, gatewayHost, targetHost]) {
+    assert.equal((await dnsSave({ [name]: 'EAI_AGAIN' })).error?.code, 'connectors/refused', name)
+  }
+  for (const name of [gatewayHost, targetHost]) {
+    assert.equal((await dnsSave({ [name]: [] })).error?.code, 'connectors/refused', name)
+  }
+})
+
+test('DNS answers normalize mapped addresses on both sides and reject link-local and zero targets', async () => {
+  for (const mapped of ['::ffff:172.18.0.2', '::ffff:ac12:2']) {
+    const targetMapped = await dnsSave({ [targetHost]: [mapped] })
+    const blockedMapped = await dnsSave({ [gatewayHost]: [mapped], [targetHost]: ['172.18.0.2'] })
+    assert.equal(targetMapped.error?.code, 'connectors/refused', mapped)
+    assert.equal(blockedMapped.error?.code, 'connectors/refused', mapped)
+  }
+  for (const address of ['169.254.0.2', 'fe80:0:0:0:0:0:0:2', '0.0.0.0', '0:0:0:0:0:0:0:0',
+    '::ffff:169.254.0.2', '::ffff:a9fe:2', '::ffff:0.0.0.0', '::ffff:0:0']) {
+    assert.equal((await dnsSave({ [targetHost]: [address] })).error?.code, 'connectors/refused', address)
+  }
+})
 
 test('only the designated managed employee can reach the connector RPCs', () => {
   assert.equal(access().accepts('connectors/saveServer', own), true)

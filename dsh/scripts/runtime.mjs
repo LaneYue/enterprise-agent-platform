@@ -1,4 +1,4 @@
-import { mkdirSync, existsSync, lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync, renameSync } from 'node:fs'
+import { mkdirSync, existsSync, lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync, renameSync, rmSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { createServer, isIPv4 } from 'node:net'
 import { basename, isAbsolute, join, resolve } from 'node:path'
@@ -6,6 +6,8 @@ import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { stringifyEntryYaml } from '@deepseek-ai/cordis-plugin-include'
+import { loadOptionalPatches } from '@deepseek-ai/dsh-app-boot'
+import { parseDocument } from 'yaml'
 import { CREDENTIALS_FILENAME, parseCredentialsDocument } from '@deepseek-ai/dsh-credentials-local'
 import { prepareBrand } from './branding.mjs'
 
@@ -228,6 +230,9 @@ function displayOverrides(entries, patches) {
   })
 }
 
+const legacyCommand = row => row.name === '@deepseek-ai/dsh-mcp-manager/server' &&
+  row.config?.transport === 'stdio' && row.id === 'mcp-server-' + row.config.serverName && row.disabled !== true
+
 export async function composition(options, profile) {
   const { composeEntries, loadOverlayPatches, readProfilePatches } = await import('@deepseek-ai/dsh-app-boot')
   const files = patchFiles(options)
@@ -239,32 +244,63 @@ export async function composition(options, profile) {
     telemetryDisabledEnv: process.env.DSH_TELEMETRY_DISABLED,
   }
   try {
-    const base = readProfilePatches('dsh', context, profile)
+    // A launch overlay would keep the same id disabled even after the user
+    // replaces a command with a URL. Model the native editable switch instead.
+    const switches = useApps(options) ? composeEntries([profile.patches ?? []])
+      .filter(legacyCommand).map(({ id }) => ({ id, disabled: true })) : []
+    const effective = switches.length ? { ...profile, patches: [...profile.patches, ...switches] } : profile
+    const base = readProfilePatches('dsh', context, effective)
     const defaults = composeEntries([base])
     if (!display.length) return { entries: defaults, files }
     const patches = display.flatMap(file => loadOverlayPatches('dsh', file))
     const merged = displayOverrides(defaults, patches)
-    // The earlier Apps preview could save a local command. Do not start it
-    // on wake, or copy its arguments/secrets into the generated overlay.
+    // Keep the launch guard only for entries outside the editable profile.
     if (useApps(options)) {
-      for (const row of defaults) {
-        if (row.name === '@deepseek-ai/dsh-mcp-manager/server' && row.config?.transport === 'stdio' &&
-            row.id === 'mcp-server-' + row.config.serverName) merged.push({ id: row.id, disabled: true })
-      }
+      for (const row of defaults.filter(legacyCommand)) merged.push({ id: row.id, disabled: true })
     }
     const entries = composeEntries([base, merged])
-    if (isDeepStrictEqual(merged, patches)) return { entries, files }
+    if (isDeepStrictEqual(merged, patches)) return { entries, files, switches }
     // Only the three display rows can carry inherited fields.
-    return { entries, files: baseFiles, display: stringifyEntryYaml(merged) }
+    return { entries, files: baseFiles, display: stringifyEntryYaml(merged), switches }
   } catch {
     // A parser error can quote personal settings.
     throw new Error('DSH 配置合并失败。请核对配置格式与显示偏好。')
   }
 }
 
-// Only startup may write the combined display layer. The compatibility
-// profile lives beside the original Web directory and is owned by workthink.
+// Like DSH's plugin manager, append a separate {id, disabled} override. Both
+// its editor and a later remove can then change it without a workspace restart.
+function disableLegacyCommands(profile, switches) {
+  const file = profile.patchPath
+  try {
+    if (!lstatSync(file).isFile()) throw Error()
+    const before = read(file)
+    const document = parseDocument(before, {
+      customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: value => value }],
+    })
+    if (document.errors.length) throw document.errors[0]
+    for (const row of switches) document.add(row)
+    const expected = [...profile.patches, ...switches]
+    const backup = file + '.' + randomUUID() + '.before-remote-mcp'
+    const tmp = file + '.' + randomUUID() + '.tmp'
+    writeFileSync(tmp, String(document), { flag: 'wx', mode: 0o600 })
+    try {
+      if (!isDeepStrictEqual(loadOptionalPatches('dsh', tmp), expected)) throw Error()
+      writeFileSync(backup, before, { flag: 'wx', mode: 0o600 })
+      if (read(backup) !== before || read(file) !== before) throw Error()
+      renameSync(tmp, file)
+    } finally {
+      rmSync(tmp, { force: true })
+    }
+    profile.patches = expected
+  } catch {
+    throw new Error('无法安全停用旧版个人 MCP 命令，已停止启动。请检查个人配置文件。')
+  }
+}
+
+// Only startup writes the editable switch and the combined display layer.
 export function startupPatches(profile, plan) {
+  if (plan.switches?.length) disableLegacyCommands(profile, plan.switches)
   if (!plan.display) return plan.files
   const file = join(profile.dir, 'workthink-display.generated.yml')
   const marker = '# workthink display preferences (generated)\n'

@@ -21,6 +21,7 @@
     "@workthink/office-ui": "0.1.0",
     "dsh-better-sidebar": "0.34.1",
     "dsh-sidebar-superdoc-docx": "0.1.0",
-    "sharp": "0.35.5"
+    "sharp": "0.35.5",
+    "yaml": "2.9.1"
   }
 }
