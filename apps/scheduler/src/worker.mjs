@@ -74,7 +74,7 @@ export async function reconcile(pool, host) {
   const {rows} = await pool.query(`SELECT w.*,e.enabled FROM workspaces w JOIN employees e ON e.id=w.owner_id
     WHERE w.state='ready' OR (w.state='failed' AND w.failure IN ('runtime_check','disabled'))`)
   for (const row of rows) {
-    const spec = resources(host.cfg.project, row)
+    const spec = resources(host.cfg.project, row, host.cfg.relayBridge)
     const disabling=!row.enabled || row.failure==='disabled'
     let state='stopped', address=null, failure=null
     try {

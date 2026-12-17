@@ -14,14 +14,14 @@ export function problem(code) {
   return Object.assign(new Error(code), {code})
 }
 
-export function resources(project, row) {
+export function resources(project, row, relayBridge) {
   if (!/^wt-[a-z][a-z0-9-]{0,20}$/.test(project) ||
       ![row.id, row.owner_id, row.volume_id].every(id => uuid.test(id))) throw problem('invalid_identity')
   return {
     name:project + '-agent-' + row.id,
     network:project + '-net-' + row.id,
     volume:project + '-home-' + row.volume_id,
-    labels:{project, owner:row.owner_id, workspace:row.id, volume:row.volume_id},
+    labels:{project, owner:row.owner_id, workspace:row.id, volume:row.volume_id}, relayBridge,
   }
 }
 
@@ -54,12 +54,14 @@ export function verifyContainer(container, spec) {
       !host.SecurityOpt?.some(value => ['no-new-privileges:true','no-new-privileges'].includes(value)) ||
       Object.keys(host.PortBindings ?? {}).length || host.NetworkMode !== spec.network ||
       Object.keys(container.NetworkSettings.Networks).some(n => n !== spec.network) ||
+      (spec.relayBridge && !(host.ExtraHosts ?? []).includes('host.docker.internal:' + spec.relayBridge)) ||
       container.Config.User !== 'workthink') throw problem('container_mismatch')
 }
 
-export function createArgs(spec, image) {
+export function createArgs(spec, image, relayBridge) {
   if (!/^sha256:[a-f0-9]{64}$/.test(image)) throw problem('invalid_image')
   return ['create', '--pull=never', '--name', spec.name, ...flags(spec), '--network', spec.network,
+    ...(relayBridge?['--add-host','host.docker.internal:'+relayBridge]:[]),
     '--init', '--user', 'workthink', '--read-only', '--cap-drop', 'ALL',
     '--security-opt', 'no-new-privileges:true', '--memory', '2g', '--cpus', '2', '--pids-limit', '512',
     '--tmpfs', '/tmp:mode=1777', '--tmpfs', '/var/tmp:mode=1777',
@@ -76,16 +78,16 @@ async function currentImage() {
 
 // The local tag can move during a build. Pin each create, not the lifetime
 // of the scheduler. Retry only if Docker no longer has that exact image.
-export async function createPersonal(spec, resolveImage=currentImage, run=docker) {
+export async function createPersonal(spec, resolveImage=currentImage, run=docker, relayBridge) {
   const image = await resolveImage()
   try {
-    await run(createArgs(spec,image))
+    await run(createArgs(spec,image,relayBridge))
     return image
   } catch (error) {
     if (error.code !== 'not_found') throw error
     const next = await resolveImage()
     if (next === image) throw error
-    await run(createArgs(spec,next))
+    await run(createArgs(spec,next,relayBridge))
     return next
   }
 }
@@ -113,6 +115,12 @@ export class RuntimeHost {
   constructor(cfg,pool) { this.cfg = cfg; this.pool=pool }
 
   async initialize() {
+    if (this.cfg.relayBridge) {
+      // A LAN interface must never be used as the managed container endpoint.
+      const bridge=await inspect('network','bridge')
+      if (bridge?.Driver!=='bridge' || !bridge.IPAM.Config.some(net=>net.Gateway===this.cfg.relayBridge))
+        throw problem('network_config')
+    }
     this.gateway = await compose(this.cfg, ['ps', '-q', 'gateway'])
     if (!/^[a-f0-9]{12,64}$/.test(this.gateway)) throw problem('gateway_missing')
   }
@@ -152,7 +160,7 @@ export class RuntimeHost {
   }
 
   async wake(row, register) {
-    const spec = resources(this.cfg.project, row)
+    const spec = resources(this.cfg.project, row, this.cfg.relayBridge)
     await this.volume(row, spec, register)
     await this.network(spec)
     let container = await inspect('container', spec.name)
@@ -164,10 +172,13 @@ export class RuntimeHost {
     } else {
       const port=await relayPort(this.cfg)
       if(!port)throw problem('account_check')
+      const oauthOrigin = this.cfg.lanIP
+        ? this.cfg.origin + '/w-' + row.id
+        : 'http://w-' + row.id + '.localhost:' + this.cfg.port
       const image = await createPersonal(spec,currentImage,args=>docker([
         ...args.slice(0,-1),'-e','WORKTHINK_RELAY_PORT='+port,
         '-e','WORKTHINK_CONNECTOR_OWNER='+internalUsername(row),
-        '-e','WORKTHINK_OAUTH_ORIGIN=http://w-'+row.id+'.localhost:'+this.cfg.port,args.at(-1)]))
+        '-e','WORKTHINK_OAUTH_ORIGIN='+oauthOrigin,args.at(-1)]),this.cfg.relayBridge)
       container = await inspect('container', spec.name)
       verifyContainer(container, spec)
       if (container.Image !== image) throw problem('image_changed')
@@ -234,7 +245,7 @@ export class RuntimeHost {
   }
 
   async stop(row) {
-    const spec = resources(this.cfg.project, row)
+    const spec = resources(this.cfg.project, row, this.cfg.relayBridge)
     const container = await inspect('container', spec.name)
     if (container) {
       verifyContainer(container, spec)

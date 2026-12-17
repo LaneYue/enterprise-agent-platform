@@ -1,4 +1,4 @@
-// 20 simultaneously authenticated users, with bounded active containers.
+// By default, 20 simultaneously authenticated users, with bounded active containers.
 // Omitting the explicit local-dsh option uses a deterministic offline adapter.
 import assert from 'node:assert/strict'
 import { freemem } from 'node:os'
@@ -27,7 +27,8 @@ const peakRunning=Number(process.argv[3]||6)
 assert(Number.isInteger(peakRunning) && peakRunning>=3 && peakRunning<=20)
 const path=output+(live?'/load-live':'/load-offline')+'-'+peakRunning
 await mkdir(output,{recursive:true})
-const count=20
+const count=Number(process.argv[4]??20)
+assert(Number.isInteger(count) && count>=peakRunning && count<=20)
 const prompt='这是一项月报验收。请在当前工作目录用 Bash 直接运行已安装的 wt-report 命令。它无需参数，自动读取本次上传的数据.xlsx、计算金额并核验三个文件。请使用一次 present 同时交付当前工作区的 月报.xlsx、月报.docx 和 月报.pptx，在回复里报出合计。工具成功时不要再生成文件，不访问其他资料。'
 const report=readFileSync(new URL('./load-report.py',import.meta.url),'utf8').replaceAll('\r\n','\n')
 const fake=readFileSync(new URL('./load-adapter.mjs',import.meta.url),'utf8')
@@ -85,6 +86,7 @@ function memoryMiB(value) {
 async function sample(lab,stats) {
   const {rows}=await lab.pool.query("SELECT state,count(*)::int AS n FROM workspaces GROUP BY state")
   const state=Object.fromEntries(rows.map(r=>[r.state,r.n]))
+  if (state.ready===peakRunning && state.queued>0) stats.queuedAtCapacity=true
   stats.peakReady=Math.max(stats.peakReady,state.ready||0)
   stats.peakQueue=Math.max(stats.peakQueue,state.queued||0)
   stats.peakStarting=Math.max(stats.peakStarting,state.starting||0)
@@ -231,7 +233,7 @@ await withLab(async lab=>{
     assert.equal(new Set(people.map(p=>p.marker)).size,count)
     const subnets=new Set()
     for(const person of people){
-      const spec=resources(lab.cfg.project,await lab.row(person.name))
+      const spec=resources(lab.cfg.project,await lab.row(person.name),lab.cfg.relayBridge)
       const network=await inspect('network',spec.network)
       requireLabels(network.Labels,spec)
       assert.equal(network.Driver,'bridge')
@@ -272,6 +274,10 @@ await withLab(async lab=>{
     const failure=results.find(r=>r.status==='rejected')
     if(failure) throw failure.reason
     assert.equal(stats.completed,count)
+    if (count===peakRunning+1) {
+      assert.equal(stats.peakReady,peakRunning)
+      assert(stats.queuedAtCapacity)
+    }
     assert(stats.peakReady<=peakRunning && stats.peakStarting<=3 && stats.peakMiB>0 && stats.stopped>=count-peakRunning)
   } finally {clearInterval(timer);await sampling;await browser.close()}
 },{beforeUp:live?reserveRelayPort:undefined})

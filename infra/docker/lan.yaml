@@ -1,0 +1,9 @@
+# Only the employee TLS listener is published on the selected LAN interface.
+services:
+  gateway:
+    environment:
+      WT_LAN_IP: ${WT_LAN_IP:?}
+    ports: ["${WT_LAN_IP}:${WT_PORT}:3092"]
+    volumes:
+      - "${WT_STATE}/lan.crt:/run/workthink/lan.crt:ro"
+      - "${WT_STATE}/lan.key:/run/workthink/lan.key:ro"

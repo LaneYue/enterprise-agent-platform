@@ -11,7 +11,7 @@ import { availableModels } from '../../apps/platform/src/model-grants.mjs'
 import { migrate } from '../../apps/scheduler/src/deployment.mjs'
 import { configureModel } from '../../apps/scheduler/src/model-access.mjs'
 import { manageProvider,providerList } from '../../apps/scheduler/src/providers.mjs'
-import { authorizeModel,grantFile,relayPort,reserveRelayPort,workspaceCatalog,workspaceModelAccess } from '../../apps/scheduler/src/model-relay.mjs'
+import { authorizeModel,grantFile,relayPort,relayHost,reserveRelayPort,workspaceCatalog,workspaceModelAccess } from '../../apps/scheduler/src/model-relay.mjs'
 import { stopStack,up } from '../../apps/scheduler/src/cli.mjs'
 import { setModelScope } from '../../apps/scheduler/src/usage.mjs'
 import { rpc } from './mcp-fixture.mjs'
@@ -68,7 +68,7 @@ await withLab(async lab=>{
       const open=route===first
       const agent=workspaceModelAccess(cfg,who)
       const headers=open?{authorization:'Bearer '+agent}:{'x-api-key':agent}
-      const url='http://127.0.0.1:'+port+'/provider/'+route.split('/')[0]+'/v1/'+(open?'chat/completions':'messages')
+      const url='http://'+relayHost(cfg)+':'+port+'/provider/'+route.split('/')[0]+'/v1/'+(open?'chat/completions':'messages')
       const result=await fetch(url,{method:'POST',headers:{...headers,'content-type':'application/json'},
         body:JSON.stringify({model:'same-id',max_tokens:64,stream:true,messages:[{role:'user',content:'QA-direct'}]})})
       await result.text()

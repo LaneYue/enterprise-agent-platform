@@ -1,5 +1,5 @@
-// Browser presentation for the managed workspace host. RPC access is checked by the gateway.
-const mode = String.raw`const employeeApps = /^w-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.localhost$/.test(globalThis.location?.hostname ?? '');`
+// Browser presentation for the managed workspace host or HTTPS LAN path. RPC access is checked by the gateway.
+const mode = String.raw`const employeeApps = /^w-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.localhost$/.test(globalThis.location?.hostname ?? '') || (globalThis.location?.protocol === 'https:' && /^\/w-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}(?:\/|$)/.test(globalThis.location?.pathname ?? ''));`
 const packages = ['feishu', 'wecom', 'dingtalk', 'tencent-meeting', 'notion', 'tencent-docs', 'linear']
   .map(name => '@deepseek-ai/dsh-' + name)
 

@@ -104,7 +104,7 @@ async function backupLocked(cfg,maintenanceId) {
     for (const row of rows) {
       if (['starting','ready','queued'].includes(row.state)) throw Error('备份需要停止所有工作区。')
       if (!row.volume_registered) continue
-      const spec=resources(cfg.project,row)
+      const spec=resources(cfg.project,row,cfg.relayBridge)
       await host.volume(row,spec)
       if(await docker(['ps','-q','--filter','volume='+spec.volume])) throw Error('个人卷仍在使用。')
       homes.push(spec)
@@ -186,7 +186,8 @@ async function restoreLocked(cfg,id,stack,port,project) {
   await mkdir(state,{mode:0o700})
   const marker=join(state,'restore-in-progress')
   await writeFile(marker,id,{flag:'wx',mode:0o600})
-  const target=deployment({WORKTHINK_STACK:stack,WORKTHINK_PLATFORM_PORT:port},true)
+  const target=deployment({WORKTHINK_STACK:stack,WORKTHINK_PLATFORM_PORT:port,
+    ...(cfg.relayBridge ? {WORKTHINK_RELAY_BRIDGE:cfg.relayBridge} : {})},true)
   await dbOnly(target,async(pool,db)=>{
     await extract(cfg,folder,id,parts[0],['exec','-i',db,'pg_restore',...dbArgs,
       '--no-owner','--no-privileges','--single-transaction','--exit-on-error'])
@@ -203,7 +204,7 @@ async function restoreLocked(cfg,id,stack,port,project) {
     if(rows.length!==parts.length-1) throw Error('工作区数量不符。')
     for (const row of rows) {
       const part=parts.find(p=>p.name===row.volume_id+'.bin')
-      const spec=resources(project,row)
+      const spec=resources(project,row,target.relayBridge)
       if (!part || await inspect('volume',spec.volume)) throw Error('无法核对待恢复数据卷。')
       const {login,setup}=rewrapLogin(cfg,target,row)
       await pool.query('UPDATE workspaces SET dsh_login=$2,dsh_setup=$3 WHERE id=$1',[row.id,login,setup])

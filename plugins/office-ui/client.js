@@ -4,6 +4,9 @@ window.__ModuleLoader__.load({
   id: '@workthink/office-ui',
   factory(require) {
     const { createElement: h } = require('react')
+    const workspacePath = location.protocol==='https:' &&
+      /^(\/w-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})(?:\/|$)/.exec(location.pathname)?.[1]
+    const base = workspacePath ? workspacePath + '/' : '/'
     const starters = [
       ['分析数据', '请分析这份表格，先核对列名和统计口径，再比较主要指标的变化，列出依据并生成汇总表。'],
       ['整理表格', '请检查重复行、缺失值和格式不一致的地方，先告诉我每项会影响多少行。确认后另存一份清洗结果，保留原表。'],
@@ -24,9 +27,9 @@ window.__ModuleLoader__.load({
     }
     function Download({actionUrl}) {
       const [label,setLabel]=require('react').useState('下载')
-      const source = new URL(actionUrl,location.origin)
-      if (source.origin !== location.origin || source.pathname !== '/api/present.open') return null
-      const href='/workthink/delivery'+source.search
+      const source = new URL(actionUrl,document.baseURI)
+      if (source.origin !== location.origin || ![base+'api/present.open','/api/present.open'].includes(source.pathname)) return null
+      const href=base+'workthink/delivery'+source.search
       async function download(event) {
         event.preventDefault()
         if(label==='正在归档') return
@@ -68,7 +71,7 @@ window.__ModuleLoader__.load({
       useEffect(()=>{
         const controller=new AbortController()
         setData(null)
-        fetch('/platform/files?offset='+offset,{signal:controller.signal,cache:'no-store'})
+        fetch(base+'platform/files?offset='+offset,{signal:controller.signal,cache:'no-store'})
           .then(async response=>{
             if (!response.ok) throw Error()
             const list=await response.json()
@@ -90,7 +93,7 @@ window.__ModuleLoader__.load({
           h('div',null,h('b',{title:file.name},file.name),
             h('small',null,[file.kind==='original'?'上传原件':'交付成果','第 '+file.revision+' 版',
               time.format(new Date(file.created_at)),size(file.size_bytes)].join(' · '))),
-          h('a',{href:'/platform/files/'+file.id,download:'','aria-label':'下载 '+file.name+' 第 '+file.revision+' 版'},'下载')))),
+          h('a',{href:base+'platform/files/'+file.id,download:'','aria-label':'下载 '+file.name+' 第 '+file.revision+' 版'},'下载')))),
         (offset>0||data?.more) && h('footer',null,button('上一页',()=>setOffset(offset-50),!offset),
           button('下一页',()=>setOffset(offset+50),!data?.more)))
     }
@@ -112,7 +115,7 @@ window.__ModuleLoader__.load({
       const [libraryFailed, setLibraryFailed] = useState(false)
       async function library() {
         try {
-          const {openLibrary}=await import('/platform/skills.js')
+          const {openLibrary}=await import(base+'platform/skills.js')
           openLibrary(item=>activeComposer()(item),()=>activeComposer()())
           setLibraryFailed(false)
         } catch {setLibraryFailed(true)}
@@ -125,7 +128,7 @@ window.__ModuleLoader__.load({
           if (pending || document.hidden) return
           pending = true
           try {
-            const response = await fetch('/platform/session', { cache:'no-store',
+            const response = await fetch(base+'platform/session', { cache:'no-store',
               signal:AbortSignal.any([controller.signal,AbortSignal.timeout(5000)]) })
             if (response.status === 401) location.replace('/login')
             else if (response.ok || response.status === 409) {
@@ -140,7 +143,7 @@ window.__ModuleLoader__.load({
         const active=event=>{
           if (!event.isTrusted || Date.now()-last<12000) return
           last=Date.now()
-          fetch('/platform/activity',{method:'POST',signal:controller.signal}).catch(()=>{})
+          fetch(base+'platform/activity',{method:'POST',signal:controller.signal}).catch(()=>{})
         }
         for (const type of ['pointerdown','keydown','input']) document.addEventListener(type,active,true)
         document.addEventListener('visibilitychange',check)
@@ -156,7 +159,7 @@ window.__ModuleLoader__.load({
       async function signOut() {
         setBusy(true)
         try {
-          const response = await fetch('/platform/logout',{method:'POST',signal:AbortSignal.timeout(8000)})
+          const response = await fetch(base+'platform/logout',{method:'POST',signal:AbortSignal.timeout(8000)})
           if (response.ok) return location.replace('/login')
         } catch { /* Keep the workbench open until logout is confirmed. */ }
         setFailed(true)
@@ -220,7 +223,7 @@ window.__ModuleLoader__.load({
       put('sidebar.brand.mark', Mark)
       put('sidebar.brand.name', Name)
       // This controls visibility only. Session authority stays in the gateway.
-      if (/^w-[0-9a-f-]{36}\.localhost$/.test(location.hostname)) {
+      if (workspacePath || /^w-[0-9a-f-]{36}\.localhost$/.test(location.hostname)) {
         put('sidebar.footer.action', PlatformAccount, { id:'workthink.account',order:100 })
         put('deliverables.file.actions', Download, { id:'workthink.download',order:10 })
       }

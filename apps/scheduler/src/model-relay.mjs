@@ -265,11 +265,14 @@ export async function relayPort(cfg) {
   }
 }
 
+// Native Linux containers use the verified Docker bridge, Desktop keeps loopback.
+export const relayHost=cfg=>cfg.relayBridge ?? '127.0.0.1'
+
 export async function reserveRelayPort(cfg) {
   const existing=await relayPort(cfg)
   if (existing) return existing
   const probe = createServer()
-  probe.listen(0,'127.0.0.1')
+  probe.listen(0,relayHost(cfg))
   await once(probe,'listening')
   const port = probe.address().port
   await new Promise(resolve=>probe.close(resolve))
@@ -282,7 +285,7 @@ export async function startRelay(cfg,pool) {
   if (!port) return
   const server = modelRelay((access,request)=>authorizeModel(cfg,pool,access,true,request),fetch,pool,
     access=>workspaceCatalog(cfg,pool,access),traceWriter(cfg.state))
-  server.listen(port,'127.0.0.1')
+  server.listen(port,relayHost(cfg))
   await once(server,'listening')
   return server
 }
@@ -291,7 +294,7 @@ export async function relayLive(cfg) {
   const port=await relayPort(cfg)
   if (!port) return false
   try {
-    const result=await fetch('http://127.0.0.1:'+port+'/healthz',{redirect:'error',signal:AbortSignal.timeout(1800)})
+    const result=await fetch('http://'+relayHost(cfg)+':'+port+'/healthz',{redirect:'error',signal:AbortSignal.timeout(1800)})
     return result.ok && await result.text()==='workthink-model-relay'
   } catch { return false }
 }

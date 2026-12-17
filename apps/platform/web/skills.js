@@ -45,7 +45,7 @@ export function openLibrary(insert,currentSession) {
   if (!document.querySelector('link[data-workthink-skills]')) {
     const link=create('link')
     link.rel='stylesheet'
-    link.href='/platform/skills.css'
+    link.href=new URL('skills.css',import.meta.url).href
     link.dataset.workthinkSkills=''
     document.head.append(link)
   }
@@ -75,7 +75,7 @@ export function openLibrary(insert,currentSession) {
     main.scrollTop=0
   }
   async function request(body,history) {
-    const url='/platform/skills'+(history?'?history='+encodeURIComponent(history):'')
+    const url=new URL('skills',import.meta.url).href+(history?'?history='+encodeURIComponent(history):'')
     const res=await fetch(url,{method:body?'POST':'GET',cache:'no-store',
       signal:AbortSignal.any([controller.signal,AbortSignal.timeout(12000)]),
       headers:body?{'content-type':'application/json'}:{},body:body?JSON.stringify(body):undefined})
@@ -85,7 +85,7 @@ export function openLibrary(insert,currentSession) {
   }
   async function packages(action,payload={}) {
     const sessionId=currentSession()
-    const res=await fetch('/workthink/skill-packages',{method:'POST',cache:'no-store',
+    const res=await fetch(new URL('../workthink/skill-packages',import.meta.url),{method:'POST',cache:'no-store',
       signal:AbortSignal.any([controller.signal,AbortSignal.timeout(25000)]),
       headers:{'content-type':'application/json','x-workthink-package':'1'},
       body:JSON.stringify({...payload,action,sessionId})})

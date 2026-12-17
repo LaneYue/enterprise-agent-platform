@@ -28,7 +28,7 @@ export function onlyRuntime(list) {
 }
 
 async function noChildren(host,row) {
-  const spec=resources(host.cfg.project,row)
+  const spec=resources(host.cfg.project,row,host.cfg.relayBridge)
   const container=await inspect('container',spec.name)
   if (!container?.State.Running || container.Id!==row.container_id || container.State.StartedAt!==row.started_at) return false
   verifyContainer(container,spec)

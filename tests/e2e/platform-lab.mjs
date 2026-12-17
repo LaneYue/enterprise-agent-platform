@@ -40,7 +40,7 @@ export async function withLab(scenario,{beforeUp,recoverFrom}={}) {
   assert.equal(await inspect('network', project + '_default'),null)
   const port=await unusedPort()
   const cfg = recoverFrom ? await (recoverFrom.restore??restore)(recoverFrom.cfg,recoverFrom.id,stack,port)
-    : deployment({WORKTHINK_STACK:stack,WORKTHINK_PLATFORM_PORT:port},true)
+    : deployment({WORKTHINK_STACK:stack,WORKTHINK_PLATFORM_PORT:port,WORKTHINK_RELAY_BRIDGE:process.env.WORKTHINK_RELAY_BRIDGE},true)
   assert.equal(cfg.state,state)
   assert.equal(cfg.project,project)
   assert.equal(cfg.port,port)
@@ -63,7 +63,7 @@ export async function withLab(scenario,{beforeUp,recoverFrom}={}) {
         await stopStack(cfg,pool)
         const {rows} = await pool.query('SELECT * FROM workspaces')
         for (const row of rows) {
-          const spec = resources(project,row)
+          const spec = resources(project,row,cfg.relayBridge)
           const previous=await docker(['ps','-aq','--no-trunc','--filter','label=io.workthink.project='+project,
             '--filter','label=io.workthink.workspace='+row.id])
           for (const id of previous.split('\n').filter(Boolean)) {

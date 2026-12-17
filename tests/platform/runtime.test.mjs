@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync, rmSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { createArgs, createPersonal, resources, requireLabels, verifyContainer } from '../../apps/scheduler/src/docker.mjs'
@@ -24,8 +25,23 @@ test('deployment, image and volume identities come from structured, internal IDs
   }
 })
 
+test('Linux relay bridge configuration survives host restarts and rejects drift',()=>{
+  const stack='qa'+randomUUID().replaceAll('-','').slice(0,12)
+  const env={WORKTHINK_STACK:stack,WORKTHINK_PLATFORM_PORT:'39991',WORKTHINK_RELAY_BRIDGE:'172.17.0.1'}
+  const created=deployment(env,true)
+  try {
+    assert.equal(JSON.parse(readFileSync(created.state+'/deployment.json','utf8')).relayBridge,'172.17.0.1')
+    assert.equal(deployment({WORKTHINK_STACK:stack,WORKTHINK_PLATFORM_PORT:env.WORKTHINK_PLATFORM_PORT}).relayBridge,
+      '172.17.0.1')
+    assert.throws(()=>deployment({...env,WORKTHINK_RELAY_BRIDGE:'172.17.0.2'}),/与部署记录不符/)
+  } finally {rmSync(created.state,{recursive:true,force:true})}
+})
+
 test('the employee launch template never publishes a port or mounts a host path',()=>{
   const args = createArgs(spec,image)
+  assert(!args.includes('--add-host'))
+  const linux=createArgs(spec,image,'172.17.0.1')
+  assert.equal(linux[linux.indexOf('--add-host')+1],'host.docker.internal:172.17.0.1')
   assert.equal(args.at(-1),image)
   assert(args.includes('--pull=never'))
   assert.equal(args[args.indexOf('--mount')+1],'type=volume,source='+spec.volume+',target=/home/workthink')
@@ -80,6 +96,10 @@ test('an existing Docker object must have the expected ownership, mount and netw
     NetworkSettings:{Networks:{[spec.network]:{}}},
   }
   verifyContainer(baseline,spec)
+  assert.throws(()=>verifyContainer(baseline,{...spec,relayBridge:'172.17.0.1'}),{code:'container_mismatch'})
+  const bridged=structuredClone(baseline)
+  bridged.HostConfig.ExtraHosts=['host.docker.internal:172.17.0.1']
+  verifyContainer(bridged,{...spec,relayBridge:'172.17.0.1'})
   for (const change of [
     c=>{c.Mounts[0].Name='unrelated'},
     c=>{c.Mounts.push({Type:'bind'})},

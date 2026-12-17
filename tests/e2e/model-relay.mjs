@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { invite } from '../../apps/scheduler/src/cli.mjs'
 import { configureModel, restartConfiguredWorkspace } from '../../apps/scheduler/src/model-access.mjs'
-import { authorizeModel, modelRelay, relayLive, reserveRelayPort, workspaceCatalog } from '../../apps/scheduler/src/model-relay.mjs'
+import { authorizeModel, modelRelay, relayLive, relayHost, reserveRelayPort, workspaceCatalog } from '../../apps/scheduler/src/model-relay.mjs'
 import { until, withLab } from './platform-lab.mjs'
 import { post } from './platform-access.mjs'
 import { setModelScope } from '../../apps/scheduler/src/usage.mjs'
@@ -115,7 +115,7 @@ await withLab(async ({cfg,pool,row})=>{
     await browser.close()
   }
 },{beforeUp:async cfg=>{
-  relay.listen(await reserveRelayPort(cfg),'127.0.0.1')
+  relay.listen(await reserveRelayPort(cfg),relayHost(cfg))
   await once(relay,'listening')
 }})
 }finally{

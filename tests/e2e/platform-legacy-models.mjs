@@ -10,7 +10,7 @@ import { availableModels } from '../../apps/platform/src/model-grants.mjs'
 import { digest,token } from '../../apps/platform/src/shared.mjs'
 import { compose,database,docker,gatewayImage,managedImage } from '../../apps/scheduler/src/deployment.mjs'
 import { createPersonal,inspect,resources,RuntimeHost,verifyContainer } from '../../apps/scheduler/src/docker.mjs'
-import { grantFile,modelRelay,relayPort,reserveRelayPort,workspaceModelAccess } from '../../apps/scheduler/src/model-relay.mjs'
+import { grantFile,modelRelay,relayPort,relayHost,reserveRelayPort,workspaceModelAccess } from '../../apps/scheduler/src/model-relay.mjs'
 import { manageProvider,providerList,resolveManaged,selectionFor } from '../../apps/scheduler/src/providers.mjs'
 import { rollback,upgrade } from '../../apps/scheduler/src/upgrade.mjs'
 import { employee } from './employee.mjs'
@@ -52,7 +52,7 @@ await withLab(async lab=>{
   let db=pool,legacy
   try {
     const user=await employee(browser,lab,'legacy-models',{start:false})
-    const initial=await lab.row(user.name),spec=resources(cfg.project,initial)
+    const initial=await lab.row(user.name),spec=resources(cfg.project,initial,cfg.relayBridge)
     const current=async()=>(await db.query('SELECT * FROM workspaces WHERE id=$1',[initial.id])).rows[0]
     const idle=()=>until(async()=>{
       const r=await current()
@@ -82,7 +82,7 @@ await withLab(async lab=>{
     await host.initialize()
     await host.volume(initial,spec,()=>db.query('UPDATE workspaces SET volume_registered=true WHERE id=$1',[initial.id]))
     await host.network(spec)
-    await createPersonal(spec,async()=>old.Id)
+    await createPersonal(spec,async()=>old.Id,docker,cfg.relayBridge)
     const original=await inspect('container',spec.name)
     verifyContainer(original,spec)
     await db.query('UPDATE workspaces SET container_id=$2 WHERE id=$1',[initial.id,original.Id])
@@ -101,7 +101,7 @@ await withLab(async lab=>{
       const route=await resolveManaged(cfg,db,g,request)
       if(route)return {...route,owner:w.owner_id,workspace:w.id,generation:w.generation}
     },fetch,db)
-    legacy.listen(0,'127.0.0.1')
+    legacy.listen(0,relayHost(cfg))
     await once(legacy,'listening')
     const script="import { initProfile,settings } from './dsh/scripts/runtime.mjs'\ninitProfile({...settings(),personal:true})\n"+
       await readFile(new URL('../../apps/scheduler/src/model-profile.mjs',import.meta.url),'utf8')
@@ -162,7 +162,7 @@ await withLab(async lab=>{
     const port=await relayPort(cfg)
     const denied=async(route,access)=>{
       const open=route===first
-      const response=await fetch('http://127.0.0.1:'+port+'/provider/'+route.split('/')[0]+'/v1/'+(open?'chat/completions':'messages'),
+      const response=await fetch('http://'+relayHost(cfg)+':'+port+'/provider/'+route.split('/')[0]+'/v1/'+(open?'chat/completions':'messages'),
         {method:'POST',headers:{'content-type':'application/json',...(open?{authorization:'Bearer '+access}:{'x-api-key':access})},
           body:JSON.stringify({model:'same-id',max_tokens:64,stream:true,messages:[{role:'user',content:'QA-direct'}]})})
       await response.text()

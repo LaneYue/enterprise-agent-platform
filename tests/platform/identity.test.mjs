@@ -5,7 +5,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:net'
 import { derive, digest, hashPassword, token, transaction, validLogin, validPassword,
   validToken, verifyPassword } from '../../apps/platform/src/shared.mjs'
-import { cookie, destination, hostname, parseURL, platform } from '../../apps/platform/src/server.mjs'
+import { cookie, destination, hostname, lanRoute, parseURL, platform } from '../../apps/platform/src/server.mjs'
 import { session, status } from '../../apps/platform/src/store.mjs'
 
 test('employee IDs stay compatible with both the database and ordinary DSH logins',()=>{
@@ -102,4 +102,21 @@ test('portal rejects cross-origin writes and invalid sessions before touching Do
   assert.equal(logo.headers.get('content-type'),'image/png')
   const bytes = Buffer.from(await logo.arrayBuffer())
   assert.deepEqual(bytes.subarray(0,4),Buffer.from([0x89,0x50,0x4e,0x47]))
+})
+
+test('a direct TLS entry binds HTTP, auth root calls and WebSocket paths to the configured IP and workspace',()=>{
+  const host='192.168.10.20:3090', id=randomUUID(), prefix='/w-'+id+'/'
+  for(const path of ['api/remote.mux','platform/files?offset=0','mcp/oauth/callback/'+'a'.repeat(64),'']) {
+    const req={headers:{host},url:prefix+path}
+    assert.deepEqual(lanRoute(req,host),{workspace:id})
+    assert.equal(req.url,'/'+path)
+  }
+  for(const [method,url] of [['GET','/api/auth/me'],['GET','/api/auth/capabilities'],['POST','/api/auth/logout'],['GET','/logout']]) {
+    const call=referer=>lanRoute({headers:{host,referer},method,url},host)
+    assert.deepEqual(call('https://'+host+prefix),{workspace:id})
+    for(const source of [undefined,'https://other.test'+prefix,'http://'+host+prefix,'https://'+host+'/'])
+      assert.throws(()=>call(source),{status:403})
+  }
+  assert.throws(()=>lanRoute({headers:{host:'127.0.0.1:3090'},url:prefix},host),{status:421})
+  assert.throws(()=>destination(host,3090),{status:421})
 })

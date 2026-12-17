@@ -12,14 +12,15 @@ const backup = new URL('.workthink-upstream/' + hashes[bundlePath], modules)
 const original = readFileSync(existsSync(backup) ? backup : new URL(bundlePath, modules), 'utf8')
 const patched = employeeConnectors(original, replaceOnce)
 
-function render(hostname, transport, status) {
+function render(location, transport, status) {
+  const loc = typeof location === 'string' ? { hostname: location, protocol: 'http:', pathname: '/' } : location
   const component = patched.slice(patched.indexOf('function HttpFields('), patched.indexOf('function summary('))
   const jsx = (tag, props) => typeof tag === 'function' ? tag(props) : { tag, props }
   const submitted = []
   const inspect = runInNewContext(
     patched.match(/const employeeApps = [^;]+;/)[0] + component + ';ServerDetail',
     {
-      location: { hostname },
+      location: loc,
       react: { useState: value => [typeof value === 'function' ? value() : value, () => {}], useCallback: fn => fn },
       react_jsx_runtime: { jsx, jsxs: jsx, Fragment: 'fragment' },
       CustomServers_module_css_default: {},
@@ -42,22 +43,27 @@ function render(hostname, transport, status) {
 }
 
 const managedHost = 'w-00000000-0000-0000-0000-000000000001.localhost'
+const managedLan = { hostname: '192.168.10.20', protocol: 'https:', pathname: '/w-00000000-0000-0000-0000-000000000001/' }
 
 test('managed add and edit use native remote fields and save streamable HTTP', () => {
-  for (const [transport, status] of [['streamable-http', undefined], ['streamable-http', { state: 'off' }], ['stdio', { state: 'off' }]]) {
-    const { controls, draft } = render(managedHost, transport, status)
-    assert.equal(controls.some(node => node.props.id === 'connectors-server-transport'), false)
-    assert.equal(controls.some(node => node.tag === 'StdioFields'), false)
-    assert.ok(controls.some(node => node.props.label === 'form.url'))
-    assert.ok(controls.some(node => node.props.children === 'form.employeeUrlHint'))
-    assert.equal(draft.transport, 'streamable-http')
+  for (const loc of [managedHost, managedLan]) {
+    for (const [transport, status] of [['streamable-http', undefined], ['streamable-http', { state: 'off' }], ['stdio', { state: 'off' }]]) {
+      const { controls, draft } = render(loc, transport, status)
+      assert.equal(controls.some(node => node.props.id === 'connectors-server-transport'), false)
+      assert.equal(controls.some(node => node.tag === 'StdioFields'), false)
+      assert.ok(controls.some(node => node.props.label === 'form.url'))
+      assert.ok(controls.some(node => node.props.children === 'form.employeeUrlHint'))
+      assert.equal(draft.transport, 'streamable-http')
+    }
   }
 })
 
 test('unmanaged local form keeps its transport selector and stdio submission', () => {
-  const { controls, draft } = render('localhost', 'stdio', { state: 'off' })
-  assert.ok(controls.some(node => node.props.id === 'connectors-server-transport'))
-  assert.ok(controls.some(node => node.tag === 'StdioFields'))
-  assert.equal(controls.some(node => node.props.children === 'form.employeeUrlHint'), false)
-  assert.equal(draft.transport, 'stdio')
+  for (const loc of ['localhost', { hostname: 'localhost', protocol: 'http:', pathname: '/w-00000000-0000-0000-0000-000000000001/' }]) {
+    const { controls, draft } = render(loc, 'stdio', { state: 'off' })
+    assert.ok(controls.some(node => node.props.id === 'connectors-server-transport'))
+    assert.ok(controls.some(node => node.tag === 'StdioFields'))
+    assert.equal(controls.some(node => node.props.children === 'form.employeeUrlHint'), false)
+    assert.equal(draft.transport, 'stdio')
+  }
 })

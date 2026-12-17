@@ -10,7 +10,7 @@ import { grantFile, readModelKey, reserveRelayPort, officialAccess, workspaceMod
 import { liveModelWorkspace, replacePersonalModels } from './personal-models.mjs'
 
 async function runningContainer(cfg,row) {
-  const spec=resources(cfg.project,row)
+  const spec=resources(cfg.project,row,cfg.relayBridge)
   const container=await inspect('container',spec.name)
   if(!container?.State.Running||container.Id!==row.container_id||container.State.StartedAt!==row.started_at)
     throw new HttpError(409,'工作区状态已变化，请刷新后重试。')
