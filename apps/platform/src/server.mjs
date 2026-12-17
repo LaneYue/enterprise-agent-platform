@@ -8,11 +8,12 @@ import { internalServer, listFiles, serveFile, touch, transfer } from './files.m
 import { library, modifySkill, personalNameTaken } from './skills.mjs'
 import { InvalidSkill } from '../../../skills/definitions.mjs'
 
-const asset = file => readFileSync(new URL(file, import.meta.url), 'utf8')
-const html = asset('../web/login.html').replace('<!--brand-->', asset('../../../dsh/branding/login.html'))
+const asset = (file, encoding = 'utf8') => readFileSync(new URL(file, import.meta.url), encoding)
+const html = asset('../web/login.html')
 const assets = new Map([
   ['/platform/ui.css', ['text/css',asset('../web/ui.css')]],
   ['/platform/ui.js', ['text/javascript',asset('../web/ui.js')]],
+  ['/platform/logo.png', ['image/png',asset('../web/logo.png', null)]],
   ['/favicon.svg', ['image/svg+xml',asset('../../../dsh/branding/mark.svg')]],
 ])
 const workspaceAssets = new Map([
@@ -74,7 +75,7 @@ async function read(req, type = 'application/json', limit = 8192) {
 }
 
 function send(res, code, data, type = 'application/json') {
-  res.writeHead(code, {'content-type':type + '; charset=utf-8'})
+  res.writeHead(code, {'content-type':Buffer.isBuffer(data) ? type : type + '; charset=utf-8'})
   res.end(type === 'application/json' ? JSON.stringify(data) : data)
 }
 
