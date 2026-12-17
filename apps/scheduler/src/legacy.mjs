@@ -9,7 +9,7 @@ import { legacyAssets } from './legacy-assets.mjs'
 
 // Only use a trusted, offline copy. A source transaction pins the same
 // account and ownership snapshot throughout validation and transfer.
-export async function migrateLegacy(cfg,root,tenant,proof) {
+export async function migrateLegacy(cfg,root,tenant,proof,{withArchives=false}={}) {
   if(!root || !/^[a-zA-Z0-9_-]{1,80}$/.test(tenant??'') || (proof!==undefined && !validToken(proof)))
     throw Error('请提供旧快照目录、租户和预览所得的确认码。')
   const path=join(root,'platform.db')
@@ -18,7 +18,7 @@ export async function migrateLegacy(cfg,root,tenant,proof) {
   try {
     source.exec('PRAGMA trusted_schema=OFF; BEGIN')
     return await withDeploymentLock(cfg,()=>dbOnly(cfg,async pool=>{
-      const plan=await preview(cfg,pool,source,root,tenant)
+      const plan=await preview(cfg,pool,source,root,tenant,withArchives)
       if(proof===undefined) return plan.summary
       if(!plan.summary.count || proof!==plan.summary.proof) throw Error('没有可导入账号或预览已变化，请重新预览。')
       const initial=plan.summary.initial ? initialPassword(cfg) : null
@@ -65,7 +65,7 @@ function blocked(row,logins,ids) {
   if(logins.has(loginKey(row.login))) return '账号或有效邀请已存在'
 }
 
-async function preview(cfg,pool,source,root,tenant) {
+async function preview(cfg,pool,source,root,tenant,withArchives) {
   const {rows:[policy]}=await pool.query(`SELECT archive_mib,requested,instance,maintenance_id
     FROM runtime_policy CROSS JOIN scheduler_state`)
   if(policy.requested || policy.instance || policy.maintenance_id) throw Error('请先停止新平台并结束维护操作。')
@@ -85,26 +85,31 @@ async function preview(cfg,pool,source,root,tenant) {
     row.error=blocked(row,logins,ids)
     if(row.error) continue
     row.initial=!isLegacyHash(row.password)
-    row.files=0
-    row.size=0
     eligible.set(row.id,row)
   }
+  // Account migration must work without archive tables or home directories.
+  // Bind the scope to the confirmation even if the entire archive is empty.
+  const assets=withArchives?inspectAssets(source,root,tenant,eligible,policy.archive_mib):null
+  const ready=rows.filter(r=>!r.error)
+  const proof=derive(cfg.adminKey,'legacy',JSON.stringify([cfg.stack,tenant,withArchives,rows,assets && [...assets],grants]))
+  // CLI output never contains credentials, document names or display names.
+  const summary={proof,grants,withArchives,count:ready.length,initial:ready.filter(r=>r.initial).length,
+    rows:rows.map(r=>({旧编号:r.id,状态:r.error??(r.initial?'首次改密':'保留原密码'),...(withArchives?{文件数:r.files,字节:r.size}:{})}))}
+  return {ready,summary,assets}
+}
+
+function inspectAssets(source,root,tenant,eligible,quotaMiB) {
+  for(const row of eligible.values()) {row.files=0;row.size=0}
   const hashes=new Map([...eligible.keys()].map(id=>[id,createHash('sha256')]))
   for(const item of legacyAssets(source,root,tenant,[...eligible.keys()])) {
     const row=eligible.get(item.owner)
     if(item.error) {row.error=item.error;continue}
     row.files++
     row.size+=item.bytes.length
-    if(row.size>policy.archive_mib*1048576) row.error='个人归档超过配额'
+    if(row.size>quotaMiB*1048576) row.error='个人归档超过配额'
     fingerprint(hashes.get(row.id),item)
   }
-  const ready=rows.filter(r=>!r.error)
-  const assets=new Map(ready.map(row=>[row.id,hashes.get(row.id).digest('hex')]))
-  const proof=derive(cfg.adminKey,'legacy',JSON.stringify([cfg.stack,tenant,rows,[...assets],grants]))
-  // CLI output never contains credentials, document names or display names.
-  const summary={proof,grants,count:ready.length,initial:ready.filter(r=>r.initial).length,
-    rows:rows.map(r=>({旧编号:r.id,状态:r.error??(r.initial?'首次改密':'保留原密码'),文件数:r.files,字节:r.size}))}
-  return {ready,summary,assets}
+  return new Map([...eligible.values()].filter(r=>!r.error).map(row=>[row.id,hashes.get(row.id).digest('hex')]))
 }
 
 function fingerprint(hash,item) {
@@ -132,7 +137,7 @@ async function apply(db,plan,tenant,source,root,initial,cfg,backupId) {
     INSERT INTO workspaces(owner_id) SELECT id FROM imported RETURNING owner_id
   ) INSERT INTO activity(owner_id,kind,actor,outcome) SELECT owner_id,'legacy_imported','admin','success' FROM homes`,
   [tenant,JSON.stringify(people)])
-  await transfer(db,source,root,tenant,owners,plan)
+  if(plan.assets) await transfer(db,source,root,tenant,owners,plan)
   if(!codes.length) return
   const path=join(cfg.state,'legacy-codes-'+backupId+'.json')
   writeFileSync(path,JSON.stringify(codes),{mode:0o600,flag:'wx',flush:true})

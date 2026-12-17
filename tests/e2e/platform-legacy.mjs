@@ -15,6 +15,7 @@ import { post } from './platform-access.mjs'
 const a='Sample.Pilot+test-department@example.invalid', b='second@example.invalid'
 const password=token().slice(0,8),initial=token(),replacement=token().slice(0,9)
 const tenant='synthetic'
+const accountsOnly=!process.argv.includes('--with-archives')
 let code,backupId
 
 function snapshot(root) {
@@ -26,7 +27,7 @@ function snapshot(root) {
       CREATE TABLE deleted_accounts(user_id TEXT PRIMARY KEY);
       CREATE TABLE frozen_accounts(user_id TEXT PRIMARY KEY);
       CREATE TABLE external_only_accounts(user_id TEXT PRIMARY KEY);`)
-    createAssetTables(db)
+    if(!accountsOnly) createAssetTables(db)
     const salt=randomBytes(16)
     const hash='pbkdf2-sha256$'+salt.toString('hex')+'$'+pbkdf2Sync(password,salt,600000,32,'sha256').toString('hex')
     const add=db.prepare('INSERT INTO users VALUES(?,?,?,?,?)')
@@ -39,6 +40,7 @@ function snapshot(root) {
       INSERT INTO frozen_accounts VALUES('frozen');
       INSERT INTO external_only_accounts VALUES('external');
       INSERT INTO account_profiles VALUES('a','{"display_name":"测试员工"}');`)
+    if(accountsOnly) return
     for(const owner of ['a','b']) {
       addFile(db,root,tenant,owner,'月报.txt',Buffer.from(owner))
       db.prepare("INSERT INTO conversations VALUES(?,'synthetic',?,'月报')").run(owner,owner)
@@ -61,28 +63,41 @@ async function beforeUp(cfg) {
   const pool=await database(cfg)
   try {
     await migrate(pool,cfg)
-    const preview=()=>migrateLegacy(cfg,root,tenant)
+    const run=proof=>migrateLegacy(cfg,root,tenant,proof,accountsOnly?undefined:{withArchives:true})
+    const preview=()=>run()
     const plan=await preview()
-    assert.equal(plan.count,2)
+    assert.equal(plan.count,accountsOnly?3:2)
+    assert.equal(plan.withArchives,!accountsOnly)
     assert.equal(plan.initial,1)
-    for(const text of ['已冻结','已删除','管理员','待审批','外部登录','重复','缺少旧个人工作区'])
+    for(const text of ['已冻结','已删除','管理员','待审批','外部登录','重复'])
       assert(plan.rows.some(row=>row.状态.includes(text)))
+    if(accountsOnly) {
+      assert(plan.rows.every(r=>!('文件数' in r)))
+      assert.equal(plan.rows.find(r=>r.旧编号==='missing').状态,'保留原密码')
+    } else {
+      assert(plan.rows.some(r=>r.状态.includes('缺少旧个人工作区')))
+      const accountPlan=await migrateLegacy(cfg,root,tenant)
+      assert.equal(accountPlan.count,3)
+      await assert.rejects(run(accountPlan.proof),/预览/)
+      await assert.rejects(migrateLegacy(cfg,root,tenant,plan.proof),/预览/)
+    }
     assert(!JSON.stringify(plan).includes('pbkdf2'))
     const source=new DatabaseSync(join(root,'platform.db'))
     source.prepare('UPDATE account_profiles SET data_json=?').run(JSON.stringify({display_name:'测试员工甲'}))
     source.close()
-    await assert.rejects(migrateLegacy(cfg,root,tenant,plan.proof),/预览/)
-    const result=await migrateLegacy(cfg,root,tenant,(await preview()).proof)
+    await assert.rejects(run(plan.proof),/预览/)
+    const result=await run((await preview()).proof)
     backupId=result.backup
-    assert.equal(result.count,2)
+    assert.equal(result.count,plan.count)
     const codes=JSON.parse(readFileSync(result.codes,'utf8'))
     assert.equal(codes.length,1)
     assert.equal(codes[0].login,b)
     code=codes[0].code
     assert.equal((await preview()).count,0)
-    await assert.rejects(migrateLegacy(cfg,root,tenant,plan.proof),/预览/)
+    await assert.rejects(run(plan.proof),/预览/)
     assert.equal((await pool.query('SELECT 1 FROM login_sessions')).rowCount,0)
-    assert.equal((await pool.query('SELECT 1 FROM workspaces')).rowCount,2)
+    assert.equal((await pool.query('SELECT 1 FROM workspaces WHERE NOT volume_registered')).rowCount,plan.count)
+    if(accountsOnly) assert.equal((await pool.query('SELECT 1 FROM file_versions')).rowCount,0)
     console.log('Verified backup, preview freshness, status filtering and duplicate refusal')
   } finally {await pool.end()}
 }
@@ -118,6 +133,10 @@ await withLab(async({cfg,pool,row})=>{
       assert.equal(session.login,username)
       const files=await page.evaluate(async()=> (await fetch('platform/files')).json())
       if(username===a) assert.equal(session.displayName,'测试员工甲')
+      if(accountsOnly) {
+        assert.deepEqual(files.files,[])
+        return {page}
+      }
       assert.equal(files.files.length,3)
       const id=files.files.find(file=>file.name==='月报.txt').id
       const owner=username===a?'a':'b'
@@ -134,7 +153,7 @@ await withLab(async({cfg,pool,row})=>{
     const second=await open(b,initial,true)
     for(const [person,other] of [[first,second],[second,first]]) {
       const {page}=person
-      assert.equal(await page.evaluate(async id=>(await fetch('platform/files/'+id)).status,other.id),404)
+      if(!accountsOnly) assert.equal(await page.evaluate(async id=>(await fetch('platform/files/'+id)).status,other.id),404)
       assert.equal(await page.evaluate(async()=>(await fetch('platform/logout',{method:'POST'})).status),200)
       assert.equal(await page.evaluate(async()=>(await fetch('platform/files')).status),401)
     }
@@ -150,6 +169,6 @@ await withLab(async({cfg,pool,row})=>{
     assert.equal((await pool.query(`SELECT 1 FROM employees WHERE password_hash LIKE 's1:%'
       AND activation_hash IS NULL AND NOT must_change_password`)).rowCount,2)
     assert.equal((await pool.query("SELECT 1 FROM activity WHERE kind IN ('password_upgraded','password_changed')")).rowCount,2)
-    console.log('Original password, forced change, workspace, private downloads, logout and re-login passed')
+    console.log('Original password, forced change, wake, logout and re-login passed',accountsOnly?'without archives':'with private downloads')
   } finally {await browser.close()}
 },{beforeUp})

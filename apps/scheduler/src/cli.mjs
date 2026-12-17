@@ -190,11 +190,16 @@ function main(args) {
   return run(args)
 }
 
-async function run([action, arg, source, option]) {
+async function run([action, arg, source, option, ...rest]) {
   if (action==='legacy-preview' || action==='legacy-import') {
     const {migrateLegacy}=await import('./legacy.mjs')
-    const result=await migrateLegacy(deployment(),arg,source,action==='legacy-preview'?undefined:option??'')
-    if(action==='legacy-preview') {
+    const preview=action==='legacy-preview'
+    const flags=preview && option!==undefined?[option,...rest]:rest
+    if(flags.length && (flags.length!==1 || flags[0]!=='--with-archives'))
+      throw Error('迁移范围参数无效。默认只迁移账号，同时迁入个人归档需加 --with-archives。')
+    const result=await migrateLegacy(deployment(),arg,source,preview?undefined:option??'',{withArchives:flags.length===1})
+    if(preview) {
+      console.log(result.withArchives?'迁移账号和个人归档':'仅迁移账号')
       console.table(result.rows)
       console.log('可导入',result.count,'需初始密码',result.initial,'全员授权',result.grants)
       if(result.count) console.log('确认码',result.proof)
@@ -231,7 +236,7 @@ async function run([action, arg, source, option]) {
     return
   }
   if (!['up','status','invite','disable','enable','restart-scheduler','model','stop','admin','model-scope','publish-data'].includes(action)) {
-    console.log('npm run platform -- legacy-preview <旧快照目录> <租户> | legacy-import <旧快照目录> <租户> <确认码>')
+    console.log('npm run platform -- legacy-preview <旧快照目录> <租户> [--with-archives] | legacy-import <旧快照目录> <租户> <确认码> [--with-archives]')
     console.log('npm run platform -- publish-data <JSON 文件> [要替换的当前版本号]')
     console.log('npm run platform -- admin | model-scope <账号> <all|flash|pro> <active|paused>')
     console.log('npm run platform -- backup | verify-backup <编号> | restore <编号> <新部署名> <端口>')
