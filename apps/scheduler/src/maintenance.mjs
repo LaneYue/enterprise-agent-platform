@@ -131,7 +131,7 @@ async function disconnectIdle(cfg,gateway,rows) {
   }
 }
 
-const readHealth=cfg=>fetch(cfg.origin+'/healthz',{redirect:'error',signal:AbortSignal.timeout(2000)})
+const readHealth=cfg=>fetch((cfg.localOrigin ?? cfg.origin)+'/healthz',{redirect:'error',signal:AbortSignal.timeout(2000)})
   .then(async reply=>reply.ok?await reply.json():null).catch(()=>null)
 const reachable=async cfg=>(await readHealth(cfg))?.ok===true
 

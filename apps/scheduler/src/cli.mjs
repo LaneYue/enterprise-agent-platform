@@ -89,7 +89,7 @@ async function waitForEntry(cfg) {
   const end = Date.now()+15000
   while (Date.now()<end) {
     try {
-      const response = await fetch(cfg.origin+'/healthz',{redirect:'error',signal:AbortSignal.timeout(2000)})
+      const response = await fetch((cfg.localOrigin ?? cfg.origin)+'/healthz',{redirect:'error',signal:AbortSignal.timeout(2000)})
       if (response.ok && (await response.json()).ok === true) return
     } catch { /* The port forwarding rule may still be pending. */ }
     await delay(400)

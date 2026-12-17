@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { request } from 'node:http'
+import { Readable } from 'node:stream'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { Gateway, allowedPath, isOAuthCallback, oauthCallbackQuery } from '../../apps/platform/src/gateway.mjs'
@@ -150,7 +151,87 @@ test('the managed compatibility patch advertises only the configured workthink o
   const managed = lookup({WORKTHINK_MANAGED:'1',WORKTHINK_OAUTH_ORIGIN:external})
   assert.equal(managed.advertised,external+path)
   assert.equal(managed.listener,'http://172.24.0.6:3080')
-  for (const configured of [undefined,'https://attacker.invalid',external+'/other',external+'@attacker.invalid']) {
+  const lanOrigin = 'https://192.168.10.20:'+externalPort+'/w-'+workspace
+  const lanManaged = lookup({WORKTHINK_MANAGED:'1',WORKTHINK_OAUTH_ORIGIN:lanOrigin})
+  assert.equal(lanManaged.advertised,lanOrigin+path)
+  assert.equal(lanManaged.listener,'http://172.24.0.6:3080')
+  for (const configured of [
+    undefined,'https://attacker.invalid',external+'/other',external+'@attacker.invalid',
+    'http://192.168.10.20:'+externalPort+'/w-'+workspace,
+    'https://198.51.100.10:'+externalPort+'/w-'+workspace,
+    'https://192.168.10.999:'+externalPort+'/w-'+workspace,
+    'https://192.168.010.20:'+externalPort+'/w-'+workspace,
+    'https://192.168.10.20:3080/w-'+workspace,
+    lanOrigin+'/',lanOrigin+'/extra',
+  ]) {
     assert.throws(()=>lookup({WORKTHINK_MANAGED:'1',WORKTHINK_OAUTH_ORIGIN:configured}),/callback origin is unavailable/)
   }
+})
+
+test('LAN HTTPS path routing handles OAuth callbacks, settings sign-out and workspace-scoped healthz',async t=>{
+  const lanHost = '192.168.10.20:'+externalPort
+  const prefix = '/w-'+workspace
+  const row = {sid:randomUUID(),id:workspace,generation:3,login_generation:3,state:'ready',address:'172.24.0.6'}
+  let revoked = false
+  const pool = {
+    async query(sql,args) {
+      if (sql.includes('AS paused FROM scheduler_state')) return {rows:[{paused:false}]}
+      const ready = args[0] === digest(accountCookie) && args[1] === workspace && !revoked
+      return {rows:ready ? [row] : []}
+    },
+    async connect() {
+      return {
+        async query(sql) { if (sql.includes('revoked_at=now()')) revoked = true },
+        release() {},
+      }
+    },
+  }
+  const forwarded = t.mock.method(Gateway.prototype,'forward',async (current,req,res,head,options)=>{
+    assert.equal(current,row)
+    assert.equal(options.path,callbackURL)
+    res.writeHead(200).end('lan-accepted')
+  })
+  const server = platform(pool,{port:externalPort,key:'synthetic',lan:{host:lanHost,cert:'',key:''}})
+  t.after(()=>server.close())
+  const invoke = ({method='GET',url,headers={},payload}) => new Promise(resolve => {
+    const req = Object.assign(Readable.from(payload ? [Buffer.from(payload)] : []),{
+      method,url,headers:{host:lanHost,...headers},socket:{encrypted:true},
+    })
+    const resHeaders = {}
+    const res = {
+      socket:{encrypted:true},
+      setHeader(k,v){ resHeaders[k.toLowerCase()] = v },
+      writeHead(code,extra={}){
+        for (const [k,v] of Object.entries(extra)) resHeaders[k.toLowerCase()] = v
+        this.statusCode = code
+        return this
+      },
+      end(body=''){ resolve({status:this.statusCode,headers:resHeaders,body:String(body)}) },
+    }
+    server.emit('request',req,res)
+  })
+  assert.equal((await invoke({url:'/healthz'})).status,200)
+  assert.equal((await invoke({url:prefix+'/healthz'})).status,401)
+  const landing = await invoke({url:prefix+callbackURL,headers:{'sec-fetch-site':'cross-site'}})
+  assert.equal(landing.status,200)
+  assert.match(landing.body,/<script>/)
+  const refreshed = await invoke({url:prefix+path})
+  assert.equal(refreshed.status,200)
+  assert.doesNotMatch(refreshed.body,/<script>/)
+  const postHeaders = {
+    'content-type':'application/json',origin:'https://'+lanHost,'sec-fetch-site':'same-origin',
+    cookie:'__Host-wt_space_'+externalPort+'='+accountCookie,
+  }
+  const submitted = await invoke({method:'POST',url:prefix+path,headers:postHeaders,payload:JSON.stringify({query})})
+  assert.equal(submitted.status,200)
+  assert.equal(submitted.body,'lan-accepted')
+  assert.equal(forwarded.mock.callCount(),1)
+  const logout = await invoke({
+    method:'POST',url:'/api/auth/logout',
+    headers:{...postHeaders,referer:'https://'+lanHost+prefix+'/'},
+  })
+  assert.equal(logout.status,200)
+  assert.equal(revoked,true)
+  assert.match(logout.headers['set-cookie'],/__Host-wt_space_3090=; Secure;/)
+  assert.equal(logout.headers['clear-site-data'],'"cache", "storage"')
 })

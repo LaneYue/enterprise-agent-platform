@@ -1,4 +1,5 @@
 import { createServer } from 'node:http'
+import { createServer as createSecureServer } from 'node:https'
 import { createHash } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
 import { readFileSync } from 'node:fs'
@@ -79,7 +80,7 @@ export function cookie(headers, key) {
 }
 
 function setCookie(res, name, value) {
-  res.setHeader('Set-Cookie', name + '=' + (value ?? '') + '; HttpOnly; Path=/; SameSite=Strict; Max-Age=' + (value ? 43200 : 0))
+  res.setHeader('Set-Cookie', name + '=' + (value ?? '') + (res.socket.encrypted ? '; Secure' : '') + '; HttpOnly; Path=/; SameSite=Strict; Max-Age=' + (value ? 43200 : 0))
 }
 
 async function read(req, type = 'application/json', limit = 8192) {
@@ -144,8 +145,33 @@ function throttle() {
   }
 }
 
-export function platform(pool, {port,key,gateway = new Gateway(pool,key)}) {
-  const origin = 'http://127.0.0.1:' + port
+// Only the dedicated TLS listener accepts the configured LAN authority.
+// Keep the workspace ID in the URL so a stale tab can never address a new login.
+export function lanRoute(req, authority) {
+  if (req.headers.host !== authority) throw new HttpError(421,'请从 workthink 入口访问。')
+  const prefix = /^\/w-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\//
+  // dsh-login 0.3.26 addresses auth endpoints at the origin root. Its referring
+  // document supplies the path only. The workspace cookie still has to match.
+  const rootAuth = (req.method === 'GET' && ['/api/auth/me','/api/auth/capabilities','/logout'].includes(req.url)) ||
+    (req.method === 'POST' && req.url === '/api/auth/logout')
+  if (rootAuth) {
+    const source=req.headers.referer
+    if (URL.canParse(source)) {
+      const page=new URL(source)
+      const id=prefix.exec(page.pathname)?.[1]
+      if (id && page.origin==='https://'+authority) return {workspace:id}
+    }
+    throw new HttpError(403,'请从本人工作区访问。')
+  }
+  const match = prefix.exec(req.url)
+  if (!match) return {portal:true}
+  req.url = req.url.slice(match[0].length-1)
+  return {workspace:match[1]}
+}
+
+export function platform(pool, {port,key,gateway = new Gateway(pool,key),lan}) {
+  const loopback = 'http://127.0.0.1:' + port
+  const route = req => req.socket.encrypted ? lanRoute(req,lan.host) : destination(req.headers.host,port)
   const portalName = 'wt_portal_' + port
   const workspaceName = 'wt_space_' + port
   const authenticate = throttle()
@@ -163,34 +189,41 @@ export function platform(pool, {port,key,gateway = new Gateway(pool,key)}) {
     res.setHeader('x-content-type-options','nosniff')
     res.setHeader('referrer-policy','strict-origin-when-cross-origin')
     res.setHeader('x-frame-options','DENY')
+    const secure = req.socket.encrypted
+    const origin = secure ? 'https://'+lan.host : loopback
+    if (!secure && req.headers.host === 'localhost:' + port && req.method === 'GET') return redirect(res,origin + '/')
+    const target = secure ? route(req) : undefined
     const url = parseURL(req.url)
     const path = url.pathname
     const method = req.method
-    if (path === '/healthz' && method === 'GET') {
+    if (!target?.workspace && path === '/healthz' && method === 'GET') {
       const {rows:[state]}=await pool.query('SELECT maintenance_id IS NOT NULL AS paused FROM scheduler_state')
       // A healthy gateway can still have live proxied sessions. Confirm
       // their drain only while the employee ingress gate is closed.
       return send(res,200,state?.paused?{ok:true,paused:gateway.entries.size===0}:{ok:true})
     }
-    if (req.headers.host === 'localhost:' + port && method === 'GET') return redirect(res,origin + '/')
-    const {portal,workspace} = destination(req.headers.host,port)
-    const name = portal ? portalName : workspaceName
+    const {portal,workspace} = target ?? route(req)
+    const name = (secure?'__Host-':'')+(portal ? portalName : workspaceName)
     const value = cookie(req.headers,name)
-    const local = 'http://' + req.headers.host
+    const local = secure ? origin : 'http://' + req.headers.host
 
     // Cross-origin entry is limited to a single-use form sent by the portal.
     // A script navigation after setting the cookie starts a same-site request.
     if (workspace && method === 'POST' && path === '/platform/enter') {
       if (req.headers.origin !== origin) throw new HttpError(403,'请从平台进入工作区。')
+      if (secure) {
+        const owner=await session(pool,cookie(req.headers,'__Host-'+portalName))
+        if (owner?.id!==workspace) throw new HttpError(401,'请重新进入工作区。')
+      }
       const form = await read(req,'application/x-www-form-urlencoded')
       const token = await redeem(pool,form.get('ticket'),workspace,key)
       setCookie(res,name,token)
       res.setHeader('content-security-policy',"default-src 'none'; script-src 'self'; frame-ancestors 'none'")
       return send(res,200,'<!doctype html><meta charset="utf-8"><title>workthink</title>' +
-        '<script src="/platform/entered.js"></script>', 'text/html')
+        '<script src="./entered.js"></script>', 'text/html')
     }
     if (workspace && method === 'GET' && path === '/platform/entered.js') {
-      return send(res,200,'location.replace("/")','text/javascript')
+      return send(res,200,secure?'location.replace("../")':'location.replace("/")','text/javascript')
     }
     const oauthCallback = workspace && isOAuthCallback(path)
     if (oauthCallback && method === 'GET') {
@@ -207,7 +240,7 @@ export function platform(pool, {port,key,gateway = new Gateway(pool,key)}) {
         return send(res,200,data,type)
       }
       if (method === 'GET' && (path === '/' || path === '/login')) {
-        res.setHeader('content-security-policy', "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action http://*.localhost:" + port)
+        res.setHeader('content-security-policy', "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action " + (secure?"'self'":'http://*.localhost:'+port))
         return send(res,200,html,'text/html')
       }
       if (method === 'POST' && ['/platform/login','/platform/activate'].includes(path)) {
@@ -218,6 +251,7 @@ export function platform(pool, {port,key,gateway = new Gateway(pool,key)}) {
           ? activate(pool,body.invitation,body.password,value)
           : login(pool,body.username,body.password,value,body))
         if (token === null) return send(res,200,{mustChangePassword:true})
+        if (secure) res.setHeader('clear-site-data','"cache", "storage"')
         setCookie(res,name,token)
         return send(res,200,{ok:true})
       }
@@ -247,7 +281,7 @@ export function platform(pool, {port,key,gateway = new Gateway(pool,key)}) {
     }
     if (sessionInfo) {
       if (workspace && !current) {
-        res.setHeader('clear-site-data','"cache", "storage"')
+        if (!secure) res.setHeader('clear-site-data','"cache", "storage"')
         return send(res,401,{login:null})
       }
       if (workspace && (current.state !== 'ready' || current.login_generation !== current.generation)) {
@@ -280,7 +314,8 @@ export function platform(pool, {port,key,gateway = new Gateway(pool,key)}) {
           const result = await ensure(pool,current)
           return send(res,result.state === 'ready' ? 200 : 202,result)
         }
-        return send(res,200,{ticket:await issueTicket(pool,current),destination:'http://' + hostname(current.id,port) + '/platform/enter'})
+        const address = secure ? origin+'/w-'+current.id : 'http://'+hostname(current.id,port)
+        return send(res,200,{ticket:await issueTicket(pool,current),destination:address+'/platform/enter'})
       }
       throw new HttpError(404,'没有这个入口。')
     }
@@ -346,15 +381,16 @@ export function platform(pool, {port,key,gateway = new Gateway(pool,key)}) {
     await gateway.forward(current,req,res)
   }
 
-  const server = createServer({maxHeaderSize:32768},(req,res) => handle(req,res).catch(e => jsonError(res,e)))
-  server.on('upgrade', (req,socket,head) => {
+  const listener=(req,res) => handle(req,res).catch(e => jsonError(res,e))
+  const server = createServer({maxHeaderSize:32768},listener)
+  const upgradeRequest = (req,socket,head) => {
     socket.once('error', () => socket.destroy())
     async function upgrade() {
-      const {workspace} = destination(req.headers.host,port)
-      sameOrigin(req,'http://' + req.headers.host)
+      const {workspace} = route(req)
+      sameOrigin(req,(req.socket.encrypted?'https://':'http://') + req.headers.host)
       if (!workspace || req.method !== 'GET' || req.headers.upgrade?.toLowerCase() !== 'websocket' ||
           !allowedPath(parseURL(req.url),true)) throw new HttpError(403,'不允许的连接。')
-      const current = await session(pool,cookie(req.headers,workspaceName),workspace)
+      const current = await session(pool,cookie(req.headers,(req.socket.encrypted?'__Host-':'')+workspaceName),workspace)
       if (!current) throw new HttpError(401,'请重新登录。')
       await gateway.forward(current,req,socket,head)
     }
@@ -362,7 +398,12 @@ export function platform(pool, {port,key,gateway = new Gateway(pool,key)}) {
       const code = error instanceof HttpError ? error.status : 503
       socket.end('HTTP/1.1 ' + code + ' Connection refused\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
     })
-  })
+  }
+  server.on('upgrade',upgradeRequest)
+  if (lan) {
+    server.secure = createSecureServer({key:lan.key,cert:lan.cert,maxHeaderSize:32768},listener)
+    server.secure.on('upgrade',upgradeRequest)
+  }
   server.on('close',()=>gateway.close())
   return server
 }
@@ -376,13 +417,21 @@ if (import.meta.main) {
   const pool = new pg.Pool({max:16, connectionTimeoutMillis:3500, statement_timeout:7000})
   pool.on('error',()=>console.error('Metadata connection closed'))
   const gateway = new Gateway(pool,key)
-  const server = platform(pool,{port,key,gateway})
+  const lan = process.env.WT_LAN_IP && {
+    host:process.env.WT_LAN_IP+':'+port,
+    cert:readFileSync('/run/workthink/lan.crt'),
+    key:readFileSync('/run/workthink/lan.key'),
+  }
+  const server = platform(pool,{port,key,gateway,lan})
   // Only listen on the control bridge, never any employee-facing interface.
   const {address} = await lookup('workthink-control-entry',{family:4})
   server.listen(3090,address,()=>console.log('workthink gateway ready'))
+  server.secure?.listen(3092,address)
   const internal=internalServer(pool,key,gateway)
   internal.listen(3091,'0.0.0.0')
   process.once('SIGTERM',()=>{
+    server.secure?.close()
+    server.secure?.closeAllConnections()
     internal.close();internal.closeAllConnections()
     server.close();server.closeAllConnections();void pool.end()
   })

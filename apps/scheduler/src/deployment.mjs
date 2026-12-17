@@ -69,7 +69,12 @@ export function deployment(env = process.env, create = false) {
     throw Error('Docker 网桥地址与部署记录不符，请保留已登记地址。')
   const relayBridge=requestedBridge ?? configuredBridge ?? (process.platform==='linux' ? detectRelayBridge() : undefined)
   if (create && relayBridge && !configuredBridge) persistDeployment(file,{...stored,relayBridge})
-  return { ...stored, state, stack, relayBridge, project:'wt-' + stack, origin:'http://127.0.0.1:' + stored.port }
+  const localOrigin='http://127.0.0.1:'+stored.port
+  const lanFile=join(state,'lan-ip')
+  const lanIP=existsSync(lanFile)?readFileSync(lanFile,'utf8').trim():undefined
+  if (lanIP!==undefined && !privateIPv4(lanIP)) throw Error('员工入口需要指定内网 IPv4 地址。')
+  return { ...stored, state, stack, relayBridge, project:'wt-' + stack, localOrigin, lanIP,
+    origin:lanIP?'https://'+lanIP+':'+stored.port:localOrigin }
 }
 
 function validPort(port) {
@@ -98,8 +103,9 @@ export function docker(args, { env = process.env, timeout = 45000, input, stream
 }
 
 export function compose(cfg, args, opts = {}) {
-  return docker(['compose', '-p', cfg.project, '-f', 'infra/docker/platform.yaml', ...args], {
-    ...opts, env:{ ...process.env, WT_PORT:String(cfg.port), WT_DB_OWNER_PASSWORD:cfg.dbOwner,
+  return docker(['compose', '-p', cfg.project, '-f', 'infra/docker/platform.yaml',
+    ...(cfg.lanIP?['-f','infra/docker/lan.yaml']:[]), ...args], {
+    ...opts, env:{ ...process.env, WT_LAN_IP:cfg.lanIP, WT_STATE:cfg.state, WT_PORT:String(cfg.port), WT_DB_OWNER_PASSWORD:cfg.dbOwner,
       WT_DB_WEB_PASSWORD:cfg.dbWeb, WT_USER_KEY:cfg.userKey, WT_GATEWAY_IMAGE:cfg.gatewayImage??gatewayImage },
   })
 }
