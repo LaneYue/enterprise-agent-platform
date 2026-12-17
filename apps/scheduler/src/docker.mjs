@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { derive } from '../../platform/src/shared.mjs'
-import { internalPassword } from '../../platform/src/internal-login.mjs'
+import { internalPassword, internalUsername } from '../../platform/src/internal-login.mjs'
 import { availableModels } from '../../platform/src/model-grants.mjs'
 import { officialAccess, relayPort, workspaceModelAccess } from './model-relay.mjs'
 import { createWorkspaceNetwork } from './network-pool.mjs'
@@ -211,7 +211,7 @@ export class RuntimeHost {
       intake:{host:this.cfg.project+'-gateway-1',id:row.id,generation:row.generation,
         models:{access:workspaceModelAccess(this.cfg,row),port:await relayPort(this.cfg)},
         key:derive(this.cfg.userKey,'ingest',row.id+':'+row.generation)},
-      first, employee:{username:row.login, password:internalPassword(this.cfg.userKey,row)},
+      first, employee:{username:internalUsername(row), password:internalPassword(this.cfg.userKey,row)},
       ...(first && {admin:{username:'sys_' + row.id.replaceAll('-', '').slice(0,24),
         password:internalPassword(this.cfg.adminKey,row,true)}}),
     }

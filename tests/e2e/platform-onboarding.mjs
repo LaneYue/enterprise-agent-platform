@@ -7,8 +7,9 @@ import { inspect } from '../../apps/scheduler/src/docker.mjs'
 import { invite } from '../../apps/scheduler/src/cli.mjs'
 import { managePeople,parsePeople } from '../../apps/admin/src/accounts.mjs'
 import { setDepartment } from '../../apps/admin/src/publications.mjs'
-import { lockLogin,token } from '../../apps/platform/src/shared.mjs'
-import { activate } from '../../apps/platform/src/store.mjs'
+import { report } from '../../apps/admin/src/reports.mjs'
+import { digest,lockLogin,token } from '../../apps/platform/src/shared.mjs'
+import { activate,login,session } from '../../apps/platform/src/store.mjs'
 
 const code=url=>new URLSearchParams(new URL(url).hash.slice(1)).get('activate')
 const secret=()=>randomBytes(32).toString('hex')
@@ -227,6 +228,49 @@ async function checkOnboarding(cfg,pool,web){
   assert.deepEqual(await grants('transfer'),[])
   assert.deepEqual(await groups('transfer'),['新名称'])
   console.log('Final ticket consumption rollback and same-name department replacement passed.')
+
+  const email='A&d+a/#.'+'x'.repeat(59)+'@example.test'
+  const address=email.toLowerCase()
+  const original=await issue(address)
+  assert.equal((await preview(email)).count,0)
+  await timeout(pool,address)
+  const {proof}=await preview(email)
+  const {links:[link]}=await people({action:'import',text:email,proof})
+  assert.equal(new URLSearchParams(new URL(link.url).hash.slice(1)).get('user'),email)
+  assert.equal((await preview(address)).count,0)
+  await assert.rejects(signup(original[address]),{status:400})
+  const sid=await activate(web,code(link.url),token())
+  assert.equal((await session(web,sid)).login,email)
+  assert.equal((await preview(address)).count,0)
+  await assert.rejects(invite(pool,address))
+  const audit=await report(pool,{type:'audit',login:email,kind:'invitation_issued'})
+  assert(audit.accounts.includes(email))
+  assert.equal(audit.rows.length,1)
+  assert.equal(audit.rows[0].login,email)
+
+  await query('UPDATE employees SET must_change_password=true,activation_hash=$2 WHERE login=$1',[email,digest(token())])
+  const reset=password=>people({action:'password',login:email,password})
+  await assert.rejects(reset('📨'.repeat(7)),{status:400})
+  const password='📨'.repeat(8)
+  await reset(password)
+  assert.equal(await session(web,sid),null)
+  assert.deepEqual(await query('SELECT must_change_password,activation_hash FROM employees WHERE login=$1',[email]),
+    [{must_change_password:false,activation_hash:null}])
+  assert.equal((await session(web,await login(web,email,password))).login,email)
+  console.log('Case conflicts, expired email replacement, URL encoding, audit and Unicode password reset passed.')
+
+  const roster=Array.from({length:500},(_,i)=>'QA+'+i+'@example.test,测试部'+i%2).join('\n')
+  const batch=await preview(roster,[base])
+  assert.equal(batch.count,500)
+  const request={action:'import',text:roster,proof:batch.proof,groupIds:[base]}
+  const {links}=await people(request)
+  assert.equal(links.length,500)
+  assert.equal(new Set(links.map(link=>code(link.url))).size,500)
+  await assert.rejects(people(request),{status:409})
+  assert.equal((await preview(roster.toLowerCase())).count,0)
+  await signup(code(links[499].url))
+  assert.deepEqual(await groups('QA+499@example.test'),['新名称'])
+  console.log('The 500-person batch preserved its group assignments and original invitations after a duplicate submission.')
 }
 
 async function webTest(){

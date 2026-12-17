@@ -27,6 +27,7 @@ const eventNames={admin_login:'管理员登录',admin_logout:'管理员退出',i
   skill_share:'申请共享技能',skill_cancel:'撤回共享申请',skill_approved:'发布团队技能',skill_revoked:'下架团队技能',skill_rejected:'退回共享申请',
   scheduled_wake:'定时任务唤醒工作区',
   group_created:'创建用户组',group_dissolved:'解散用户组',group_joined:'加入用户组',group_left:'离开用户组',group_renamed:'用户组改名',
+  legacy_imported:'迁移旧账号',password_changed:'首次登录修改密码',password_upgraded:'升级密码存储格式',
   password_reset:'重置密码',department_maintained:'维护部门',resource_granted:'分配权限',resource_revoked:'撤销权限',
   mcp_registered:'登记 MCP 服务',mcp_updated:'更新 MCP 服务',mcp_checked:'测试 MCP 服务',mcp_enabled:'启用 MCP 服务',
   mcp_disabled:'停用 MCP 服务',mcp_call:'调用 MCP 工具',mcp_denied:'MCP 访问被拒绝',
@@ -164,7 +165,7 @@ function dialog(title,action,fn,danger=false) {
 function invite(previous) {
   const login=previous?.login??''
   dialog(login?'重新邀请':'邀请员工','生成启用链接',async()=>{
-    const {url}=await request('invite',{login:name.value.trim().toLowerCase(),
+    const {url}=await request('invite',{login:name.value.trim(),
       previous:previous&&{department:previous.department,expires_at:previous.expires_at,groups:previous.groups}})
     dialog('启用链接已生成','复制链接',async()=>{
       try {await navigator.clipboard.writeText(url)} catch {
@@ -173,7 +174,7 @@ function invite(previous) {
       return '已复制启用链接。'
     })
     el('cancel').textContent='关闭'
-    el('fields').append(paragraph('仅交给账号本人。链接在 24 小时内可用一次，请在这台开发机上打开。'))
+    el('fields').append(paragraph('仅交给账号本人。链接在 24 小时内可用一次。'))
     const address=create('textarea')
     address.value=url
     address.readOnly=true
@@ -181,10 +182,10 @@ function invite(previous) {
     el('fields').append(address)
     return false
   })
-  const name=field('员工账号',login,'text',{maxLength:32,required:true,readOnly:!!login,placeholder:'例如 zhangsan'})
+  const name=field('员工账号',login,'text',{required:true,readOnly:!!login,placeholder:'例如 zhangsan@example.test 或 zhangsan'})
   el('fields').append(paragraph(login?'生成后原邀请将失效。'+(previous.department?
     '新链接将保留部门「'+previous.department+'」及其权限。':'此邀请未设置部门。'):
-    '使用小写字母、数字、下划线或连字符，开头须为字母或数字。'))
+    '可使用 80 个字符以内的邮箱。短账号最多 32 位，使用小写字母、数字、下划线或连字符，以字母或数字开头。'))
   if(previous?.groups?.length)el('fields').append(paragraph('新链接将保留用户组「'+previous.groups.map(g=>g.name).join('」「')+'」。权限按启用时的配置生效。'))
   name.focus()
 }
@@ -446,6 +447,7 @@ function rowFor(row) {
     link.setAttribute('aria-label','查看资源 '+row.login)
     link.className='person-link'
     identity.append(link)
+    if(row.displayName)identity.append(create('small',row.displayName))
   }
   if(tableView()&&row.state!=='waiting') {
     const edit=button(row.department||'设置部门',()=>changeDepartment(row))
@@ -455,7 +457,7 @@ function rowFor(row) {
     identity.append(edit)
   }
   if(row.state==='waiting'&&row.department)identity.append(create('small',row.department))
-  person.append(create('span',row.login.slice(0,1),'initial'),identity)
+  person.append(create('span',Array.from(row.displayName||row.login)[0],'initial'),identity)
   const state=status(row)
   const tag=create('span',state==='ready'&&row.draining?'即将休眠':stateNames[state]||state,'tag '+state)
   const actions=create('div',null,'actions')
@@ -556,12 +558,12 @@ function renderTable(){
     publishing:['技能与版本','提交人','状态','可用范围','提交时间',num('操作')],
   }
   el('head').replaceChildren(cells(columns[tableView()?'people':view],true))
-  el('search').placeholder=isSkill?'搜索技能或账号':'搜索账号或部门'
+  el('search').placeholder=isSkill?'搜索技能或账号':'搜索姓名、账号或部门'
   el('search').setAttribute('aria-label',el('search').placeholder)
   const items=isSkill?data.reviews:tableView()?[...people,...data.pending.map(r=>({...r,state:'waiting'}))]:people
   const term=el('search').value.trim().toLowerCase(),filter=el('filter').value
   const rows=items.filter(r=>{
-    if(!(isSkill?[r.login,r.title,r.command,r.scopeLabel]:[r.login,r.department]).join(' ').toLowerCase().includes(term))return false
+    if(!(isSkill?[r.login,r.title,r.command,r.scopeLabel]:[r.displayName,r.login,r.department]).join(' ').toLowerCase().includes(term))return false
     if(!tableView()||!filter)return true
     if(filter==='registered')return r.state!=='waiting'
     if(filter==='problem')return fault(r)

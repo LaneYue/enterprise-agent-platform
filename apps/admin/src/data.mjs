@@ -1,5 +1,5 @@
 import { readFile,stat } from 'node:fs/promises'
-import { digest,transaction,validLogin } from '../../platform/src/shared.mjs'
+import { digest,transaction,validAccount } from '../../platform/src/shared.mjs'
 import { HttpError } from '../../platform/src/store.mjs'
 import { docker,managedImage } from '../../scheduler/src/deployment.mjs'
 
@@ -101,7 +101,7 @@ export async function dataCatalog(pool) {
 }
 
 export function setDataAccess(pool,{login,name,revision,enabled}) {
-  check(validLogin(login)&&nameValid(name)&&Number.isSafeInteger(revision)&&revision>0&&
+  check(validAccount(login)&&nameValid(name)&&Number.isSafeInteger(revision)&&revision>0&&
     revision<=2147483647&&typeof enabled==='boolean','请选择有效的员工、数据表和版本。')
   return transaction(pool,async db=>{
     const {rows:[person]}=await db.query('SELECT id,enabled FROM employees WHERE login=$1 FOR UPDATE',[login])

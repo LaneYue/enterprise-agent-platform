@@ -1,4 +1,4 @@
-import { derive, digest, event, hashPassword, lockLogin, token, transaction, validLogin, validPassword,
+import { derive, digest, event, hashPassword, isLegacyHash, lockLogin, token, transaction, validAccount, validPassword,
   validToken, verifyPassword } from './shared.mjs'
 
 export class HttpError extends Error {
@@ -33,7 +33,7 @@ async function createSession(db, owner, previous) {
 
 export async function activate(pool, invitation, password, previous) {
   if (!validToken(invitation)) throw invalidInvite()
-  if (!validPassword(password)) throw new HttpError(400, '密码需为 12 至 256 个字符。')
+  if (!validPassword(password)) throw new HttpError(400, '密码需为 8 至 256 个字符。')
   return transaction(pool, async db => {
     await checkAdmission(db)
     const { rows:[invite] } = await db.query(
@@ -62,26 +62,54 @@ export async function activate(pool, invitation, password, previous) {
   })
 }
 
-export async function login(pool, name, password, previous) {
-  if (!validLogin(name) || typeof password !== 'string' || !password || password.length > 256) throw invalid()
-  const { rows:[user] } = await pool.query('SELECT id,password_hash FROM employees WHERE login=$1 AND enabled', [name])
+// A shared initial password only reveals the change prompt. No ticket or
+// session exists until the personal code and the new password commit together.
+export async function login(pool, name, password, previous, {newPassword,activationCode} = {}) {
+  // Existing scrypt accounts were created using UTF-16 length, so only
+  // enforce the new minimum when setting a password.
+  if (!validAccount(name) || typeof password !== 'string' || !password || !password.isWellFormed() || [...password].length > 256) throw invalid()
+  const { rows:[user] } = await pool.query(
+    'SELECT id,password_hash,must_change_password FROM employees WHERE login=$1 AND enabled', [name])
   if (!await verifyPassword(password, user?.password_hash) || !user) throw invalid()
+
+  const changing = newPassword !== undefined || activationCode !== undefined
+  if (user.must_change_password && !changing) return null
+  if (changing) {
+    if (!user.must_change_password) throw invalid()
+    if (!validToken(activationCode)) throw new HttpError(400,'请填写管理员单独发给你的个人启用码。')
+    if (!validPassword(newPassword)) throw new HttpError(400,'新密码需为 8 至 256 个字符。')
+    if (newPassword === password) throw new HttpError(400,'新密码不能与初始密码相同。')
+  }
+  // Avoid holding a connection or login lock during either expensive hash.
+  const upgrading = isLegacyHash(user.password_hash)
+  if (upgrading && !validPassword(password)) throw invalid()
+  const replacement = changing || upgrading
+    ? await hashPassword(changing ? newPassword : password) : null
   return transaction(pool, async db => {
     await checkAdmission(db)
     await lockLogin(db,name)
-    const check = await db.query('SELECT id FROM employees WHERE id=$1 AND enabled AND password_hash=$2',
-      [user.id, user.password_hash])
-    if (!check.rowCount) throw invalid()
+    if (replacement) {
+      const {rows:[result]} = await db.query('SELECT public.replace_password($1,$2,$3,$4) AS ok',
+        [user.id,user.password_hash,replacement,changing ? digest(activationCode) : null])
+      if (!result.ok) {
+        if (changing) throw new HttpError(401,'个人启用码无效或登录信息已变化，请核对后重试。')
+        throw invalid()
+      }
+    } else {
+      const check = await db.query('SELECT id FROM employees WHERE id=$1 AND enabled AND NOT must_change_password AND password_hash=$2',
+        [user.id, user.password_hash])
+      if (!check.rowCount) throw invalid()
+    }
     return createSession(db, user.id, previous)
   })
 }
 
 const selection = `SELECT s.id AS sid, s.owner_id, s.expires_at, s.generation AS login_generation,
-  e.login, w.id, w.state, w.generation, w.operation_id, w.failure, host(w.address) AS address,
+  e.login, e.display_name, w.id, w.state, w.generation, w.operation_id, w.failure, host(w.address) AS address,
   w.archive_pending,w.archive_error,w.pending_at,w.pulse_at,w.dsh_login,
   (SELECT maintenance_id IS NOT NULL FROM scheduler_state) AS maintenance
   FROM login_sessions s JOIN employees e ON e.id=s.owner_id JOIN workspaces w ON w.owner_id=e.id
-  WHERE e.enabled AND s.expires_at>now() AND s.revoked_at IS NULL`
+  WHERE e.enabled AND NOT e.must_change_password AND s.expires_at>now() AND s.revoked_at IS NULL`
 
 export async function session(db, value, workspaceId, allowStopped = false) {
   if (!validToken(value)) return null
@@ -131,7 +159,7 @@ export async function issueTicket(db, current) {
   const value = token()
   const result = await db.query(`INSERT INTO handoffs(token_hash,session_id,generation)
     SELECT $1,s.id,w.generation FROM login_sessions s JOIN employees e ON e.id=s.owner_id
-    JOIN workspaces w ON w.owner_id=e.id WHERE s.id=$2 AND s.revoked_at IS NULL AND e.enabled
+    JOIN workspaces w ON w.owner_id=e.id WHERE s.id=$2 AND s.revoked_at IS NULL AND e.enabled AND NOT e.must_change_password
     AND s.expires_at>now() AND w.state='ready' AND w.generation=$3
     AND (SELECT maintenance_id IS NULL FROM scheduler_state)`, [digest(value), current.sid, current.generation])
   if (!result.rowCount) throw new HttpError(409, '工作区状态已更新，请重新进入。')

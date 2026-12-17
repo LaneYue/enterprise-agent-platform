@@ -1,4 +1,5 @@
-import { derive,digest,hashPassword,lockLogin,token,transaction,validLogin,validPassword } from '../../platform/src/shared.mjs'
+import { activationURL,derive,digest,hashPassword,lockLogin,lockLogins,loginKey,token,transaction,
+  validAccount,validLogin,validPassword } from '../../platform/src/shared.mjs'
 import { HttpError } from '../../platform/src/store.mjs'
 import { renameGrantDepartment } from './groups.mjs'
 
@@ -54,6 +55,10 @@ function* importRecords(text) {
   if(quoted)invalid()
 }
 
+// Short account codes have historically been imported in lowercase. Keep the
+// stored spelling of an email separate from its case-insensitive conflict key.
+export const invitedLogin=value=>typeof value==='string'&&!value.includes('@')?value.toLowerCase():value
+
 // Existing one/two-column imports are unchanged. An explicit third header
 // prevents a forgotten password, e-mail or notes column from granting access.
 export function parsePeople(text) {
@@ -61,7 +66,8 @@ export function parsePeople(text) {
   const rows=[],seen=new Set()
   let first=true,withGroups=false
   for(const {line,cells} of importRecords(text)) {
-    const login=cells[0].toLowerCase()
+    const login=invitedLogin(cells[0])
+    const key=loginKey(login)
     const header=first&&['员工账号','账号','login'].includes(login)&&
       ['部门','所属部门','department'].includes(cells[1]?.toLowerCase())
     first=false
@@ -82,9 +88,9 @@ export function parsePeople(text) {
     }catch(e){error=e.message}
     if(cells.length>(withGroups?3:2))error=withGroups?'只接受账号、部门和用户组三列':'只接受账号和部门两列'
     else if(!validLogin(login))error='账号格式无效'
-    else if(seen.has(login))error='文件内账号重复'
-    if(!error)seen.add(login)
-    rows.push({line,login:login.slice(0,64),department:name,groups,error})
+    else if(seen.has(key))error='文件内账号重复'
+    if(!error)seen.add(key)
+    rows.push({line,login,department:name,groups,error})
   }
   check(rows.length>0&&rows.length<=500,'请提供 1 至 500 行员工信息。')
   return rows
@@ -95,19 +101,21 @@ async function batch(cfg,db,{text,groupIds=[],proof}) {
   check(Array.isArray(groupIds)&&groupIds.length===new Set(groupIds).size&&
     groupIds.every(id=>typeof id==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)),
     '请从已有用户组中选择本批次的预设。')
-  const names=rows.filter(r=>!r.error).map(r=>r.login).sort()
+  const names=rows.filter(r=>!r.error).map(r=>loginKey(r.login))
   if(proof==null)await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
   else {
-    for(const name of names)await lockLogin(db,name)
+    await lockLogins(db,names)
     // Serialize only the confirmation, never the operator's review time.
     // A concurrent catalog update invalidates this preview instead of waiting.
     await db.query(`LOCK TABLE departments,user_groups,user_group_members,resource_grants,skill_reviews,
       data_views,mcp_services,mcp_tools,mcp_connections,model_providers,model_secrets
       IN SHARE ROW EXCLUSIVE MODE NOWAIT`)
   }
-  const existing=await db.query(`SELECT login,'账号已存在' AS reason FROM employees WHERE login=ANY($1::text[])
-    UNION ALL SELECT login,'已有有效邀请' FROM invitations WHERE login=ANY($1::text[]) AND expires_at>clock_timestamp()`,[names])
-  const reasons=new Map(existing.rows.map(item=>[item.login,item.reason]))
+  const existing=await db.query(`SELECT public.login_key(login) AS key,'账号已存在' AS reason
+      FROM employees WHERE public.login_key(login)=ANY($1::text[])
+    UNION ALL SELECT public.login_key(login),'已有有效邀请' FROM invitations
+      WHERE public.login_key(login)=ANY($1::text[]) AND expires_at>clock_timestamp()`,[names])
+  const reasons=new Map(existing.rows.map(item=>[item.key,item.reason]))
   const labels=rows.filter(r=>!r.error).flatMap(r=>r.groups)
   const {rows:groups}=await db.query(`SELECT id,name,revision FROM user_groups
     WHERE id=ANY($1::uuid[]) OR name=ANY($2::text[]) ORDER BY id`,[groupIds,labels])
@@ -116,7 +124,8 @@ async function batch(cfg,db,{text,groupIds=[],proof}) {
   const common=groupIds.map(id=>byId.get(id).name)
   for(const r of rows) {
     if(r.error)continue
-    if(reasons.has(r.login))r.error=reasons.get(r.login)
+    const reason=reasons.get(loginKey(r.login))
+    if(reason)r.error=reason
     else if(r.groups.some(name=>!byName.has(name)))r.error='用户组不存在，请先创建或核对名称。'
     else r.groups=[...new Set([...common,...r.groups])]
   }
@@ -135,19 +144,24 @@ async function batch(cfg,db,{text,groupIds=[],proof}) {
   if(proof==null)return {rows,proof:signature,count:ready.length,presets:common,grants:ready.length?grants:[]}
   check(proof===signature,outdated,409)
   check(ready.length,'没有可导入的员工。')
-  const links=[]
+  const links=[],tickets=[]
   for(const {login,department:name,groups:presets} of ready) {
-    if(name)await db.query('INSERT INTO departments(name) VALUES($1) ON CONFLICT DO NOTHING',[name])
     const code=token()
-    const result=await db.query(`INSERT INTO invitations(login,token_hash,expires_at,department,preset_groups)
-      VALUES($1,$2,clock_timestamp()+interval '24 hours',$3,$4::uuid[]) ON CONFLICT(login) DO UPDATE
-      SET token_hash=EXCLUDED.token_hash,department=EXCLUDED.department,expires_at=EXCLUDED.expires_at,
-        preset_groups=EXCLUDED.preset_groups WHERE invitations.expires_at<=clock_timestamp()`,
-    [login,digest(code),name||null,presets.map(label=>byName.get(label))])
-    check(result.rowCount,outdated,409)
-    await audit(db,'invitation_issued',login,null,name||null)
-    links.push({login,department:name,groups:presets,url:cfg.origin+'/#activate='+code+'&user='+login})
+    tickets.push({login,hash:digest(code),dept:name||null,presets:presets.map(label=>byName.get(label))})
+    links.push({login,department:name,groups:presets,url:activationURL(cfg.origin,code,login)})
   }
+  if(depts.length)await db.query('INSERT INTO departments(name) SELECT unnest($1::text[]) ON CONFLICT DO NOTHING',[depts])
+  // Only expired invitations may be replaced, including a previous spelling of the same email.
+  const issued=await db.query(`WITH saved AS (
+      INSERT INTO invitations(login,token_hash,expires_at,department,preset_groups)
+      SELECT login,hash,clock_timestamp()+interval '24 hours',dept,presets
+      FROM jsonb_to_recordset($1) AS batch(login text,hash text,dept text,presets uuid[])
+      ON CONFLICT(public.login_key(login)) DO UPDATE SET login=EXCLUDED.login,token_hash=EXCLUDED.token_hash,
+        department=EXCLUDED.department,expires_at=EXCLUDED.expires_at,preset_groups=EXCLUDED.preset_groups
+      WHERE invitations.expires_at<=clock_timestamp() RETURNING login,department
+    ) INSERT INTO activity(kind,resource,source,actor,outcome)
+      SELECT 'invitation_issued',login,department,'admin','success' FROM saved`,[JSON.stringify(tickets)])
+  check(issued.rowCount===ready.length,outdated,409)
   return {links}
 }
 
@@ -184,11 +198,11 @@ async function changeDepartment(cfg,db,{name,previous,proof}) {
 export async function managePeople(cfg,pool,body) {
   const {login,action}=body
   if(action==='password') {
-    check(validLogin(login)&&validPassword(body.password),'请核对账号，密码需为 12 至 256 个字符。')
+    check(validAccount(login)&&validPassword(body.password),'请核对账号，密码需为 8 至 256 个字符。')
     const hash=await hashPassword(body.password)
     return transaction(pool,async db=>{
       await lockLogin(db,login)
-      const {rows:[who]}=await db.query('UPDATE employees SET password_hash=$2 WHERE login=$1 RETURNING id',[login,hash])
+      const {rows:[who]}=await db.query('UPDATE employees SET password_hash=$2,must_change_password=false,activation_hash=NULL WHERE login=$1 RETURNING id',[login,hash])
       check(who,'员工不存在。',404)
       await db.query('UPDATE login_sessions SET revoked_at=now() WHERE owner_id=$1 AND revoked_at IS NULL',[who.id])
       await db.query('DELETE FROM handoffs WHERE session_id IN (SELECT id FROM login_sessions WHERE owner_id=$1)',[who.id])

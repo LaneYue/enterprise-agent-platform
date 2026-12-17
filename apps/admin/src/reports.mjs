@@ -1,4 +1,5 @@
 import { once } from 'node:events'
+import { validAccount,validLogin } from '../../platform/src/shared.mjs'
 import { HttpError } from '../../platform/src/store.mjs'
 
 const pageSize=25
@@ -12,7 +13,8 @@ function filters(input) {
   const {type,from='',to='',login='',provider='',model='',kind='',page=1}=input
   const usage=type==='usage'
   if(!['usage','audit'].includes(type)||!Number.isSafeInteger(page)||page<1||page>1000000||
-     ![from,to,login,provider,model,kind].every(s=>typeof s==='string'&&s.length<=128&&!/[\x00-\x1f]/.test(s)))invalid()
+     (login!==''&&!validAccount(login))||
+     ![from,to,provider,model,kind].every(s=>typeof s==='string'&&s.length<=128&&!/[\x00-\x1f]/.test(s)))invalid()
   const values=[],clauses=[]
   const time=usage?'u.started_at':'a.occurred_at'
   function bind(value) {values.push(value);return '$'+values.length}
@@ -32,12 +34,12 @@ function filters(input) {
     coalesce(u.provider_id::text,'builtin') AS "providerId",u.model,u.protocol,
     u.outcome,u.http_status AS status,u.input_tokens AS input,u.cached_tokens AS cached,u.output_tokens AS output,
     u.input_tokens+u.cached_tokens+u.output_tokens AS tokens`:`a.seq AS id,a.occurred_at AS time,${account} AS login,a.kind,a.resource,a.source,a.generation,
-    a.kind IN ('login','logout','activated','wake_requested','skill_save','skill_share','skill_cancel','skill_delete',
+    a.kind IN ('login','logout','activated','password_changed','password_upgraded','wake_requested','skill_save','skill_share','skill_cancel','skill_delete',
       'skill_toggle','skill_restore','data_read','data_denied','mcp_call','mcp_denied') AS "employeeAction",
-    coalesce(a.actor,CASE WHEN a.kind IN ('admin_login','admin_logout','invitation_issued','disabled','enabled','model_granted',
+    coalesce(a.actor,CASE WHEN a.kind IN ('admin_login','admin_logout','legacy_imported','invitation_issued','disabled','enabled','model_granted',
       'model_revoked','policy_changed','budget_changed','skill_approved','skill_rejected','skill_revoked','department_changed',
       'data_published','data_granted','data_revoked','restored') THEN 'admin'
-      WHEN a.kind IN ('login','logout','activated','wake_requested','skill_save','skill_share','skill_cancel','skill_delete',
+      WHEN a.kind IN ('login','logout','activated','password_changed','password_upgraded','wake_requested','skill_save','skill_share','skill_cancel','skill_delete',
       'skill_toggle','skill_restore','data_read','data_denied') THEN e.login ELSE 'system' END) AS actor,
     a.outcome`
   const order=' ORDER BY '+time+' DESC,'+(usage?'u.id':'a.seq')+' DESC'
@@ -105,7 +107,8 @@ export async function report(pool,input,res) {
       provider_name AS name FROM model_usage ORDER BY provider_id,started_at DESC`:
       'SELECT DISTINCT kind FROM activity ORDER BY kind')
     const accounts=usage?[]:(await db.query(`SELECT DISTINCT resource AS login FROM activity
-      WHERE kind='invitation_issued' AND resource ~ '^[a-z0-9][a-z0-9_-]{0,31}$' ORDER BY resource`)).rows.map(r=>publicText(r.login))
+      WHERE kind='invitation_issued' AND resource IS NOT NULL ORDER BY resource`)).rows
+      .filter(r=>validLogin(r.login)).map(r=>publicText(r.login))
     await db.query('COMMIT')
     return {page,pageSize,summary,rows:rows.map(sanitize),options:options.map(sanitize),accounts}
   } catch(error) {
