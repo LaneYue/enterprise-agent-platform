@@ -91,7 +91,7 @@ async function scenario({cfg,pool,row}) {
     const second = await invite(pool,b.name)
     const passA = secret(), passB = secret()
     await a.page.goto('/login')
-    assert.equal(await a.page.title(),'登录 · workthink')
+    assert.equal(await a.page.title(),'登录 · WorkThink')
     await screenshot(a.page,'login')
     await a.page.setViewportSize({width:375,height:760})
     assert(await a.page.evaluate(()=>document.body.scrollWidth === innerWidth))
