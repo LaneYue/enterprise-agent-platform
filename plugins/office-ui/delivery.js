@@ -1,12 +1,33 @@
 // Managed personal containers only. The prompt and present guard use the same
 // session root as the archive. Temporary files and shell commands are unaffected.
 import { accessSync, constants, lstatSync, realpathSync } from 'node:fs'
-import { basename, isAbsolute, join, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { maxFileBytes, prepareBatch } from './outbox.js'
 
 export { maxFileBytes }
 const prepared=new Map()
 const deliveryKey=(session,callId)=>session.id+'\0'+callId
+
+function contains(parent,child) {
+  const rel=relative(parent,child)
+  return rel==='' || (!isAbsolute(rel) && rel!=='..' && !rel.startsWith('..'+sep))
+}
+
+// Managed personal containers keep DSH data under WORKTHINK_HOME while the
+// native session directory may live directly in the container home. Accept
+// both layouts, but never treat the private DSH store as a deliverable root.
+export function isAllowedSessionDirectory(home,cwd) {
+  if(!home || !cwd || !isAbsolute(home) || !isAbsolute(cwd)) return false
+  try {
+    const configRoot=realpathSync(home)
+    const containerRoot=realpathSync(dirname(configRoot))
+    const sessionRoot=realpathSync(cwd)
+    if(sessionRoot!==resolve(cwd)) return false
+    const managedRoot=join(configRoot,'workspaces')
+    return contains(managedRoot,sessionRoot) ||
+      (contains(containerRoot,sessionRoot) && !contains(configRoot,sessionRoot))
+  } catch { return false }
+}
 
 export function deliveryGuide(cwd) {
   return [
@@ -20,7 +41,7 @@ export function deliveryGuide(cwd) {
 }
 
 export function deliveryPaths(home,cwd,files) {
-  if(!isAbsolute(cwd)||!resolve(cwd).startsWith(join(home,'workspaces')+sep)||
+  if(!isAllowedSessionDirectory(home,cwd)||
       !Array.isArray(files)||!files.length||files.length>100) throw Error('invalid delivery')
   return files.map(({path})=>{
     const file=resolve(cwd,path)

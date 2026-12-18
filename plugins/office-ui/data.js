@@ -3,8 +3,9 @@ import { Client,StreamableHTTPClientTransport } from '@modelcontextprotocol/clie
 import { createMcpToolDefinition } from '@deepseek-ai/dsh-mcp-client'
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { mkdtemp,readFile,realpath,rename,rm } from 'node:fs/promises'
-import { join,relative,sep } from 'node:path'
+import { mkdtemp,readFile,rename,rm } from 'node:fs/promises'
+import { join,relative } from 'node:path'
+import { isAllowedSessionDirectory } from './delivery.js'
 
 const failure=text=>({isError:true,content:[{type:'text',text}]})
 
@@ -31,8 +32,7 @@ const intake=async()=>JSON.parse(await readFile('/tmp/workthink-intake.json','ut
 
 async function exportData(view,exec) {
   const cwd=exec.agent?.session.header.cwd
-  const parent=join(process.env.WORKTHINK_HOME,'workspaces')+sep
-  if(!cwd || !cwd.startsWith(parent) || await realpath(cwd)!==cwd) throw Error('Workspace unavailable')
+  if(!isAllowedSessionDirectory(process.env.WORKTHINK_HOME,cwd)) throw Error('Workspace unavailable')
   const input=JSON.stringify({fields:view.fields,records:view.records})
   if (createHash('sha256').update(input).digest('hex')!==view.digest) throw Error('Snapshot differs')
   const dir=await mkdtemp(join(cwd,'企业数据-'))
