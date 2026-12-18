@@ -35,6 +35,21 @@ export async function employee(browser,lab,name,{start=true}={}) {
   return {context,open,wake,name,password}
 }
 
+// Open HOME directly, or create and select a named folder below it.
+export async function addWorkspace(page,name) {
+  const button=label=>page.getByRole('button',{name:label,exact:true})
+  await button('添加工作区').click()
+  const dialog=page.getByRole('dialog',{name:'选择工作区目录'})
+  if(name) {
+    await button('新建文件夹').click()
+    await page.getByRole('textbox',{name:'文件夹名称'}).fill(name)
+    await button('创建').click()
+    await dialog.getByRole('button',{name,exact:true}).first().waitFor()
+  }
+  await dialog.getByRole('button',{name:'打开',exact:true}).click()
+  await button('选择工作区').filter({hasText:name??'workthink'}).waitFor()
+}
+
 export async function sendSheet(page,buffer,prompt) {
   const draft=page.locator('[data-composer-input]:visible')
   await draft.drop({files:{name:'数据.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer}})

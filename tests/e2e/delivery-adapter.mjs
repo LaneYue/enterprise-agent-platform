@@ -16,12 +16,18 @@ export function apply(ctx) {
     async *stream({purpose,messages,system}) {
       const result=id=>messages.findLast(m=>m.role==='tool'&&m.toolCallId===id)
       const prompt=JSON.stringify([messages,system])
-      const guided=prompt.includes('workthink 文件交付规则')&&prompt.includes('workspaces/delivery-test')
-      const doc='/home/workthink/report.txt'
+      const home=prompt.includes('请在主目录')
+      const cwd=home?'/home/workthink':prompt.includes('请在自定义工作区')?
+        '/home/workthink/newyork':'/home/workthink/.workthink/workspaces/delivery-test'
+      const guide='workthink 文件交付规则：当前会话工作目录为 '+JSON.stringify(cwd)+'。'
+      const guided=prompt.includes(JSON.stringify(guide).slice(1,-1))
+      // HOME permits report.txt. Mix in a synthetic dotfile to test rejection there.
+      const doc=home?'.wt-qa-config':'/home/workthink/report.txt'
       const other={path:'data.csv',description:'表格'}
       if(!purpose){
         if(!result('make'))return yield* call('make','bash',{
-          command:'printf 123 > data.csv && printf TEST42 > "$HOME/report.txt"',description:'生成合成成果'})
+          command:'printf 123 > data.csv && printf TEST42 > "$HOME/report.txt"'+
+            (home?' && printf SYNTHETIC > .wt-qa-config':''),description:'生成合成成果'})
         if(!result('bad'))return yield* call('bad','present',{files:[other,{path:doc}]})
         if(result('bad').isError&&JSON.stringify(result('bad').content).includes('重新调用 present')){
           if(!result('fix'))return yield* call('fix','bash',{

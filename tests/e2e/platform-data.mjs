@@ -10,7 +10,7 @@ import { issueAdminFile } from '../../apps/admin/src/operations.mjs'
 import { docker } from '../../apps/scheduler/src/deployment.mjs'
 import { configureModel,restartConfiguredWorkspace } from '../../apps/scheduler/src/model-access.mjs'
 import { reserveRelayPort } from '../../apps/scheduler/src/model-relay.mjs'
-import { employee } from './employee.mjs'
+import { addWorkspace,employee } from './employee.mjs'
 import { installAdapter } from './offline-model.mjs'
 import { withLab,until } from './platform-lab.mjs'
 import { workbook } from '../office/fixtures.mjs'
@@ -40,7 +40,8 @@ async function probe(row,call=false) {
   return JSON.parse(await docker(['exec','-i',row.container_id,'node','--input-type=module'],{input}))
 }
 
-await withLab(async lab=>{
+// Keep explicit live runs single-shot. Cover both workspace layouts offline.
+for(const custom of live?[false]:[false,true]) await withLab(async lab=>{
   const {cfg,pool,row}=lab
   const browser=await chromium.launch({channel:process.env.WORKTHINK_BROWSER||'chrome',headless:true})
   const name='data-authorized'
@@ -57,6 +58,7 @@ await withLab(async lab=>{
     await writeFile(file,JSON.stringify(table))
     const person=await row(name),other=await row(bob.name)
     a=await alice.open()
+    if(custom) await addWorkspace(a,'newyork')
     const b=await bob.open()
     assert.deepEqual(await sources(a),[])
     assert.deepEqual(await probe(other,true),{names:[],denied:true})
@@ -115,6 +117,11 @@ await withLab(async lab=>{
     },'No summary delivered',live?300000:46000)
     const {rows:results}=await pool.query(`SELECT name,bytes FROM file_versions WHERE kind='result' AND owner_id=$1`,[person.owner_id])
     assert.equal(results.length,1)
+    if(!live) {
+      const cwd=custom?'/home/workthink/newyork':'/home/workthink/.workthink/workspaces/'+name
+      await docker(['exec','-w',cwd,person.container_id,'sh','-ec',
+        'test -s 企业数据-*/regional-v1.xlsx && test -s 分析汇总.xlsx'])
+    }
     const zip=unzipSync(results[0].bytes)
     const sheet=strFromU8(zip['xl/worksheets/sheet1.xml'])
     for(const number of ['212.29','-10.03','202.26']) assert(sheet.includes('<v>'+number+'</v>'),number)
@@ -122,7 +129,7 @@ await withLab(async lab=>{
     await writeFile(output+'/分析汇总.xlsx',results[0].bytes)
     await a.locator('[data-presented-file]').first().waitFor()
     await a.screenshot({path:output+'/delivery.png'})
-    console.log('Native DSH + MCP + isolated Python + presented XLSX verified, net 202.26')
+    console.log(custom?'newyork':'default','Native DSH + MCP + isolated Python + presented XLSX verified, net 202.26')
     await draft.click()
     await a.keyboard.insertText('请保留这段文字')
     const original=await draft.innerText()

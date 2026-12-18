@@ -20,7 +20,7 @@ export function apply(ctx) {
   if (process.platform === 'linux' && process.env.WORKTHINK_MANAGED === '1') {
     ctx.inject(['systemPrompt','workingDirectory','tools'],async fork=>{
       const { registerDelivery }=await import('./delivery.js')
-      registerDelivery(fork,process.env.WORKTHINK_HOME)
+      registerDelivery(fork)
       fork.systemPrompt.context({
         name:'workthink:personal-skills',interpolate:false,required:true,
         order:fork.systemPrompt.getContextOrder('WORKING_DIRECTORY')+2,
@@ -53,7 +53,7 @@ export function apply(ctx) {
       })
       fork.effect(()=>()=>clearTimeout(timer))
     })
-    ctx.inject(['skills','tools'],async fork=>{
+    ctx.inject(['skills','tools','workingDirectory'],async fork=>{
       const { provider,bindDiscovery }=await import('./skills.js')
       const { requestSkills }=await import('./runtime.js')
       const { registerDataBridge }=await import('./data.js')

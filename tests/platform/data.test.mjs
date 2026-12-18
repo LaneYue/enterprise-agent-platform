@@ -1,10 +1,41 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { mkdir,mkdtemp,realpath,rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { validateTable,setDataAccess } from '../../apps/admin/src/data.mjs'
 import { dataService } from '../../mcp/gateway/service.mjs'
-import { withDataClient } from '../../plugins/office-ui/data.js'
+import { dataDirectory,withDataClient } from '../../plugins/office-ui/data.js'
 
 const sample={name:'region_sales',title:'分区销售',description:'用于合成验证',fields:['地区','金额'],records:[['东',19.23],['南',-5.23]]}
+
+test('data exports follow the active workspace and never fall back to the initial directory',async t=>{
+  const root=await mkdtemp(join(await realpath(tmpdir()),'wt-data-'))
+  t.after(()=>rm(root,{recursive:true}))
+  const home=join(root,'.workthink')
+  const initial=join(home,'workspaces','employee')
+  const custom=join(root,'newyork')
+  await mkdir(initial,{recursive:true})
+  await mkdir(custom)
+  const session={header:{cwd:initial},current:initial}
+  const ctx={workingDirectory:{get:s=>s.current}}
+  const env={HOME:root,WORKTHINK_HOME:home}
+  const nested=join(custom,'.cache')
+  await mkdir(nested)
+  for(const dir of [initial,custom,nested,root]){
+    session.current=dir
+    assert.equal(dataDirectory(ctx,session,env),dir)
+  }
+  for(const name of ['.workthink','.venv','.local','.agents','.config','.ssh','.hidden/nested']){
+    session.current=join(root,name)
+    await mkdir(session.current,{recursive:true})
+    assert.throws(()=>dataDirectory(ctx,session,env),/Workspace unavailable/,name)
+  }
+  session.current=custom
+  for(const bad of [{WORKTHINK_HOME:home},{HOME:root},{...env,HOME:custom},{...env,WORKTHINK_HOME:initial}])
+    assert.throws(()=>dataDirectory(ctx,session,bad),/Workspace unavailable/)
+  assert.equal(dataDirectory(ctx,session,env),custom)
+})
 
 test('only a bounded table with unique headers and literal data can be published',async()=>{
   const parsed=validateTable(sample)
