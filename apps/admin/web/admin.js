@@ -76,9 +76,28 @@ function collapse(active) {
   el('toggle').setAttribute('aria-label',el('toggle').title)
   el('toggle').setAttribute('aria-expanded',String(!active))
 }
+const customSelect=typeof CSS!=='undefined'&&CSS.supports?.('appearance','base-select')
+function enhanceSelect(node) {
+  if(!customSelect||!node||node.querySelector('selectedcontent')) return node
+  const trigger=document.createElement('button')
+  trigger.type='button'
+  trigger.tabIndex=-1
+  trigger.setAttribute('aria-hidden','true')
+  trigger.append(document.createElement('selectedcontent'))
+  node.prepend(trigger)
+  return node
+}
+function setOptions(node,...items) {
+  const trigger=node.firstElementChild?.tagName==='BUTTON'?node.firstElementChild:null
+  if(trigger) node.replaceChildren(trigger,...items)
+  else node.replaceChildren(...items)
+}
+enhanceSelect(el('filter'))
 for(const item of document.querySelectorAll('nav button,#invite,#logout')) {
-  item.title=item.textContent.trim()
-  item.setAttribute('aria-label',item.title)
+  const label=item.textContent.trim()
+  item.dataset.title=label
+  item.title=label
+  item.setAttribute('aria-label',label)
 }
 el('toggle').onclick=()=>{
   const active=!el('app').classList.contains('compact')
@@ -112,6 +131,8 @@ function lock(text) {
   el('reason').textContent=text
   el('how').hidden=false
   for (const id of ['rows','fields','metrics']) el(id).replaceChildren()
+  for (const badge of document.querySelectorAll('.nav-badge')) badge.remove()
+  for (const item of document.querySelectorAll('nav button')) if(item.dataset.title) item.title=item.dataset.title
 }
 async function request(path,body) {
   const {signal}=session
@@ -133,6 +154,35 @@ function button(text,onClick) {
   b.onclick=onClick
   return b
 }
+function actionButton(text,onClick,variant) {
+  const b=button(text,onClick)
+  if(variant) b.classList.add('action-'+variant)
+  return b
+}
+function actionSep() {
+  const s=create('span',null,'action-sep')
+  s.setAttribute('aria-hidden','true')
+  return s
+}
+function setNavBadge(id,count,danger=false,unit='') {
+  const navBtn=el(id)
+  if(!navBtn)return
+  const base=navBtn.dataset.title||navBtn.getAttribute('aria-label')||''
+  let badge=navBtn.querySelector('.nav-badge')
+  if(!count) {
+    badge?.remove()
+    if(base) navBtn.title=base
+    return
+  }
+  if(!badge) {
+    badge=create('span',null,'nav-badge')
+    badge.setAttribute('aria-hidden','true')
+    navBtn.append(badge)
+  }
+  badge.textContent=count>99?'99+':String(count)
+  badge.classList.toggle('danger',danger)
+  if(base) navBtn.title=unit?base+'（'+count+' '+unit+'）':base+'（'+count+'）'
+}
 const paragraph=text=>create('p',text)
 function field(title,value,type='text',attrs={}) {
   const label=create('label',title)
@@ -144,7 +194,7 @@ function field(title,value,type='text',attrs={}) {
 }
 function select(title,choices,value) {
   const label=create('label',title)
-  const input=create('select')
+  const input=enhanceSelect(create('select'))
   for (const [key,name] of Object.entries(choices)) input.add(new Option(name,key))
   input.value=value
   label.append(input)
@@ -259,7 +309,7 @@ function importTable() {
     if(result.revision) return '已登记 '+result.name+' 第 '+result.revision+' 版，请为员工分配数据权限。'
     if(!source.isConnected||current!==version) return false
     if(result.sheets) {
-      sheet.replaceChildren(new Option('请选择工作表',''))
+      setOptions(sheet,new Option('请选择工作表',''))
       for (const name of result.sheets) sheet.add(new Option(name,name))
       sheet.parentElement.hidden=false
       sheet.required=true
@@ -410,7 +460,7 @@ function skillRow(row) {
   const pending=row.state==='pending'
   const tag=create('span',pending?'待审核':'已发布','tag '+(pending?'waiting':'ready'))
   const actions=create('div',null,'actions')
-  if(pending) actions.append(button('审核发布',()=>review(row,'approve')),button('退回',()=>review(row,'reject')))
+  if(pending) actions.append(actionButton('审核发布',()=>review(row,'approve'),'primary'),actionSep(),actionButton('退回',()=>review(row,'reject'),'danger'))
   else actions.append(button('查看与下架',()=>review(row,'revoke')))
   const scope=stack(pending?'待选择':row.scopeLabel,pending?'':'当前生效 '+row.enabledCount+' 人')
   scope.className='skill-name'
@@ -461,16 +511,17 @@ function rowFor(row) {
   const state=status(row)
   const tag=create('span',state==='ready'&&row.draining?'即将休眠':stateNames[state]||state,'tag '+state)
   const actions=create('div',null,'actions')
-  if(state==='waiting') return cells([person,tag,'—',num('—'),'有效至 '+date(row.expires_at),num(button('重新邀请',()=>invite(row)))])
+  if(state==='waiting') return cells([person,tag,'—',num('—'),'有效至 '+date(row.expires_at),num(actionButton('重新邀请',()=>invite(row),'primary'))])
   const model=stack(modelDescription(row),row.reload?'待重启生效':row.effective?
     row.effective.count+' 个模型'+(row.effective.source?' · '+row.effective.source:''):null)
   model.className='model-name'
   if(row.hostSource&&row.effective)model.append(create('small','另有 DeepSeek · '+sources[row.hostSource]))
   if(row.paused)model.append(create('small','调用已暂停','danger-text'))
   if(tableView()) {
-    actions.append(button('模型授权',()=>grant(row)))
-    if(data.datasets.length) actions.append(button('数据授权',()=>dataAccess(row)))
-    actions.append(button('重置密码',()=>resetEmployee(row)),button(row.enabled?'停用':'恢复',()=>account(row)))
+    actions.append(actionButton('模型授权',()=>grant(row),'primary'))
+    if(data.datasets.length) actions.append(actionButton('数据授权',()=>dataAccess(row),'primary'))
+    actions.append(actionSep(),button('重置密码',()=>resetEmployee(row)),
+      actionButton(row.enabled?'停用':'恢复',()=>account(row),row.enabled?'danger':'positive'))
     const stateCell=create('div')
     stateCell.append(tag)
     if(row.archiveError)stateCell.append(create('small','归档异常','danger-text'))
@@ -478,7 +529,7 @@ function rowFor(row) {
       date(row.lastActive),num(actions)])
   }
   if(view==='models') {
-    actions.append(button('授权',()=>grant(row)),button('范围',()=>modelScope(row)))
+    actions.append(actionButton('授权',()=>grant(row),'primary'),button('范围',()=>modelScope(row)))
     const source=row.effective||row.source==='managed'||row.paused?model:stack(sources[row.source],families[row.models])
     return cells([person,source,num(stack(fmt(row.requests),row.limited?'已拦截 '+fmt(row.limited)+' 次':'')),
       num(fmt(row.input)),num(fmt(row.cached)),num(fmt(row.output)),
@@ -537,6 +588,7 @@ function renderMetrics(people) {
   states.replaceChildren(...shortcuts.map(([filter,label,n])=>{
     const item=button(label+' '+n,()=>navigate('people',filter))
     if(filter==='problem'&&n)item.classList.add('danger-text')
+    else if(n)item.classList.add('state-active')
     return item
   }))
   if(view==='resources') {
@@ -600,6 +652,8 @@ function render(personLogin) {
   el('deployment').textContent=data.stack+' · 本机 '+new URL(data.origin).port
   el('health').textContent=data.online?'调度器在线':'调度器离线'
   el('health').classList.toggle('off',!data.online)
+  setNavBadge('people',data.employees.filter(fault).length,true,'项异常')
+  setNavBadge('publishing',(data.reviews||[]).filter(r=>r.state==='pending').length,false,'项待审核')
   section.abort()
   section=new AbortController()
   const {signal}=section
