@@ -73,7 +73,7 @@ function editProvider(prior) {
   const defaults=select('供应商默认模型',{},'')
   const refresh=()=>{
     const prev=defaults.value
-    defaults.replaceChildren()
+    setOptions(defaults)
     for(const part of parts) defaults.add(new Option(part.name.value.trim()||part.id.value.trim()||'待填写模型',part.uid))
     if(parts.some(x=>x.uid===prev)) defaults.value=prev
     for(const item of parts)item.remove.disabled=parts.length<2
@@ -158,7 +158,7 @@ function grant(row) {
   const refresh=()=>{
     const active=choices.filter(c=>c.input.checked)
     const previous=preferred.value||row.selection?.preferred
-    preferred.replaceChildren(...active.map(c=>new Option(c.title,c.id)))
+    setOptions(preferred,...active.map(c=>new Option(c.title,c.id)))
     const pick=active.find(c=>c.id===previous)??active.find(c=>c.primary)??active[0]
     if(pick)preferred.value=pick.id
   }

@@ -16,19 +16,33 @@ function bulkEmployees() {
       const fields=el('fields')
       fields.append(paragraph('启用链接在 24 小时内有效，仅交给对应员工。关闭后不能再次查看，可在员工列表单独重新邀请。'))
       const bar=create('div',null,'copy-bar')
+      const barStatus=create('span','共 '+result.links.length+' 份启用链接')
+      barStatus.setAttribute('role','status')
       const copyAll=create('button','全部复制','copy-btn')
       copyAll.type='button'
+      let allTimer=0
       copyAll.onclick=async()=>{
+        clearTimeout(allTimer)
         const lines=result.links.map(e=>[e.login,e.department,...e.groups].filter(Boolean).join(' · ')+'\t'+e.url).join('\n')
         try {
           await navigator.clipboard.writeText(lines)
+          el('problem').textContent=''
           copyAll.textContent='已复制全部'
           copyAll.classList.add('copied')
-          message('已复制全部启用链接。')
-          setTimeout(()=>{if(copyAll.isConnected){copyAll.textContent='全部复制';copyAll.classList.remove('copied')}},2000)
-        } catch { message('复制失败，请逐条选中后按 Ctrl+C 复制。') }
+          barStatus.textContent='已复制全部 '+result.links.length+' 份启用链接'
+          allTimer=setTimeout(()=>{
+            if(!copyAll.isConnected)return
+            copyAll.textContent='全部复制'
+            copyAll.classList.remove('copied')
+            barStatus.textContent='共 '+result.links.length+' 份启用链接'
+          },2000)
+        } catch {
+          copyAll.textContent='全部复制'
+          copyAll.classList.remove('copied')
+          el('problem').textContent='复制失败，请逐条选中输入框后按 Ctrl+C 复制。'
+        }
       }
-      bar.append(create('span','共 '+result.links.length+' 份启用链接'),copyAll)
+      bar.append(barStatus,copyAll)
       fields.append(bar)
       for(const entry of result.links) {
         const labelText=[entry.login,entry.department,...entry.groups].filter(Boolean).join(' · ')
@@ -41,15 +55,24 @@ function bulkEmployees() {
         const copyOne=create('button','复制','copy-btn')
         copyOne.type='button'
         copyOne.setAttribute('aria-label','复制 '+entry.login+' 的启用链接')
+        let oneTimer=0
         copyOne.onclick=async()=>{
+          clearTimeout(oneTimer)
           try {
             await navigator.clipboard.writeText(entry.url)
+            el('problem').textContent=''
             copyOne.textContent='已复制'
             copyOne.classList.add('copied')
-            setTimeout(()=>{if(copyOne.isConnected){copyOne.textContent='复制';copyOne.classList.remove('copied')}},1800)
+            oneTimer=setTimeout(()=>{
+              if(!copyOne.isConnected)return
+              copyOne.textContent='复制'
+              copyOne.classList.remove('copied')
+            },1800)
           } catch {
+            copyOne.textContent='复制'
+            copyOne.classList.remove('copied')
             address.focus();address.select()
-            message('请按 Ctrl+C 复制选中的链接。')
+            el('problem').textContent='请按 Ctrl+C 复制选中的链接。'
           }
         }
         row.append(fieldLabel,copyOne)

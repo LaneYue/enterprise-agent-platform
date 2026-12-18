@@ -61,7 +61,7 @@ async function renderGroups(root,data,signal,initialLogin) {
     return container
   }
   function dropdown(title) {
-    const box=create('select')
+    const box=enhanceSelect(create('select'))
     box.setAttribute('aria-label',title)
     return box
   }
@@ -181,7 +181,7 @@ async function renderGroups(root,data,signal,initialLogin) {
       }
       const choices=catalog.filter(item=>item.kind==='model'&&applied.has(item.resource)&&item.enabled)
       const keep=manualChoice||before
-      preferred.replaceChildren(...choices.map(item=>new Option(item.title+' · '+modelId(item),item.resource)))
+      setOptions(preferred,...choices.map(item=>new Option(item.title+' · '+modelId(item),item.resource)))
       if(choices.some(item=>item.resource===keep))preferred.value=keep
       else {
         manualChoice=null
@@ -198,7 +198,7 @@ async function renderGroups(root,data,signal,initialLogin) {
     function draw() {
       manualChoice=null
       selected.clear()
-      preferred.replaceChildren()
+      setOptions(preferred)
       problem.textContent=''
       update()
       const subject=scope()

@@ -76,9 +76,28 @@ function collapse(active) {
   el('toggle').setAttribute('aria-label',el('toggle').title)
   el('toggle').setAttribute('aria-expanded',String(!active))
 }
+const customSelect=typeof CSS!=='undefined'&&CSS.supports?.('appearance','base-select')
+function enhanceSelect(node) {
+  if(!customSelect||!node||node.querySelector('selectedcontent')) return node
+  const trigger=document.createElement('button')
+  trigger.type='button'
+  trigger.tabIndex=-1
+  trigger.setAttribute('aria-hidden','true')
+  trigger.append(document.createElement('selectedcontent'))
+  node.prepend(trigger)
+  return node
+}
+function setOptions(node,...items) {
+  const trigger=node.firstElementChild?.tagName==='BUTTON'?node.firstElementChild:null
+  if(trigger) node.replaceChildren(trigger,...items)
+  else node.replaceChildren(...items)
+}
+enhanceSelect(el('filter'))
 for(const item of document.querySelectorAll('nav button,#invite,#logout')) {
-  item.title=item.textContent.trim()
-  item.setAttribute('aria-label',item.title)
+  const label=item.textContent.trim()
+  item.dataset.title=label
+  item.title=label
+  item.setAttribute('aria-label',label)
 }
 el('toggle').onclick=()=>{
   const active=!el('app').classList.contains('compact')
@@ -113,6 +132,7 @@ function lock(text) {
   el('how').hidden=false
   for (const id of ['rows','fields','metrics']) el(id).replaceChildren()
   for (const badge of document.querySelectorAll('.nav-badge')) badge.remove()
+  for (const item of document.querySelectorAll('nav button')) if(item.dataset.title) item.title=item.dataset.title
 }
 async function request(path,body) {
   const {signal}=session
@@ -144,11 +164,16 @@ function actionSep() {
   s.setAttribute('aria-hidden','true')
   return s
 }
-function setNavBadge(id,count,danger=false) {
+function setNavBadge(id,count,danger=false,unit='') {
   const navBtn=el(id)
   if(!navBtn)return
+  const base=navBtn.dataset.title||navBtn.getAttribute('aria-label')||''
   let badge=navBtn.querySelector('.nav-badge')
-  if(!count) {badge?.remove();return}
+  if(!count) {
+    badge?.remove()
+    if(base) navBtn.title=base
+    return
+  }
   if(!badge) {
     badge=create('span',null,'nav-badge')
     badge.setAttribute('aria-hidden','true')
@@ -156,6 +181,7 @@ function setNavBadge(id,count,danger=false) {
   }
   badge.textContent=count>99?'99+':String(count)
   badge.classList.toggle('danger',danger)
+  if(base) navBtn.title=unit?base+'（'+count+' '+unit+'）':base+'（'+count+'）'
 }
 const paragraph=text=>create('p',text)
 function field(title,value,type='text',attrs={}) {
@@ -168,7 +194,7 @@ function field(title,value,type='text',attrs={}) {
 }
 function select(title,choices,value) {
   const label=create('label',title)
-  const input=create('select')
+  const input=enhanceSelect(create('select'))
   for (const [key,name] of Object.entries(choices)) input.add(new Option(name,key))
   input.value=value
   label.append(input)
@@ -283,7 +309,7 @@ function importTable() {
     if(result.revision) return '已登记 '+result.name+' 第 '+result.revision+' 版，请为员工分配数据权限。'
     if(!source.isConnected||current!==version) return false
     if(result.sheets) {
-      sheet.replaceChildren(new Option('请选择工作表',''))
+      setOptions(sheet,new Option('请选择工作表',''))
       for (const name of result.sheets) sheet.add(new Option(name,name))
       sheet.parentElement.hidden=false
       sheet.required=true
@@ -626,8 +652,8 @@ function render(personLogin) {
   el('deployment').textContent=data.stack+' · 本机 '+new URL(data.origin).port
   el('health').textContent=data.online?'调度器在线':'调度器离线'
   el('health').classList.toggle('off',!data.online)
-  setNavBadge('people',data.employees.filter(fault).length,true)
-  setNavBadge('publishing',(data.reviews||[]).filter(r=>r.state==='pending').length,false)
+  setNavBadge('people',data.employees.filter(fault).length,true,'项异常')
+  setNavBadge('publishing',(data.reviews||[]).filter(r=>r.state==='pending').length,false,'项待审核')
   section.abort()
   section=new AbortController()
   const {signal}=section

@@ -46,6 +46,10 @@ body[data-ds-dark-theme]{
   --ink:var(--dsw-alias-label-primary,#f9fafb);
   --muted:var(--dsw-alias-label-secondary,#b8bfc9);
   --subtle:var(--dsw-alias-label-tertiary,#8e96a3);
+  --line:var(--dsw-alias-border-l2,rgba(255,255,255,.12));
+  --line-soft:var(--dsw-alias-border-l1,rgba(255,255,255,.06));
+  --edge:var(--dsw-alias-border-l3,rgba(255,255,255,.16));
+  --edge-strong:var(--dsw-alias-border-l4,rgba(255,255,255,.22));
   --canvas:var(--dsw-alias-bg-base,#151517);
   --panel:var(--dsw-alias-bg-layer-1,#232324);
   --surface-subtle:var(--dsw-static-neutral-bluish-900,#1b1b1c);
@@ -85,11 +89,11 @@ button,input,select,textarea{
 input:not([type=checkbox]):not([type=file]),textarea{
   background:var(--canvas);
 }
-input:not([type=checkbox]):hover:not(:disabled),
+input:not([type=checkbox]):not([type=file]):hover:not(:disabled),
 textarea:hover:not(:disabled){
   border-color:var(--edge-strong);
 }
-input:not([type=checkbox]):focus-visible,
+input:not([type=checkbox]):not([type=file]):focus-visible,
 textarea:focus-visible{
   outline:none;
   border-color:var(--link);
@@ -144,7 +148,16 @@ select:disabled{
     text-align:left;
     white-space:nowrap;
     overflow:hidden;
+  }
+  select>button{display:contents;font-weight:inherit;color:inherit}
+  select selectedcontent{
+    flex:1;
+    min-width:0;
+    display:block;
+    overflow:hidden;
     text-overflow:ellipsis;
+    white-space:nowrap;
+    text-align:left;
   }
   select:open{
     border-color:var(--link);
@@ -241,12 +254,11 @@ select:disabled{
     font-size:11.5px;
     letter-spacing:.02em;
   }
-  select optgroup:first-of-type{
+  select optgroup:first-child{
     margin-top:0;
     padding-top:0;
     border-top:0;
   }
-  select optgroup::picker-icon{display:none}
   select optgroup option{
     font-size:13.5px;
     font-weight:400;
@@ -990,7 +1002,7 @@ dialog:has(.provider-models){width:min(640px,94vw)}
   align-items:end;
 }
 .copy-row label{min-width:0}
-.copy-row input{font-family:var(--ds-font-family-code,ui-monospace,monospace);font-size:12.5px}
+#fields .copy-row input{font-family:var(--ds-font-family-code,ui-monospace,monospace);font-size:12.5px}
 .copy-btn{min-height:36px;padding:6px 12px;font-size:12.5px}
 .copy-btn.copied{
   color:var(--positive);
@@ -1180,6 +1192,7 @@ dialog:has(.provider-models){width:min(640px,94vw)}
   .toolbar{flex-wrap:wrap}
   th,td{padding-inline:12px}
   td .actions{gap:2px;flex-wrap:wrap;min-width:124px}
+  .action-sep{display:none}
 }
 
 /* Tablet / Narrow desktop */

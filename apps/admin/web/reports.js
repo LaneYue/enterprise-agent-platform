@@ -16,7 +16,7 @@ function reportPage(usage) {
   return async (root,overview,signal)=>{
     const type=usage?'usage':'audit'
     const current=reportFilters[type]??{from:usage?localDay().slice(0,8)+'01':'',to:usage?localDay():'',page:1}
-    let submitted,sequence=0,edited=false,exporting=false
+    let submitted,sequence=0,edited=false,exporting=false,hydrated=false,hasRows=false
     const toolbar=create('div',null,'feature-toolbar')
     const back=create('button','返回模型用量')
     back.type='button'
@@ -37,7 +37,10 @@ function reportPage(usage) {
         a.click()
         setTimeout(()=>URL.revokeObjectURL(a.href),1000)
       } catch(e){if(!signal.aborted&&sequence===stamp)message(e.message)}
-      finally {exporting=false;download.disabled=edited||!submitted}
+      finally {
+        exporting=false
+        download.disabled=edited||!submitted||!hasRows
+      }
     }
     download.disabled=true
     toolbar.append(create('small','按北京时间筛选，导出包含全部匹配记录'),download)
@@ -64,7 +67,7 @@ function reportPage(usage) {
         from.value=f
         to.value=t
         syncPresets()
-        void read(1)
+        void read(1,!hydrated)
       }
       presetButtons.push({btn,range})
       presets.append(btn)
@@ -72,7 +75,7 @@ function reportPage(usage) {
     const filters=create('form',null,'report-filters')
     const field=(name,kind,choices={})=>{
       const label=create('label',name)
-      const e=create(kind==='select'?'select':'input')
+      const e=kind==='select'?enhanceSelect(create('select')):create('input')
       if(kind==='select')for(const [v,name] of Object.entries(choices))e.add(new Option(name,v))
       else {e.type=kind;e.maxLength=128}
       label.append(e)
@@ -115,7 +118,9 @@ function reportPage(usage) {
     const rowFor=r=>{
       const time=new Date(r.time).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})
       const formatted=stack(time.slice(0,time.indexOf(' ')),time.slice(time.indexOf(' ')+1))
-      const badge=create('span',reportOutcomes[r.outcome]??r.outcome,'tag '+outcomeTone(r.outcome))
+      const outcomeLabel=reportOutcomes[r.outcome]??r.outcome
+      const tone=outcomeTone(r.outcome)
+      const badge=outcomeLabel?create('span',outcomeLabel,tone?'tag '+tone:'tag'):null
       if(!usage)return cells([formatted,eventNames[r.kind]??r.kind,
         r.employeeAction?'员工 · '+r.actor:r.actor==='admin'?'管理员':r.actor==='system'?'系统':r.actor,r.login,
         r.resource,r.source,badge])
@@ -130,33 +135,38 @@ function reportPage(usage) {
         }
         cell('供应商与模型',r.provider+' · '+r.model+' · '+r.protocol,true)
         cell('Token 用量',r.outcome==='success'?'普通输入 '+fmt(r.input)+' + 缓存命中 '+fmt(r.cached)+' + 输出 '+fmt(r.output)+' = '+fmt(r.tokens)+' Token':
-          r.outcome==='incomplete'?'服务未返回完整用量，未计入 Token 总数。':reportOutcomes[r.outcome]??r.outcome,true)
+          r.outcome==='incomplete'?'服务未返回完整用量，未计入 Token 总数。':outcomeLabel??'—',true)
         cell('HTTP 状态',String(r.status??'—'))
-        cell('请求结果',reportOutcomes[r.outcome]??r.outcome)
+        cell('请求结果',outcomeLabel??'—')
         cell('供应商编号',r.providerId,true)
         cell('请求编号',r.id,true)
         el('fields').append(grid)
         el('cancel').hidden=true
       })
       const result=create('div',null,'usage-result')
-      result.append(badge,detail)
+      result.append(badge??create('span','—'),detail)
       return cells([formatted,r.login,stack(label(r.provider,r.providerId),r.model),count(r.input),count(r.cached),count(r.output),count(r.tokens),result])
     }
     async function read(page,first=false) {
       const n=++sequence
       edited=false
       submitted=null
+      hasRows=false
       const body={type,page,from:from.value,to:to.value,login:login.value,
         ...(usage?{model:model.value.trim(),provider:first?current.provider:option.value}:{kind:first?current.kind:option.value})}
       alert.textContent=''
       search.disabled=download.disabled=true
+      for(const {btn} of presetButtons)btn.disabled=true
+      for(const b of pager.querySelectorAll('button'))b.disabled=true
       try {
         const result=await request('report',body)
         if(signal.aborted||n!==sequence)return
+        hydrated=true
+        hasRows=!!result.rows.length
         reportFilters[type]=submitted=body
         const totals=result.summary
         for(const value of result.accounts)includeAccount(value)
-        option.replaceChildren(new Option('全部',''))
+        setOptions(option,new Option('全部',''))
         for(const item of result.options)option.add(usage?new Option(label(item.name,item.id),item.id):new Option(eventNames[item.kind]??item.kind,item.kind))
         const selected=(usage?body.provider:body.kind)??''
         if(selected&&![...option.options].some(o=>o.value===selected))option.add(new Option(selected,selected))
@@ -184,13 +194,19 @@ function reportPage(usage) {
         pager.replaceChildren(prev,create('small','第 '+page+' / '+pages+' 页'),next)
         download.disabled=exporting||!result.rows.length
       } catch(e){if(!signal.aborted&&n===sequence)alert.textContent=e.message}
-      finally {if(n===sequence)search.disabled=false}
+      finally {
+        if(n===sequence) {
+          search.disabled=false
+          for(const {btn} of presetButtons)btn.disabled=false
+        }
+      }
     }
     filters.onsubmit=e=>{ e.preventDefault();void read(1) }
     filters.oninput=()=>{
       sequence++
       edited=download.disabled=true
       search.disabled=false
+      for(const {btn} of presetButtons)btn.disabled=false
       syncPresets()
       alert.textContent='筛选条件已变更，请点击查询。'
       for(const b of pager.querySelectorAll('button'))b.disabled=true

@@ -57,6 +57,7 @@
   background:var(--surface-subtle);
   border:1px solid var(--line);
 }
+.org-default>b{display:inline-block}
 .org-default select{margin:0 0 0 14px;max-width:100%;min-width:200px}
 .org-default p{margin:8px 0 0}
 .org-facts{
@@ -96,7 +97,8 @@
   .org td::before{flex-shrink:0;margin-right:12px}
   .org .actions{gap:5px}
   .org .actions button.text{padding-inline:8px;font-size:12px}
-  .org-default select{display:block;margin:8px 0 0;width:100%;min-width:0}
+  .org-default>b{display:block}
+  .org-default select{margin:8px 0 0;width:100%;min-width:0}
   .org-facts{gap:10px}
   .org-facts>div{padding:12px 13px}
 }
