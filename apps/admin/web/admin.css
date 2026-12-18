@@ -617,7 +617,7 @@ header p,#note,.foot{color:var(--muted);margin-top:4px;font-size:13px}
   display:flex;
   flex-direction:column;
   align-items:flex-start;
-  justify-content:space-between;
+  justify-content:flex-start;
   text-align:left;
   font-weight:400;
   white-space:normal;
@@ -663,6 +663,7 @@ header p,#note,.foot{color:var(--muted);margin-top:4px;font-size:13px}
   transition:color .15s ease;
 }
 #metrics small,td small{font-size:12px;color:var(--muted)}
+#metrics small{margin-top:auto}
 #metrics:has(+#states:not([hidden])){margin-bottom:12px}
 
 /* Shortcut state pills */
@@ -806,6 +807,8 @@ tbody tr:last-child td{border-bottom:0}
 .tag{
   display:inline-flex;
   align-items:center;
+  white-space:nowrap;
+  flex-shrink:0;
   font-size:12px;
   font-weight:500;
   line-height:1.25;
