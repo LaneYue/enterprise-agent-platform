@@ -15,10 +15,45 @@ function bulkEmployees() {
       dialog('已生成 '+result.links.length+' 份邀请','完成',async()=>'已导入员工邀请。')
       const fields=el('fields')
       fields.append(paragraph('启用链接在 24 小时内有效，仅交给对应员工。关闭后不能再次查看，可在员工列表单独重新邀请。'))
+      const bar=create('div',null,'copy-bar')
+      const copyAll=create('button','全部复制','copy-btn')
+      copyAll.type='button'
+      copyAll.onclick=async()=>{
+        const lines=result.links.map(e=>[e.login,e.department,...e.groups].filter(Boolean).join(' · ')+'\t'+e.url).join('\n')
+        try {
+          await navigator.clipboard.writeText(lines)
+          copyAll.textContent='已复制全部'
+          copyAll.classList.add('copied')
+          message('已复制全部启用链接。')
+          setTimeout(()=>{if(copyAll.isConnected){copyAll.textContent='全部复制';copyAll.classList.remove('copied')}},2000)
+        } catch { message('复制失败，请逐条选中后按 Ctrl+C 复制。') }
+      }
+      bar.append(create('span','共 '+result.links.length+' 份启用链接'),copyAll)
+      fields.append(bar)
       for(const entry of result.links) {
-        const label=[entry.login,entry.department,...entry.groups].filter(Boolean).join(' · ')
-        const address=field(label,entry.url,'text',{readOnly:true})
+        const labelText=[entry.login,entry.department,...entry.groups].filter(Boolean).join(' · ')
+        const row=create('div',null,'copy-row')
+        const fieldLabel=create('label',labelText)
+        const address=create('input')
+        Object.assign(address,{type:'text',value:entry.url,readOnly:true})
         address.addEventListener('click',()=>address.select())
+        fieldLabel.append(address)
+        const copyOne=create('button','复制','copy-btn')
+        copyOne.type='button'
+        copyOne.setAttribute('aria-label','复制 '+entry.login+' 的启用链接')
+        copyOne.onclick=async()=>{
+          try {
+            await navigator.clipboard.writeText(entry.url)
+            copyOne.textContent='已复制'
+            copyOne.classList.add('copied')
+            setTimeout(()=>{if(copyOne.isConnected){copyOne.textContent='复制';copyOne.classList.remove('copied')}},1800)
+          } catch {
+            address.focus();address.select()
+            message('请按 Ctrl+C 复制选中的链接。')
+          }
+        }
+        row.append(fieldLabel,copyOne)
+        fields.append(row)
       }
       el('cancel').textContent='关闭'
       return false

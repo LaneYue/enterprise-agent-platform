@@ -38,7 +38,8 @@ async function input(req,origin,limit=8192) {
   return result
 }
 function send(res,status,data,type='application/json') {
-  res.writeHead(status,{'content-type':type+'; charset=utf-8'})
+  const header=type.startsWith('image/')&&!type.includes('svg')?type:type+'; charset=utf-8'
+  res.writeHead(status,{'content-type':header})
   res.end(type==='application/json'?JSON.stringify(data):data)
 }
 function cookie(req) {
@@ -61,6 +62,9 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
     readFile(join(theme,file),'utf8').catch(()=>'')))
   assets.set('/theme.css',[tokens.join('\n'),'text/css'])
   assets.set('/favicon.svg',[await readFile(join(root,'dsh','branding','mark.svg')),'image/svg+xml'])
+  assets.set('/logo.png',[await readFile(join(root,'apps','platform','web','logo.png')),'image/png'])
+  assets.set('/chevron.svg',[await readFile(new URL('../web/chevron.svg',import.meta.url)),'image/svg+xml'])
+  assets.set('/check.svg',[await readFile(new URL('../web/check.svg',import.meta.url)),'image/svg+xml'])
   assets.set('/',[await readFile(new URL('../web/index.html',import.meta.url)),'text/html'])
   for(const module of ['admin','groups','mcp','maintenance','accounts','providers','reports']) {
     for(const [ext,type] of [['css','text/css'],['js','text/javascript']]) {

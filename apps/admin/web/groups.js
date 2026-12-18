@@ -53,7 +53,7 @@ async function renderGroups(root,data,signal,initialLogin) {
     head.append(cells(labels,true))
     for(const item of items) {
       const tr=cells(item)
-      for(const cell of tr.cells) cell.dataset.label=labels[cell.cellIndex]
+      for(const cell of tr.cells) cell.dataset.label=labels[cell.cellIndex]?.content??labels[cell.cellIndex]
       body.append(tr)
     }
     sheet.append(head,body)
@@ -68,11 +68,11 @@ async function renderGroups(root,data,signal,initialLogin) {
   function groupList() {
     const add=action('新建用户组',()=>edit(),'primary')
     main.append(row(create('h2','用户组 · '+groups.length),add),
-      table(['用户组','成员','直接下发','操作'],groups.map(group=>{
+      table(['用户组','成员','直接下发',num('操作')],groups.map(group=>{
         const count=grants.filter(g=>g.scope_kind==='group'&&g.scope_id===group.id).length
         const controls=create('div',null,'actions')
-        controls.append(button('成员与名称',()=>edit(group)),
-          button('下发资源',()=>show('assign',group)),button('解散',()=>edit(group,true)))
+        controls.append(actionButton('成员与名称',()=>edit(group),'primary'),
+          actionButton('下发资源',()=>show('assign',group),'primary'),actionSep(),actionButton('解散',()=>edit(group,true),'danger'))
         const list=group.members.slice(0,3).join('、')+(group.members.length>3?' 等':'')
         return [create('b',group.name),stack(group.members.length+' 人',list),count+' 项',num(controls)]
       }),'还没有用户组。可将不同部门的员工加入同一个项目组。'),
@@ -223,7 +223,9 @@ async function renderGroups(root,data,signal,initialLogin) {
       box.append(table(['选择资源','当前授权'],rows,enabled?'暂无可新增的资源。新技能须先审核发布。':'此范围暂未直接获得资源。'))
     }
     target.onchange=mode.onchange=draw
-    main.append(row(target,mode,summary,verify),problem,defaults,box,
+    const bar=row(target,mode,summary,verify)
+    bar.classList.add('org-assign')
+    main.append(bar,problem,defaults,box,
       paragraph('可同时选择模型、团队技能、只读表格和 MCP 工具。只下发技能不会开放数据。撤销只影响所选来源。'))
     draw()
   }

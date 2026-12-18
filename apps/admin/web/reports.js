@@ -2,6 +2,12 @@
 
 const reportOutcomes={success:'成功',denied:'已拒绝',pending:'请求中',incomplete:'用量缺失',limited:'已拦截',
   error:'调用失败',deferred:'已延后',failed:'失败',queued:'排队中'}
+function outcomeTone(code) {
+  if(code==='success') return 'ready'
+  if(['pending','queued','deferred','incomplete'].includes(code)) return 'waiting'
+  if(['denied','limited','error','failed'].includes(code)) return 'failed'
+  return ''
+}
 function localDay(value=new Date()) {
   return new Date(value.getTime()+28800000).toISOString().slice(0,10)
 }
@@ -12,9 +18,13 @@ function reportPage(usage) {
     const current=reportFilters[type]??{from:usage?localDay().slice(0,8)+'01':'',to:usage?localDay():'',page:1}
     let submitted,sequence=0,edited=false,exporting=false
     const toolbar=create('div',null,'feature-toolbar')
-    const back=button('返回模型用量',()=>navigate('models'))
+    const back=create('button','返回模型用量')
+    back.type='button'
+    back.onclick=()=>navigate('models')
     if(usage)toolbar.append(back)
-    const download=button('导出 CSV',async()=>{
+    const download=create('button','导出 CSV')
+    download.type='button'
+    download.onclick=async()=>{
       const snapshot=submitted,stamp=sequence
       if(!snapshot||edited)return
       exporting=download.disabled=true
@@ -28,9 +38,37 @@ function reportPage(usage) {
         setTimeout(()=>URL.revokeObjectURL(a.href),1000)
       } catch(e){if(!signal.aborted&&sequence===stamp)message(e.message)}
       finally {exporting=false;download.disabled=edited||!submitted}
-    })
+    }
     download.disabled=true
     toolbar.append(create('small','按北京时间筛选，导出包含全部匹配记录'),download)
+    const presets=create('div',null,'date-presets')
+    presets.append(create('span','快捷范围'))
+    const presetDefs=[
+      ['今天',()=>{const d=localDay();return [d,d]}],
+      ['近 7 天',()=>{const now=Date.now();return [localDay(new Date(now-6*86400000)),localDay(new Date(now))]}],
+      ['本月',()=>{const d=localDay();return [d.slice(0,8)+'01',d]}],
+      ['全部时间',()=>['','']],
+    ]
+    const presetButtons=[]
+    const syncPresets=()=>{
+      for(const {btn,range} of presetButtons) {
+        const [f,t]=range()
+        btn.setAttribute('aria-pressed',String(from.value===f&&to.value===t))
+      }
+    }
+    for(const [labelText,range] of presetDefs) {
+      const btn=create('button',labelText,'preset-btn')
+      btn.type='button'
+      btn.onclick=()=>{
+        const [f,t]=range()
+        from.value=f
+        to.value=t
+        syncPresets()
+        void read(1)
+      }
+      presetButtons.push({btn,range})
+      presets.append(btn)
+    }
     const filters=create('form',null,'report-filters')
     const field=(name,kind,choices={})=>{
       const label=create('label',name)
@@ -49,14 +87,18 @@ function reportPage(usage) {
     const model=usage?field('模型标识','text'):null
     if(model) {model.placeholder='完整模型 ID';model.value=current.model??''}
     const search=create('button','查询','primary')
-    const reset=button('重置',()=>{
+    const reset=create('button','重置')
+    reset.type='button'
+    reset.onclick=()=>{
       from.value=to.value=login.value=option.value=''
       if(model)model.value=''
+      syncPresets()
       void read(1)
-    })
+    }
     filters.append(search,reset)
     from.value=current.from??''
     to.value=current.to??''
+    syncPresets()
     const includeAccount=value=>{
       if(value&&![...login.options].some(o=>o.value===value))login.add(new Option(value+'（历史）',value))
     }
@@ -67,27 +109,37 @@ function reportPage(usage) {
     const pager=create('div',null,'foot')
     const alert=create('p',null,'danger-text')
     alert.setAttribute('role','alert')
-    root.append(toolbar,filters,alert,summary,content,pager)
+    root.append(toolbar,presets,filters,alert,summary,content,pager)
     const columns=usage?['时间','员工','供应商 / 模型',num('普通输入'),num('缓存命中'),num('输出'),num('总 Token'),'结果']:['时间','操作','操作者','关联员工','对象及版本','来源','结果']
     const label=(name,id)=>name+' · '+(id==='builtin'?'内置':id.slice(0,8))
     const rowFor=r=>{
       const time=new Date(r.time).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})
       const formatted=stack(time.slice(0,time.indexOf(' ')),time.slice(time.indexOf(' ')+1))
+      const badge=create('span',reportOutcomes[r.outcome]??r.outcome,'tag '+outcomeTone(r.outcome))
       if(!usage)return cells([formatted,eventNames[r.kind]??r.kind,
         r.employeeAction?'员工 · '+r.actor:r.actor==='admin'?'管理员':r.actor==='system'?'系统':r.actor,r.login,
-        r.resource,r.source,reportOutcomes[r.outcome]??r.outcome])
+        r.resource,r.source,badge])
       const count=value=>num(r.outcome==='success'?fmt(value):'—')
       const detail=button('详情',()=>{
         dialog('请求详情','关闭',async()=>{el('modal').close();return null})
-        el('fields').append(paragraph(r.provider+' · '+r.model+' · '+r.protocol),
-          paragraph(r.outcome==='success'?'普通输入 '+fmt(r.input)+' + 缓存命中 '+fmt(r.cached)+' + 输出 '+fmt(r.output)+' = '+fmt(r.tokens)+' Token':
-            r.outcome==='incomplete'?'服务未返回完整用量，未计入 Token 总数。':reportOutcomes[r.outcome]??r.outcome),
-          paragraph('HTTP 状态 '+(r.status??'—')),paragraph('供应商编号 '+r.providerId),paragraph('请求编号 '+r.id))
+        const grid=create('div',null,'detail-grid')
+        const cell=(title,val,wide=false)=>{
+          const box=create('div',null,'detail-item'+(wide?' wide':''))
+          box.append(create('small',title),create('b',val))
+          grid.append(box)
+        }
+        cell('供应商与模型',r.provider+' · '+r.model+' · '+r.protocol,true)
+        cell('Token 用量',r.outcome==='success'?'普通输入 '+fmt(r.input)+' + 缓存命中 '+fmt(r.cached)+' + 输出 '+fmt(r.output)+' = '+fmt(r.tokens)+' Token':
+          r.outcome==='incomplete'?'服务未返回完整用量，未计入 Token 总数。':reportOutcomes[r.outcome]??r.outcome,true)
+        cell('HTTP 状态',String(r.status??'—'))
+        cell('请求结果',reportOutcomes[r.outcome]??r.outcome)
+        cell('供应商编号',r.providerId,true)
+        cell('请求编号',r.id,true)
+        el('fields').append(grid)
         el('cancel').hidden=true
       })
-      const result=stack(reportOutcomes[r.outcome]??r.outcome)
-      result.className='usage-result'
-      result.append(detail)
+      const result=create('div',null,'usage-result')
+      result.append(badge,detail)
       return cells([formatted,r.login,stack(label(r.provider,r.providerId),r.model),count(r.input),count(r.cached),count(r.output),count(r.tokens),result])
     }
     async function read(page,first=false) {
@@ -139,6 +191,7 @@ function reportPage(usage) {
       sequence++
       edited=download.disabled=true
       search.disabled=false
+      syncPresets()
       alert.textContent='筛选条件已变更，请点击查询。'
       for(const b of pager.querySelectorAll('button'))b.disabled=true
     }
