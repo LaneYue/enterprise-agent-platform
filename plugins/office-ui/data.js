@@ -30,9 +30,15 @@ export async function withDataClient(config,signal,operation) {
 
 const intake=async()=>JSON.parse(await readFile('/tmp/workthink-intake.json','utf8'))
 
-async function exportData(view,exec) {
-  const cwd=exec.agent?.session.header.cwd
-  if(!isAllowedSessionDirectory(process.env.WORKTHINK_HOME,cwd)) throw Error('Workspace unavailable')
+export function dataDirectory(ctx,session,home) {
+  // The session header keeps its initial path after a workspace switch.
+  const cwd=session && ctx.workingDirectory.get(session)
+  if(!isAllowedSessionDirectory(home,cwd)) throw Error('Workspace unavailable')
+  return cwd
+}
+
+async function exportData(view,exec,ctx) {
+  const cwd=dataDirectory(ctx,exec.agent?.session,process.env.WORKTHINK_HOME)
   const input=JSON.stringify({fields:view.fields,records:view.records})
   if (createHash('sha256').update(input).digest('hex')!==view.digest) throw Error('Snapshot differs')
   const dir=await mkdtemp(join(cwd,'企业数据-'))
@@ -84,7 +90,7 @@ export function registerDataBridge(ctx,signal,discover=discoverTools) {
             if(remote||response.isError) return response
             const view=response.structuredContent
             if(view.name!==tool.name||view.revision!==version) return failure('数据版本已变更。')
-            return await exportData(view,exec)
+            return await exportData(view,exec,ctx)
           } catch(error) {
             if(exec.signal?.aborted) throw error
             return failure(remote?'暂时无法使用该工具，请检查授权或稍后重试。':'暂时无法取得数据，请核对授权、版本和工作区可用空间。')

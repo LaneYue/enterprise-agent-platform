@@ -17,14 +17,15 @@ function contains(parent,child) {
 // native session directory may live directly in the container home. Accept
 // both layouts, but never treat the private DSH store as a deliverable root.
 export function isAllowedSessionDirectory(home,cwd) {
-  if(!home || !cwd || !isAbsolute(home) || !isAbsolute(cwd)) return false
+  if(typeof home!=='string'||typeof cwd!=='string'||!isAbsolute(home)||!isAbsolute(cwd)) return false
   try {
     const configRoot=realpathSync(home)
-    const containerRoot=realpathSync(dirname(configRoot))
+    const containerRoot=dirname(configRoot)
     const sessionRoot=realpathSync(cwd)
-    if(sessionRoot!==resolve(cwd)) return false
+    if(configRoot!==resolve(home)||sessionRoot!==resolve(cwd)||
+        !lstatSync(configRoot).isDirectory()||!lstatSync(sessionRoot).isDirectory()) return false
     const managedRoot=join(configRoot,'workspaces')
-    return contains(managedRoot,sessionRoot) ||
+    return (sessionRoot!==managedRoot && contains(managedRoot,sessionRoot)) ||
       (contains(containerRoot,sessionRoot) && !contains(configRoot,sessionRoot))
   } catch { return false }
 }
@@ -43,10 +44,14 @@ export function deliveryGuide(cwd) {
 export function deliveryPaths(home,cwd,files) {
   if(!isAllowedSessionDirectory(home,cwd)||
       !Array.isArray(files)||!files.length||files.length>100) throw Error('invalid delivery')
+  // The native picker can select HOME itself. A file below it may still
+  // belong to the DSH store, including another workspace or the outbox.
+  const managed=contains(join(home,'workspaces'),cwd)
   return files.map(({path})=>{
     const file=resolve(cwd,path)
     const name=basename(file)
-    if(!file.startsWith(resolve(cwd)+sep) || name.length>255 || /[\\\0-\x1f\x7f]/.test(name) ||
+    if(!file.startsWith(resolve(cwd)+sep) || (!managed && contains(home,file)) ||
+        name.length>255 || /[\\\0-\x1f\x7f]/.test(name) ||
         realpathSync(file)!==file) throw Error('invalid delivery path')
     const stat=lstatSync(file)
     if(!stat.isFile()||stat.size>maxFileBytes||stat.nlink!==1) throw Error('invalid delivery file')

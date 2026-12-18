@@ -16,7 +16,9 @@ export function apply(ctx) {
     async *stream({purpose,messages,system}) {
       const result=id=>messages.findLast(m=>m.role==='tool'&&m.toolCallId===id)
       const prompt=JSON.stringify([messages,system])
-      const guided=prompt.includes('workthink 文件交付规则')&&prompt.includes('workspaces/delivery-test')
+      const cwd=prompt.includes('请在自定义工作区')?'/home/workthink/newyork':'/home/workthink/.workthink/workspaces/delivery-test'
+      const guide='workthink 文件交付规则：当前会话工作目录为 '+JSON.stringify(cwd)+'。'
+      const guided=prompt.includes(JSON.stringify(guide).slice(1,-1))
       const doc='/home/workthink/report.txt'
       const other={path:'data.csv',description:'表格'}
       if(!purpose){

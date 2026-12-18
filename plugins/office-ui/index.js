@@ -53,7 +53,7 @@ export function apply(ctx) {
       })
       fork.effect(()=>()=>clearTimeout(timer))
     })
-    ctx.inject(['skills','tools'],async fork=>{
+    ctx.inject(['skills','tools','workingDirectory'],async fork=>{
       const { provider,bindDiscovery }=await import('./skills.js')
       const { requestSkills }=await import('./runtime.js')
       const { registerDataBridge }=await import('./data.js')

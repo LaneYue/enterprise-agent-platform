@@ -9,38 +9,45 @@ import { captureOriginal, drainSnapshots, interruptedBatch, prepareBatch, queued
 
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex')
 
-async function fixture(t) {
-  const home=await mkdtemp(join(await realpath(tmpdir()),'wt-present-'))
+async function fixture(t,custom=false) {
+  const root=await mkdtemp(join(await realpath(tmpdir()),'wt-present-'))
   t.after(async()=>{
-    assert.equal(await realpath(home),home)
-    await rm(home,{recursive:true})
+    assert.equal(await realpath(root),root)
+    await rm(root,{recursive:true})
   })
-  const cwd=join(home,'workspaces','test')
+  const home=join(root,'.workthink')
+  await mkdir(join(home,'workspaces'),{recursive:true})
+  const cwd=custom?join(root,'newyork'):join(home,'workspaces','test')
   await mkdir(join(cwd,'成果'),{recursive:true})
   await writeFile(join(cwd,'成果','报告.txt'),'sample')
   await writeFile(join(home,'outside.txt'),'sample')
   const outbox=join(home,'archive-outbox')
   await mkdir(outbox)
-  return {home,cwd,outbox}
+  return {root,home,cwd,outbox}
 }
 
-test('managed delivery accepts a personal container session directory and excludes its private store',async t=>{
-  const home=await mkdtemp(join(await realpath(tmpdir()),'wt-personal-'))
-  t.after(()=>rm(home,{recursive:true}))
-  const personal=join(home,'newyork')
-  await mkdir(join(personal,'成果'),{recursive:true})
-  await writeFile(join(personal,'成果','报告.txt'),'sample')
-  await mkdir(join(home,'.workthink','workspaces','legacy'),{recursive:true})
-  assert.equal(isAllowedSessionDirectory(join(home,'.workthink'),personal),true)
-  assert.deepEqual(deliveryPaths(join(home,'.workthink'),personal,[{path:'成果/报告.txt'}]),[join(personal,'成果','报告.txt')])
-  assert.equal(isAllowedSessionDirectory(join(home,'.workthink'),join(home,'.workthink','workspaces','legacy')),true)
-  assert.equal(isAllowedSessionDirectory(join(home,'.workthink'),join(home,'.workthink')),false)
-  assert.equal(isAllowedSessionDirectory(join(home,'.workthink'),join(home,'.workthink','attachments')),false)
-  assert.equal(isAllowedSessionDirectory(join(home,'.workthink'),join(home,'..')),false)
+test('selecting HOME cannot turn the private store or other managed workspaces into deliverables',async t=>{
+  const {root,home,cwd,outbox}=await fixture(t)
+  const report=join(root,'report.txt')
+  await writeFile(report,'synthetic')
+  assert.deepEqual(deliveryPaths(home,root,[{path:'report.txt'}]),[report])
+  for(const path of ['.workthink/outside.txt',join(cwd,'成果','报告.txt')])
+    assert.throws(()=>deliveryPaths(home,root,[{path:report},{path}]),/invalid delivery path/)
+  const alias=join(root,'alias')
+  await symlink(cwd,alias,'junction')
+  for(const dir of [home,outbox,join(home,'workspaces'),join(root,'..'),alias,report,'relative',null])
+    assert.equal(isAllowedSessionDirectory(home,dir),false,dir)
+  const configAlias=join(root,'config-link')
+  await symlink(home,configAlias,'junction')
+  assert.equal(isAllowedSessionDirectory(configAlias,cwd),false)
 })
 
-test('only ordinary final files in the exact session directory can form a batch',async t=>{
-  const {home,cwd,outbox}=await fixture(t)
+function workspaceTest(name,run) {
+  for(const custom of [false,true])
+    test((custom?'custom':'default')+': '+name,async t=>run(await fixture(t,custom)))
+}
+
+workspaceTest('only ordinary final files in the exact session directory can form a batch',async({home,cwd,outbox})=>{
   const valid=join(cwd,'成果','报告.txt')
   assert.deepEqual(deliveryPaths(home,cwd,[{path:valid},{path:'成果/报告.txt'}]),[valid,valid])
   await mkdir(cwd+'-other')
@@ -52,11 +59,11 @@ test('only ordinary final files in the exact session directory can form a batch'
   await mkdir(join(home,'other'))
   await writeFile(join(home,'other','outside.txt'),'sample')
   await symlink(join(home,'other'),join(cwd,'alias'),'junction')
-  for(const path of [join(home,'outside.txt'),'../../outside.txt','../test-other/file',
+  for(const path of [join(home,'outside.txt'),'../../outside.txt',join(cwd+'-other','file'),
     'alias/outside.txt','linked','large','missing','成果','',null,'bad\0path']){
     assert.throws(()=>deliveryPaths(home,cwd,[{path:valid},{path}]))
   }
-  assert.throws(()=>deliveryPaths(home,join(home,'..'),[{path:'outside.txt'}]))
+  assert.throws(()=>deliveryPaths(home,home,[{path:'outside.txt'}]))
   assert.throws(()=>deliveryPaths(home,cwd,[]))
   assert.throws(()=>deliveryPaths(home,cwd,Array(101).fill({path:valid})))
   const alias=join(home,'outbox-alias')
@@ -68,8 +75,7 @@ test('only ordinary final files in the exact session directory can form a batch'
   assert.equal(await drainSnapshots(outbox,unsafe,async()=>assert.fail('never enter a linked batch')),false)
 })
 
-test('model gets session-specific instructions and can retry without changing native failures',async t=>{
-  const {home,cwd,outbox}=await fixture(t)
+workspaceTest('model gets session-specific instructions and can retry without changing native failures',async({home,cwd,outbox})=>{
   let guide
   const hooks={}
   registerDelivery({
