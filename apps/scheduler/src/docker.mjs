@@ -177,6 +177,8 @@ export class RuntimeHost {
         : 'http://w-' + row.id + '.localhost:' + this.cfg.port
       const image = await createPersonal(spec,currentImage,args=>docker([
         ...args.slice(0,-1),'-e','WORKTHINK_RELAY_PORT='+port,
+        ...(this.cfg.project===process.env.WORKTHINK_OFFLINE_LAB && /^wt-qa[a-f0-9]{18}$/.test(this.cfg.project)
+          ? ['-e','WORKTHINK_OFFLINE_LAB=1'] : []),
         '-e','WORKTHINK_CONNECTOR_OWNER='+internalUsername(row),
         '-e','WORKTHINK_OAUTH_ORIGIN='+oauthOrigin,args.at(-1)]),this.cfg.relayBridge)
       container = await inspect('container', spec.name)

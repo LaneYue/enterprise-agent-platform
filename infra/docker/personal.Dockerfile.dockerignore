@@ -38,6 +38,7 @@
 !infra/docker/entrypoint.sh
 !infra/docker/personal.mjs
 !infra/docker/permissions.yml
+!infra/docker/personal-presets.yml
 !infra/docker/managed-models.yml
 **/node_modules/
 **/.env*

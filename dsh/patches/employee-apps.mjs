@@ -24,6 +24,10 @@ export function employeePluginManager(input, replaceOnce) {
   edit('order:0,label:()=>t(`panel`),locale:NS',
     'order:employeeApps?15:0,label:()=>employeeApps?employeeAppsLabel(ctx.locale.getSnapshot().active):t(`panel`),locale:NS')
   guard('installPluginReference(ctx,t);const controller=')
+  // Inside a managed workspace the connector-only panel has no settings
+  // pages. Let the employee Settings section host the native cards instead.
+  const items = '"plugins.item":{kind:`list`,scope:`root`}'
+  edit(items, '...(employeeApps ? {} : {' + items + '})')
   edit('openBundle:packageName=>{ctx.layout.selectPanel(PANEL_ID);instance.actions.setTab(`installed`);instance.actions.setView({kind:`package`,name:packageName})}',
     'openBundle:packageName=>{\n' +
     '  if (employeeApps && !employeeConnectorNames.includes(packageName)) return;\n' +

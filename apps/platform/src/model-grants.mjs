@@ -13,9 +13,9 @@ export function modelSelection(rows) {
     }
     if(seen.has(r.resource))continue
     seen.add(r.resource)
-    const {binding,protocol,label,id,name,contextWindow,maxTokens}=r
-    if(!routes.has(binding))routes.set(binding,{binding,protocol,label,models:[]})
-    routes.get(binding).models.push({id,name,contextWindow,maxTokens})
+    const {binding,protocol,label,route_config:config,model_spec:model}=r
+    if(!routes.has(binding))routes.set(binding,{binding,protocol,label,config,models:[]})
+    routes.get(binding).models.push(model)
   }
   return {routes:[...routes.values()],preferred,source}
 }

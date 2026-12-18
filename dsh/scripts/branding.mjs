@@ -5,8 +5,10 @@ import { fileURLToPath } from 'node:url'
 import sharp from 'sharp'
 import { employeePluginManager, employeeConnectors } from '../patches/employee-apps.mjs'
 import { oauthCallback } from '../patches/oauth-callback.mjs'
+import { managedCompaction, managedPiAi } from '../patches/managed-models.mjs'
 import { createOfficeInteractions, createOfficeLogin } from '../patches/office-interactions.mjs'
 import { createConnectorNetwork, createConnectorSessionCheck, createPersonalConnectors } from '../patches/personal-connectors.mjs'
+import { createPersonalSettings } from '../patches/personal-settings.mjs'
 
 const assets = fileURLToPath(new URL('../branding/', import.meta.url))
 const web = '@deepseek-ai/dsh-web-frontend/dist'
@@ -103,7 +105,8 @@ function loginConnectors(js) {
   js = replaceOnce(js, init, init + '\n  const connectorAccess = (' +
     createPersonalConnectors.toString().replaceAll('\r\n', '\n') + ')(\n' +
     '    process.env.WORKTHINK_MANAGED, process.env.WORKTHINK_CONNECTOR_OWNER,\n' +
-    '    () => ctx.get("configEditor")?.configuration() ?? [], process.env.WORKTHINK_RELAY_PORT, workthinkNetwork\n' +
+    '    () => ctx.get("configEditor")?.configuration() ?? [], process.env.WORKTHINK_RELAY_PORT, workthinkNetwork,\n' +
+    '    (' + createPersonalSettings.toString().replaceAll('\r\n', '\n') + ')(id => ownership.lookup(id) === process.env.WORKTHINK_CONNECTOR_OWNER)\n' +
     '  );')
   js = replaceOnce(js, 'createApiBridgeAuth({\n        interactions,', 'createApiBridgeAuth({\n        connectorAccess,\n        interactions,')
   js = replaceOnce(js, '!deps.interactions?.accepts(request)) {',
@@ -232,6 +235,8 @@ export async function prepareBrand(modules, { check = false } = {}) {
     '@deepseek-ai/dsh-client-ui-conversation/lib/client.js': heroCopy,
     '@deepseek-ai/dsh-client-ui-settings-models/lib/client.js': welcomeCopy,
     '@deepseek-ai/dsh-config-editor/lib/index.js': configEditor,
+    '@deepseek-ai/dsh-compaction-basic/lib/index.js': js => managedCompaction(js, replaceOnce),
+    '@deepseek-ai/dsh-llm-pi-ai/lib/index.js': js => managedPiAi(js, replaceOnce),
     '@deepseek-ai/dsh-client-ui-plugin-manager/lib/client.js': js => employeePluginManager(js, replaceOnce),
     '@deepseek-ai/dsh-client-ui-connectors/lib/client.js': js => employeeConnectors(js, replaceOnce),
     '@deepseek-ai/dsh-mcp-client/lib/index.js': js => oauthCallback(js, replaceOnce),

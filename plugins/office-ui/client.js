@@ -226,6 +226,14 @@ window.__ModuleLoader__.load({
       if (workspacePath || /^w-[0-9a-f-]{36}\.localhost$/.test(location.hostname)) {
         put('sidebar.footer.action', PlatformAccount, { id:'workthink.account',order:100 })
         put('deliverables.file.actions', Download, { id:'workthink.download',order:10 })
+        // Keep the forms and their staged drafts in DSH. Each card uses
+        // its own native save/reset controls and subscribes to its settings.
+        put('settings.section', ({renderSlot}) => h('div', {'data-workthink-runtime':''},
+          ...[['agent-loop','Agent 循环'],['shell','Shell'],['subagent','子智能体']].map(([id,title]) =>
+            h('section',{key:id,'data-plugin-item-detail':id},
+              h('h3',null,title), renderSlot('plugins.item',{view:'page'},{only:id})))),
+          {id:'workthink.runtime',order:21,label:()=>'运行设置',
+            children:{'plugins.item':{kind:'list',scope:'root'}}})
       }
       put('conversation.hero.brand.mark', Mark)
       put('conversation.input.dock', props => h(Suggestions, { ...props, context: ctx }),
@@ -343,6 +351,8 @@ window.__ModuleLoader__.load({
             text-decoration: none; white-space: nowrap;
           }
           [data-workthink-download]:hover {background: color-mix(in srgb, currentColor 6%, transparent)}
+          [data-workthink-runtime] h3 {font-size:15px;font-weight:600;margin:0 0 12px}
+          [data-workthink-runtime] section + section {margin-top:24px}
           [data-workthink-account] {
             display: flex; align-items: center; gap: 8px; cursor: pointer;
             width: 100%; padding: 8px; min-height: 34px; border: 0; border-radius: 8px;
