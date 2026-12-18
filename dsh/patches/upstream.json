@@ -1,4 +1,6 @@
 {
+  "@deepseek-ai/dsh-compaction-basic/lib/index.js": "c140eb3624e511c3bae341312a90047511db31628e18a1a33ec428e7fa881e7c",
+  "@deepseek-ai/dsh-llm-pi-ai/lib/index.js": "ed9e91ce1ee502cf9838a6ccd9dc718fe9ec46b49d99eeb3134135e14b19e83d",
   "@deepseek-ai/dsh-client-ui-plugin-manager/lib/client.js": "0fad6320d976c3d4ccf66793d7215a4ca34ec8ff4621a628c2c81fda96cf82a4",
   "@deepseek-ai/dsh-client-ui-connectors/lib/client.js": "8d17bdd51f430f715adfca817d46852b74da979dcc901f6556817484a4b75fe0",
   "@deepseek-ai/dsh-mcp-client/lib/index.js": "2b75e7f32dd32674cc634eaadd62d51a2686c38eafc5cf9504089472cb39cd5b",

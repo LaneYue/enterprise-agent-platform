@@ -1,0 +1,189 @@
+// Exercise the native settings forms in a disposable single-owner workspace.
+// Only the synthetic provider's non-streaming connection check is expected.
+import assert from 'node:assert/strict'
+import { mkdir } from 'node:fs/promises'
+import { chromium } from 'playwright-core'
+import { manageProvider,providerList } from '../../apps/scheduler/src/providers.mjs'
+import { configureModel,restartConfiguredWorkspace } from '../../apps/scheduler/src/model-access.mjs'
+import { employee } from './employee.mjs'
+import { mock } from './model-service.mjs'
+import { withLab,until } from './platform-lab.mjs'
+
+const output='output/playwright/runtime-settings'
+await mkdir(output,{recursive:true})
+const button=(page,name)=>page.getByRole('button',{name,exact:true})
+const runtime=[
+  {card:'agent-loop',ns:'agent-loop',fields:[['agent-loop-parallel','maxParallelToolCalls',6]]},
+  {card:'shell',ns:'bash-sandbox',fields:[['shell-timeout','timeoutMs',45000],['shell-output','maxOutputBytes',56000]]},
+  {card:'subagent',ns:'subagent',fields:[['subagent-depth','maxDepth',2],['subagent-capacity','maxActiveSubagents',4]]}
+]
+
+function settingsRpc(page,method,args={}) {
+  return page.evaluate(async({method,args})=>{
+    const response=await fetch('/api/'+method,{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({type:'client-request',rpcId:'settings-'+crypto.randomUUID(),method,payload:{args}})})
+    if(response.status===403)return {ok:false,error:{code:'forbidden'}}
+    return (await response.json()).result
+  },{method,args})
+}
+
+async function readSettings(page) {
+  const result=await settingsRpc(page,'settings/describe')
+  assert.equal(result.ok,true,'Employee settings should load')
+  const {writable,hasDocument,namespaces}=result.value
+  assert(writable && !hasDocument)
+  const allowed=['permission','agent-preset-registry','agent-loop','bash-sandbox',
+    'subagent','subagent-model-selection-settings','ui-settings']
+  assert(namespaces.every(row=>allowed.includes(row.ns)),'Employee settings exposed a private namespace')
+  return Object.fromEntries(namespaces.map(row=>[row.ns,row.value]))
+}
+
+async function verifyBoundary(page) {
+  for(const [method,args] of [
+    ['llm/listConfigurableProviders',{}],
+    ['llm/discoverModels',{settingsNs:'llm-pi-ai',request:{provider:'qa-unconfigured'}}],
+    ['settings/update',{ns:'llm-pi-ai',patch:{}}],
+    ['settings/mutate',{ns:'llm-pi-ai',ops:[{op:'unset',path:['providers']}]}],
+    ['settings/mutate',{ns:'permission',ops:[{op:'unset',path:['presets']}]}],
+    ['settings/mutate',{ns:'agent-loop',ops:[{op:'set',path:['maxParallelToolCalls'],value:9},
+      {op:'unset',path:['unrelated']}]}]
+  ]){
+    const result=await settingsRpc(page,method,args)
+    assert.equal(result?.error?.code,'forbidden',method+' '+(args.ns??'')+' must be denied')
+  }
+}
+
+await withLab(async lab=>{
+  const browser=await chromium.launch({channel:process.env.WORKTHINK_BROWSER||'chrome',headless:true})
+  const service=await mock('本地合成服务',true)
+  const errors=[]
+  let page
+  try {
+    const {cfg,pool}=lab
+    const user=await employee(browser,lab,'runtime-settings')
+    await manageProvider(cfg,pool,{...service.profile,action:'save'})
+    const model=(await providerList(pool))[0].binding+'/'+service.profile.defaultModel
+    await configureModel(cfg,pool,user.name,'managed',{models:[model],preferred:model})
+    page=await user.open()
+    page.setDefaultTimeout(12000)
+    page.on('pageerror',error=>errors.push(error.name))
+    const modal=page.getByRole('dialog',{name:'设置',exact:true})
+    const card=id=>modal.locator('[data-plugin-item-detail="'+id+'"]')
+    const input=id=>modal.locator('#plugin-config-'+id)
+    const preset=id=>modal.locator('[data-agent-preset-id="'+id+'"] button[aria-pressed="true"]')
+    const screenshot=name=>page.screenshot({path:output+'/'+name+'.png',animations:'disabled'})
+    const checkErrors=async()=>assert(!/not permitted for this user|overridden by|保存失败/.test(await modal.innerText()),
+      'A native setting failed to load or save')
+    const openSettings=async()=>{
+      await button(page,'设置').click()
+      await button(modal,'通用设置').click()
+      await modal.getByText('会话默认权限',{exact:true}).waitFor()
+      assert.equal(await button(modal,'模型').count(),0)
+    }
+    await openSettings()
+    const initial=await readSettings(page)
+    assert(!JSON.stringify(initial).includes(service.profile.endpoint))
+    assert(!JSON.stringify(initial).includes(service.state.key))
+    await verifyBoundary(page)
+    assert.deepEqual(await readSettings(page),initial)
+    console.log('Managed settings excluded provider namespaces and denied unrelated writes.')
+
+    await button(modal,'个人容器内完整访问').waitFor()
+    const codeView=modal.getByRole('switch',{name:'显示代码工作视图'})
+    assert.equal(initial['ui-settings'].enabled,false)
+    for(const expected of [true,false]){
+      await codeView.click()
+      await until(async()=>(await readSettings(page))['ui-settings'].enabled===expected,
+        'General display setting did not persist',8000)
+    }
+    await button(modal,'运行设置').click()
+    for(const {card:id,fields,ns} of runtime){
+      const save=button(card(id),'保存')
+      for(const [key,,value] of fields)await input(key).fill(String(value))
+      await save.click()
+      await until(async()=>{
+        const current=await readSettings(page)
+        return fields.every(([,key,value])=>current[ns]?.[key]===value)
+      },'Unpersisted namespace '+ns,10000)
+      await checkErrors()
+      console.log('Saved',ns)
+    }
+    await screenshot('runtime')
+    await button(modal,'Agent 预设').click()
+    await preset('standard').waitFor()
+    await modal.locator('[data-agent-preset-id="chat"] button[aria-pressed]').click()
+    await preset('chat').waitFor()
+    await checkErrors()
+    await screenshot('preset')
+    console.log('Changed default Agent preset.')
+    const verifyRuntime=async()=>{
+      await button(modal,'Agent 预设').click()
+      await preset('chat').waitFor()
+      await button(modal,'运行设置').click()
+      const current=await readSettings(page)
+      assert.equal(current['agent-preset-registry'].selectedDefault,'chat')
+      for(const {ns,fields} of runtime)for(const [key,field,value] of fields) {
+        assert.equal(await input(key).inputValue(),String(value))
+        assert.equal(current[ns][field],value)
+      }
+      await checkErrors()
+      return current
+    }
+    await button(modal,'关闭').click()
+    await page.reload()
+    await page.locator('[data-workthink-name]').first().waitFor({timeout:30000})
+    await openSettings()
+    await verifyRuntime()
+    console.log('Agent preset and all runtime settings survived a reload.')
+    for(const width of [1440,390])for(const colorScheme of ['light','dark']){
+      await page.setViewportSize({width,height:width>500?900:844})
+      await page.emulateMedia({colorScheme})
+      await page.locator(colorScheme==='dark'?'body[data-ds-dark-theme]':'body:not([data-ds-dark-theme])').waitFor()
+      await input('agent-loop-parallel').waitFor()
+      await screenshot('runtime-'+width+'-'+colorScheme)
+      const area=modal.locator('[data-workthink-runtime]')
+      assert(await area.evaluate(x=>x.scrollWidth<=x.clientWidth+1),'The runtime panel overflows at '+width)
+      for(const {fields} of runtime)for(const [key,,value] of fields){
+        assert.equal(await input(key).inputValue(),String(value))
+      }
+    }
+    await page.setViewportSize({width:1440,height:900})
+    await button(modal,'通用设置').click()
+    await button(modal,'个人容器内完整访问').click()
+    await page.getByText('仅可查看',{exact:true}).last().click()
+    await button(modal,'仅可查看').or(modal.getByRole('alert')).first().waitFor()
+    await checkErrors()
+    await button(modal,'仅可查看').waitFor()
+    await screenshot('permission')
+    console.log('Changed new-session permission.')
+
+    await button(modal,'账户').click()
+    await button(modal,'退出登录').click()
+    await page.waitForURL(cfg.origin+'/login')
+    await restartConfiguredWorkspace(cfg,pool,await lab.row(user.name))
+    await page.fill('#username',user.name)
+    await page.fill('#password',user.password)
+    await page.click('#submit')
+    await page.locator('[data-workthink-name]').first().waitFor({timeout:30000})
+    await openSettings()
+    await button(modal,'仅可查看').waitFor()
+    const current=await verifyRuntime()
+    assert.equal(current.permission.defaultPreset,'read-only')
+    await verifyBoundary(page)
+    assert.deepEqual(await readSettings(page),current)
+    assert.deepEqual(errors,[])
+    assert.equal(service.state.requests,0)
+    console.log('Permission, preset, Agent loop, Shell and subagent settings survived workspace restart and sign-in.')
+  } catch(error) {
+    if(page&&!page.isClosed()) {
+      await page.screenshot({path:output+'/failure.png'}).catch(()=>{})
+      const modal=page.getByRole('dialog',{name:'设置',exact:true})
+      if(await modal.isVisible())console.log('Settings diagnostic', (await modal.ariaSnapshot()).slice(-1100))
+    }
+    throw error
+  } finally {
+    await browser.close()
+    service.server.closeAllConnections()
+    service.server.close()
+  }
+})

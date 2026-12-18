@@ -98,7 +98,7 @@ docker compose -f infra/docker/compose.yaml port workthink 3080
 | 范围 | 行为 |
 |---|---|
 | [个人入口](../../infra/docker/personal.mjs) | 仅供 Linux 容器使用。DSH 绑定容器内部 IPv4，[Compose](../../infra/docker/compose.yaml) 只向宿主 `127.0.0.1` 发布端口。 |
-| [个人权限预设](../../infra/docker/permissions.yml) | 新会话默认在容器用户的权限内完整访问文件、执行命令。工具显式请求的业务审批仍可回答。已有会话保留其选择。 |
+| [个人权限预设](../../infra/docker/personal-presets.yml) | 新会话初始默认在容器用户的权限内完整访问文件、执行命令。托管员工可更改新会话默认权限。工具显式请求的业务审批仍可回答。已有会话保留其选择。 |
 | `/home/workthink` | 每人独立的持久卷，包括 `.workthink` 中的会话和文件、`.venv` 中的 Python 依赖、`.local` 中的 CLI 和 npm 全局包。 |
 | [个人镜像](../../infra/docker/personal.Dockerfile) | 使用普通 Linux 用户。默认 `python` 与 `pip` 指向个人虚拟环境。可直接 `pipx install`、`npm install -g` 或为项目另建 `venv`。系统级库随镜像维护。 |
 
@@ -192,6 +192,16 @@ npm start
 - 如需只读预览，在 Better Sidebar 的 `viewersEnabled` 中将 `superdoc:docx` 设为 `false`，重启后从文件树打开文档即可。需保留 SuperDoc 插件本身以满足此发布版本的组件检查。
 - [提问与审批](../../dsh/patches/office-interactions.mjs) 兼容代码随 `dsh-login` 安装，在两种界面模式均生效。只处理 DSH 的提问和审批，按登录插件记录的会话归属投递并核对答复。未登记归属的旧会话不分配给普通员工。DSH 网关文件只校验原始哈希，登录表单及密码验证沿用上游。升级前需复核这两类事件、会话归属、网关接口和插件卸载行为。
 - `dsh/patches/upstream.json` 保存原文件 SHA-256。任何未识别的文件内容都会中止准备。清洁安装后依次运行 `npm run setup` 两次，第二次应报告更新数为 0。
+
+### 托管模型与设置兼容性
+
+[模型能力分支](https://github.com/LaneYue/enterprise-agent-platform/issues/27) 以 DSH `0.3.0-rc.1`、pi-ai `1.10.0` 和 dsh-login `0.3.26` 为验证基线。[配置说明和验证命令](phase-4.md#选择模型能力与生成参数)适用于配套个人镜像与调度器。共享版沿用原有权限和服务入口。
+
+- [模型兼容补丁](../../dsh/patches/managed-models.mjs)在托管环境中为注册的模型补充独立的默认推理等级和选填的生成参数。使用 DSH 请求级温度与 pi-ai 提供的采样、载荷扩展点。只传递对应协议支持的数值字段，保留内部任务和显式调用参数。旧的个人供应商配置不会作为可用的托管路由。
+- 每个 Agent 预设都有独立的 `compaction-basic` 实例。设置顶层配置无法同时覆盖它们。补丁让实例读取[工作区当前模型目录](../../plugins/office-ui/models.js)生成的原生 `modelPolicies`。先扣除模型最大输出，原生预留会挤占保留内容时，改用剩余空间一半和窗口四分之一中的较小值。摘要输出不超过原生上限、预留空间与实际摘要模型上限。窗口切换仍由 DSH 判断。平台不创建压缩任务或改写摘要请求。
+- [个人镜像](../../infra/docker/personal.Dockerfile)把可选权限预设和初始显示偏好放在用户配置之下，登录策略保留在启动覆盖层。[登录适配](../../dsh/patches/personal-settings.mjs)复用工作区所有者和在线会话检查，只开放指定设置字段和本人会话。管理端继续独占供应商设置。托管工作区的原生插件面板用于「应用」，原有三张运行设置表单通过 `plugins.item` 挂到「设置 → 运行设置」。
+
+上游升级时先复核原始文件哈希、协议字段、模型注册与预设加载方式。重跑 `npm test`、`npm run test:platform` 以及管理手册中的模型与运行设置回归。使用合成服务检查实际请求、手动和自动压缩后的记录、旧会话撤权与重连。切换现有部署前按[升级与恢复手册](platform.md#停机备份与升级)备份并验证可恢复性。回退时配套恢复原调度器、镜像和升级前数据库，避免用旧视图脚本覆盖扩展后的视图。新部署恢复时需重新填入外部凭据。
 
 ## 升级与验收
 

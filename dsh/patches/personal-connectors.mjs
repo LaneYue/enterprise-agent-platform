@@ -51,7 +51,7 @@ export function createConnectorNetwork(readIntake, lookup) {
   }
 }
 
-export function createPersonalConnectors(managed, owner, readRows, relayPort, network) {
+export function createPersonalConnectors(managed, owner, readRows, relayPort, network, settings) {
   const enabled = managed === '1' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(owner ?? '')
   const packageName = name => '@deepseek-ai/dsh-' + name
   const cliOperations = new Map([
@@ -64,6 +64,7 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort, ne
   const mcpBundles = new Map(['notion', 'tencent-docs', 'linear'].map(name => ['mcp:' + name, packageName(name)]))
   const bundles = new Set([...cliOperations.keys(), ...mcpBundles.values()])
   const endpoints = new Set([
+    ...settings?.endpoints ?? [],
     'connectors/watchServers', 'connectors/saveServer', 'connectors/removeServer', 'connectors/setServerEnabled',
     'mcpManager/probe',
     'connectorAccounts/watch', 'connectorAccounts/start', 'connectorAccounts/cancel',
@@ -185,6 +186,7 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort, ne
   }
 
   function rpc(endpoint, args) {
+    if (settings?.endpoints.has(endpoint)) return settings.rpc(endpoint, args)
     switch (endpoint) {
       case 'connectors/watchServers':
       case 'connectorAccounts/watch':
@@ -217,6 +219,7 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort, ne
   }
 
   function scopeResult(endpoint, result) {
+    if (settings?.endpoints.has(endpoint)) return settings.scopeResult(endpoint, result)
     if (!result.ok) {
       const code = ['connectors/conflict', 'connectors/refused', 'forbidden'].includes(result.error.code) ?
         result.error.code : 'connectors/refused'

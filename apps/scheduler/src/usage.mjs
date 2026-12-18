@@ -31,9 +31,11 @@ export class UsageTap extends Transform {
     try { data=JSON.parse(raw) } catch { this.invalid=true; return }
     if(data?.error||!data||typeof data!=='object'){this.invalid=true;return}
     if(this.openai){
-      const u=data.usage
+      // pi-ai also accepts compatible gateways which put the final usage
+      // on their only choice. A matching top-level total still wins.
+      const u=data.usage??(data.choices?.length===1?data.choices[0]?.usage:undefined)
       if(u){
-        const cached=u.prompt_tokens_details?.cached_tokens??u.prompt_cache_hit_tokens??0
+        const cached=u.prompt_tokens_details?.cached_tokens??u.prompt_cache_hit_tokens??u.cached_tokens??0
         if(![u.prompt_tokens,u.completion_tokens,cached].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=2097152)
           || cached>u.prompt_tokens) {this.invalid=true;return}
         // Chat Completions includes cache hits in the prompt total.

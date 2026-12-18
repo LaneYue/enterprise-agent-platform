@@ -46,6 +46,11 @@ CREATE TABLE IF NOT EXISTS model_secrets (
   provider_id uuid PRIMARY KEY REFERENCES model_providers(id) ON DELETE CASCADE,
   sealed text NOT NULL
 );
+-- Existing model entries already contain the mandatory Pi model fields.
+-- Optional capabilities inherit the adapter defaults until configured.
+ALTER TABLE model_providers ADD COLUMN IF NOT EXISTS config jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE model_providers ADD COLUMN IF NOT EXISTS header_names text[] NOT NULL DEFAULT '{}';
+ALTER TABLE model_secrets ADD COLUMN IF NOT EXISTS sealed_headers text;
 -- Keep legacy monetary data for rollback. New requests omit these columns.
 DO $$
 BEGIN
