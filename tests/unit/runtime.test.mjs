@@ -262,6 +262,7 @@ test('installation is idempotent and retains login endpoints', async () => {
   assert(view.includes('初始化 workthink'))
   assert(view.includes('/api/auth/login'))
   assert(view.includes('/api/auth/setup'))
+  assert.match(view, /title: "默认工作区"/)
   assert(view.includes('autocomplete="current-password"'))
   const web = join(modules,'@deepseek-ai/dsh-web-frontend/dist')
   assert.equal(JSON.parse(readFileSync(join(web,'manifest.webmanifest'))).short_name, 'workthink')

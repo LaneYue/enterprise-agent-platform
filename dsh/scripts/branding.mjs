@@ -55,6 +55,13 @@ function loginView(js, logo) {
 }
 
 function loginInteractions(js) {
+  // The managed provisioner uses the internal DSH username as its fallback
+  // title. Platform accounts may use an opaque UUID as that username, which
+  // would expose the storage identity in the employee sidebar. Keep the safe
+  // username for login and the directory name, but give the default workspace
+  // a stable human-readable title.
+  js = replaceOnce(js, 'const provisioner = new DefaultWorkspaceProvisioner({\n    workspaceRoot,\n    getApi:',
+    'const provisioner = new DefaultWorkspaceProvisioner({\n    workspaceRoot,\n    title: "默认工作区",\n    getApi:')
   // Resolve the live session on each request. Do not expose the cookie store,
   // a second credential verifier or any identity selected by the browser.
   const published = 'ctx.provide("dshLoginOwnership", ownership);'
