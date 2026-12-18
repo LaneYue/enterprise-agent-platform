@@ -10,12 +10,15 @@ import { addWorkspace,employee } from './employee.mjs'
 import { installAdapter } from './offline-model.mjs'
 
 // Use separate disposable homes so quota, restart and revision checks are
-// identical for the provisioned workspace and a native user-created one.
-for(const custom of [false,true]) await withLab(async lab=>{
+// identical for provisioned, user-created and HOME workspaces.
+for(const [location,cwd] of [
+  ['默认工作区','/home/workthink/.workthink/workspaces/delivery-test'],
+  ['自定义工作区','/home/workthink/newyork'],
+  ['主目录','/home/workthink'],
+]) await withLab(async lab=>{
   const browser=await chromium.launch({channel:process.env.WORKTHINK_BROWSER||'chrome',headless:true})
   const {cfg,pool,row}=lab
   const name='delivery-test'
-  const cwd=custom?'/home/workthink/newyork':'/home/workthink/.workthink/workspaces/'+name
   try{
     const user=await employee(browser,lab,name)
     const workspace=await row(name)
@@ -27,9 +30,10 @@ for(const custom of [false,true]) await withLab(async lab=>{
     const filler=Buffer.alloc(1024*1024-4)
     await archive(pool,active,{kind:'original',name:'quota.bin',source:'test:quota',size:1,sha256:digest(filler)},filler)
     let page=await user.open()
-    if(custom) await addWorkspace(page,'newyork')
+    if(location==='自定义工作区') await addWorkspace(page,'newyork')
+    if(location==='主目录') await addWorkspace(page)
     await page.locator('[data-composer-input]:visible').click()
-    await page.keyboard.insertText('请在'+(custom?'自定义':'默认')+'工作区交付两份合成成果。')
+    await page.keyboard.insertText('请在'+location+'交付两份合成成果。')
     await page.getByRole('button',{name:'发送消息',exact:true}).click()
     const response=page.getByText(/^(两份成果已重新提交|未拦截错误路径|未成功重试|缺少全局路径提示)$/).first()
     await response.waitFor({timeout:40000}).catch(async err=>{
@@ -66,7 +70,7 @@ for(const custom of [false,true]) await withLab(async lab=>{
       const data=await pool.query("SELECT name,batch,batch_size,revision FROM file_versions WHERE kind='result'")
       return data.rowCount>=2&&data
     },'Missing delivered files')
-    assert.equal(rows.length,2)
+    assert.deepEqual(rows.map(r=>r.name).sort(),['data.csv','report.txt'])
     assert.equal(new Set(rows.map(r=>r.batch)).size,1)
     assert(rows.every(r=>r.batch_size===2&&r.revision===1))
     await until(async()=>{

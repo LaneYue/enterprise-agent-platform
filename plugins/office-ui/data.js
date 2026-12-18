@@ -30,15 +30,15 @@ export async function withDataClient(config,signal,operation) {
 
 const intake=async()=>JSON.parse(await readFile('/tmp/workthink-intake.json','utf8'))
 
-export function dataDirectory(ctx,session,home) {
+export function dataDirectory(ctx,session,env=process.env) {
   // The session header keeps its initial path after a workspace switch.
   const cwd=session && ctx.workingDirectory.get(session)
-  if(!isAllowedSessionDirectory(home,cwd)) throw Error('Workspace unavailable')
+  if(!isAllowedSessionDirectory(env,cwd)) throw Error('Workspace unavailable')
   return cwd
 }
 
 async function exportData(view,exec,ctx) {
-  const cwd=dataDirectory(ctx,exec.agent?.session,process.env.WORKTHINK_HOME)
+  const cwd=dataDirectory(ctx,exec.agent?.session)
   const input=JSON.stringify({fields:view.fields,records:view.records})
   if (createHash('sha256').update(input).digest('hex')!==view.digest) throw Error('Snapshot differs')
   const dir=await mkdtemp(join(cwd,'企业数据-'))

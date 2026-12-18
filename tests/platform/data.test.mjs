@@ -19,11 +19,22 @@ test('data exports follow the active workspace and never fall back to the initia
   await mkdir(custom)
   const session={header:{cwd:initial},current:initial}
   const ctx={workingDirectory:{get:s=>s.current}}
-  assert.equal(dataDirectory(ctx,session,home),initial)
+  const env={HOME:root,WORKTHINK_HOME:home}
+  const nested=join(custom,'.cache')
+  await mkdir(nested)
+  for(const dir of [initial,custom,nested,root]){
+    session.current=dir
+    assert.equal(dataDirectory(ctx,session,env),dir)
+  }
+  for(const name of ['.workthink','.venv','.local','.agents','.config','.ssh','.hidden/nested']){
+    session.current=join(root,name)
+    await mkdir(session.current,{recursive:true})
+    assert.throws(()=>dataDirectory(ctx,session,env),/Workspace unavailable/,name)
+  }
   session.current=custom
-  assert.equal(dataDirectory(ctx,session,home),custom)
-  session.current=home
-  assert.throws(()=>dataDirectory(ctx,session,home),/Workspace unavailable/)
+  for(const bad of [{WORKTHINK_HOME:home},{HOME:root},{...env,HOME:custom},{...env,WORKTHINK_HOME:initial}])
+    assert.throws(()=>dataDirectory(ctx,session,bad),/Workspace unavailable/)
+  assert.equal(dataDirectory(ctx,session,env),custom)
 })
 
 test('only a bounded table with unique headers and literal data can be published',async()=>{

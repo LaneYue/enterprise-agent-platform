@@ -20,7 +20,7 @@ export function apply(ctx) {
   if (process.platform === 'linux' && process.env.WORKTHINK_MANAGED === '1') {
     ctx.inject(['systemPrompt','workingDirectory','tools'],async fork=>{
       const { registerDelivery }=await import('./delivery.js')
-      registerDelivery(fork,process.env.WORKTHINK_HOME)
+      registerDelivery(fork)
       fork.systemPrompt.context({
         name:'workthink:personal-skills',interpolate:false,required:true,
         order:fork.systemPrompt.getContextOrder('WORKING_DIRECTORY')+2,
