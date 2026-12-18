@@ -55,6 +55,18 @@ function loginView(js, logo) {
 }
 
 function loginInteractions(js) {
+  // The managed provisioner uses the internal DSH username as its fallback
+  // title. Platform accounts may use an opaque UUID as that username, which
+  // would expose the storage identity in the employee sidebar. Keep the safe
+  // username for login, while new managed containers use a stable directory
+  // name and a human-readable title. Existing containers without the marker
+  // keep their original directory so an upgrade cannot orphan their sessions.
+  js = replaceOnce(js, 'const dir = join2(this.deps.workspaceRoot, sandboxSegment(username));',
+    'const dir = process.env.WORKTHINK_DEFAULT_WORKSPACE_DIRECTORY === "default-workspace"\n' +
+    '      ? join2(this.deps.workspaceRoot, "default-workspace")\n' +
+    '      : join2(this.deps.workspaceRoot, sandboxSegment(username));')
+  js = replaceOnce(js, 'const provisioner = new DefaultWorkspaceProvisioner({\n    workspaceRoot,\n    getApi:',
+    'const provisioner = new DefaultWorkspaceProvisioner({\n    workspaceRoot,\n    title: "默认工作区",\n    getApi:')
   // Resolve the live session on each request. Do not expose the cookie store,
   // a second credential verifier or any identity selected by the browser.
   const published = 'ctx.provide("dshLoginOwnership", ownership);'
@@ -62,7 +74,9 @@ function loginInteractions(js) {
     '  if (process.env.WORKTHINK_OFFICE_EDITOR === "native" || process.env.WORKTHINK_MANAGED === "1") ctx.provide("workthinkOfficeLogin", (' +
       createOfficeLogin.toString().replaceAll('\r\n', '\n') + ')(',
     '    headers => sessionFromHeaders(headers, store)?.user, ownership,',
-    '    name => join4(workspaceRoot, sandboxSegment(name))',
+    '    name => process.env.WORKTHINK_DEFAULT_WORKSPACE_DIRECTORY === "default-workspace"\n' +
+    '      ? join4(workspaceRoot, "default-workspace")\n' +
+    '      : join4(workspaceRoot, sandboxSegment(name))',
     '  ));',
   ].join('\n'))
   const init = 'const ownership = new OwnershipIndex(join4(dataDir, "ownership.json"));'
