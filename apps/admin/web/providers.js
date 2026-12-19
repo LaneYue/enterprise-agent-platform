@@ -13,7 +13,7 @@ function renderProviders(root,overview) {
   line.append(create('h2','已登记供应商'),add)
   root.append(line)
   const table=create('table'),head=create('thead'),body=create('tbody'),frame=create('div',null,'table-wrap')
-  const columns=['供应商','接口协议','模型与默认值','状态','操作']
+  const columns=['供应商','接口协议','模型与默认值','状态',num('操作')]
   head.append(cells(columns,true))
   table.append(head,body)
   frame.append(table)
@@ -27,18 +27,19 @@ function renderProviders(root,overview) {
       },action==='delete'||action==='disable')
       el('fields').append(paragraph(copy))
     }
-    buttons.append(button('编辑',()=>editProvider(item)))
+    buttons.append(actionButton('编辑',()=>editProvider(item),'primary'))
     if(item.configured)buttons.append(button('测试',()=>operate('test','测试连接','将向默认模型发送简短的测试消息，会消耗少量 Token。')))
-    if(item.enabled) buttons.append(button('停用',()=>operate('disable','停用供应商','停用后 '+count+' 位已授权员工的此供应商新请求将被拒绝。保留配置和历史账目。')))
+    buttons.append(actionSep())
+    if(item.enabled) buttons.append(actionButton('停用',()=>operate('disable','停用供应商','停用后 '+count+' 位已授权员工的此供应商新请求将被拒绝。保留配置和历史账目。'),'danger'))
     else {
-      if(item.configured)buttons.append(button('启用',()=>operate('enable','启用供应商','先测试默认模型。成功后，仍有有效授权的员工可再次调用。')))
-      buttons.append(button('删除',()=>operate('delete','删除供应商','删除连接配置与已保存的密钥，保留历史 Token 用量。重新添加后需再次授权。')))
+      if(item.configured)buttons.append(actionButton('启用',()=>operate('enable','启用供应商','先测试默认模型。成功后，仍有有效授权的员工可再次调用。'),'positive'))
+      buttons.append(actionButton('删除',()=>operate('delete','删除供应商','删除连接配置与已保存的密钥，保留历史 Token 用量。重新添加后需再次授权。'),'danger'))
     }
     const model=item.models.find(m=>m.id===item.defaultModel)
     const row=cells([providerLine(item.label,item.endpoint),item.protocol==='openai-completions'?'OpenAI Chat':'Anthropic Messages',
       providerLine('默认 · '+model.name,item.models.length+' 个模型 · '+count+' 人已授权'),
       create('span',item.enabled?'已启用':item.configured?'已停用':'待更新密钥','tag '+(item.enabled?'ready':'waiting')),num(buttons)])
-    for(const cell of row.cells)cell.dataset.label=columns[cell.cellIndex]
+    for(const cell of row.cells)cell.dataset.label=columns[cell.cellIndex]?.content??columns[cell.cellIndex]
     body.append(row)
   }
   if(overview.providers.length)root.append(frame)
@@ -72,7 +73,7 @@ function editProvider(prior) {
   const defaults=select('供应商默认模型',{},'')
   const refresh=()=>{
     const prev=defaults.value
-    defaults.replaceChildren()
+    setOptions(defaults)
     for(const part of parts) defaults.add(new Option(part.name.value.trim()||part.id.value.trim()||'待填写模型',part.uid))
     if(parts.some(x=>x.uid===prev)) defaults.value=prev
     for(const item of parts)item.remove.disabled=parts.length<2
@@ -157,7 +158,7 @@ function grant(row) {
   const refresh=()=>{
     const active=choices.filter(c=>c.input.checked)
     const previous=preferred.value||row.selection?.preferred
-    preferred.replaceChildren(...active.map(c=>new Option(c.title,c.id)))
+    setOptions(preferred,...active.map(c=>new Option(c.title,c.id)))
     const pick=active.find(c=>c.id===previous)??active.find(c=>c.primary)??active[0]
     if(pick)preferred.value=pick.id
   }

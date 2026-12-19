@@ -103,14 +103,16 @@ function renderMaintenance(root,data,signal) {
       const writing=active&&current.action==='backup'&&current.archive_id===item.id
       const state=writing?(current.verified_at?'校验通过':phase[current.phase]):({invalid:'清单异常',unchecked:'待校验',failed:'校验失败',success:'校验通过'}[item.status]||'待核对')
       const name=block(when(item.created)+(item.homes==null?'':' · '+item.homes+' 个个人卷'),item.id)
-      const status=block(state,item.checked?'上次校验 '+when(item.checked):null)
-      if(!writing&&['invalid','failed'].includes(item.status)) status.className='danger-text'
+      const tone=state==='校验通过'?'ready':!writing&&['invalid','failed'].includes(item.status)?'failed':'waiting'
+      const status=create('div')
+      status.append(create('span',state,'tag '+tone))
+      if(item.checked) status.append(create('small','上次校验 '+when(item.checked)))
       const buttons=create('div',null,'actions')
       const verify=button('校验',()=>{
         dialog('校验备份','开始校验',()=>submitJob({action:'verify',id:item.id}))
         el('fields').append(paragraph('核对 '+when(item.created)+' 的加密备份和全部个人卷。校验期间员工可继续使用工作区。'))
       })
-      const restore=button('恢复到新部署',()=>restoreTo(item))
+      const restore=actionButton('恢复到新部署',()=>restoreTo(item),'primary')
       verify.disabled=active||item.status==='invalid'
       restore.disabled=verify.disabled||item.status==='failed'
       buttons.append(verify,restore)
