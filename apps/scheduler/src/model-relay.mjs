@@ -9,7 +9,7 @@ import { modelSelection,modelOrder } from '../../platform/src/model-grants.mjs'
 import { UsageTap, beginUsage, finishUsage, modelFamily } from './usage.mjs'
 import { beginTrace,traceWriter } from './relay-diagnostics.mjs'
 import { checkedReply } from './model-response.mjs'
-import { resolveManaged, providerHeaders } from './providers.mjs'
+import { resolveManaged, providerHeaders, modelCompat, outputField } from './providers.mjs'
 
 const destination = 'https://api.deepseek.com/anthropic/v1/messages'
 const portFile = cfg => join(cfg.state,'model-port')
@@ -118,6 +118,24 @@ function reject(res,status,message) {
   res.end(JSON.stringify({type:'error',error:{type:'api_error',message}}))
 }
 
+// Keep DSH's requested limit unchanged, including for summaries. The
+// selected compatibility policy only controls the spelling of that limit.
+function configureUpstream(payload,openai,{config,profile}) {
+  const compat=modelCompat(config,profile)
+  const field=outputField(openai,compat)
+  if(payload.max_tokens===undefined && payload.max_completion_tokens===undefined) {
+    payload[field]=profile.maxTokens
+  } else if(openai && compat.maxTokensField && payload[field]===undefined) {
+    const other=field==='max_tokens'?'max_completion_tokens':'max_tokens'
+    payload[field]=payload[other]
+    delete payload[other]
+  }
+  if(openai && payload.stream===true) {
+    if(compat.supportsUsageInStreaming===false)delete payload.stream_options
+    else payload.stream_options={include_usage:true}
+  }
+}
+
 export function modelRelay(authorize,send=fetch,pool,catalog,diagnostics) {
   return createServer(async (req,res)=>{
     const controller = new AbortController()
@@ -174,11 +192,7 @@ export function modelRelay(authorize,send=fetch,pool,catalog,diagnostics) {
       const key=pool ? identity.key : identity
       if (pool) {
         if(!openai&&payload.max_completion_tokens!==undefined) return reject(res,400,'输出上限字段无效。')
-        if(custom) {
-          const max=identity.profile.maxTokens
-          if(payload.max_tokens===undefined&&payload.max_completion_tokens===undefined) payload.max_tokens=max
-          if(openai&&payload.stream===true) payload.stream_options={include_usage:true}
-        }
+        if(custom)configureUpstream(payload,openai,identity)
         // Validate and forward the same parsed object, including its model ID.
         body=Buffer.from(JSON.stringify(payload))
         if(diagnostics)trace=beginTrace(protocol,diagnostics,payload.stream===true)
@@ -193,9 +207,8 @@ export function modelRelay(authorize,send=fetch,pool,catalog,diagnostics) {
         }
         if(controller.signal.aborted){trace?.fail('downstream_closed');status=499;return}
       }
-      const headers=providerHeaders(protocol,key,payload?.stream!==false)
-      if (!openai&&req.headers['anthropic-beta']) headers['anthropic-beta']=req.headers['anthropic-beta']
-      deadline=AbortSignal.timeout(600000)
+      const headers=providerHeaders(protocol,key,payload?.stream!==false,identity.headers,req.headers['anthropic-beta'])
+      deadline=AbortSignal.timeout(identity.config?.timeoutMs ?? 600000)
       if(trace)deadline.addEventListener('abort',timedOut,{once:true})
       stage='upstream_before_headers'
       trace?.sent()
@@ -217,7 +230,8 @@ export function modelRelay(authorize,send=fetch,pool,catalog,diagnostics) {
         return reject(res,upstream.ok ? 502 : upstream.status,
           '模型服务' + (messages[upstream.status] ?? '请求失败') + ' (HTTP ' + upstream.status + ')')
       }
-      const source=pool?checkedReply(upstream.body,streaming,key,protocol,trace):upstream.body
+      const sensitive=[key,identity.endpoint,...Object.values(identity.headers??{})]
+      const source=pool?checkedReply(upstream.body,streaming,sensitive,protocol,trace):upstream.body
       tap=new UsageTap(streaming,protocol)
       // Write headers lazily, so even a provider error wrapped in HTTP 200
       // can be reported without forwarding an untrusted body.

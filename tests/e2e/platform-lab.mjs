@@ -44,6 +44,9 @@ export async function withLab(scenario,{beforeUp,recoverFrom}={}) {
   assert.equal(cfg.state,state)
   assert.equal(cfg.project,project)
   assert.equal(cfg.port,port)
+  // Only this randomly allocated lab may use the synthetic in-process adapters.
+  const previousLab=process.env.WORKTHINK_OFFLINE_LAB
+  process.env.WORKTHINK_OFFLINE_LAB=project
   let pool
   try {
     await beforeUp?.(cfg)
@@ -52,6 +55,8 @@ export async function withLab(scenario,{beforeUp,recoverFrom}={}) {
     const row = async name => (await pool.query('SELECT w.* FROM workspaces w JOIN employees e ON e.id=w.owner_id WHERE e.login=$1',[name])).rows[0]
     await scenario({cfg,pool,row})
   } finally {
+    if(previousLab===undefined)delete process.env.WORKTHINK_OFFLINE_LAB
+    else process.env.WORKTHINK_OFFLINE_LAB=previousLab
     if (pool) {
       try {
         if (!pool.ended) await pool.end()

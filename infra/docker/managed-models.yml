@@ -2,6 +2,8 @@
 # view of the Flash / Pro policy for this workspace's native model picker.
 - id: llm-deepseek
   disabled: true
+- id: llm-deepseek-account
+  disabled: true
 - insert:
     - id: workthink-official
       name: '@workthink/office-ui/official'
@@ -16,4 +18,9 @@
 - id: ui-settings-account
   disabled: true
 - id: ui-account-notifications
+  disabled: true
+
+# Keep DSH's conversation picker and /model. The platform administrator
+# owns provider settings. No hosted login or personal upstream credentials.
+- id: ui-settings-models
   disabled: true

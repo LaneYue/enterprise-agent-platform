@@ -959,7 +959,7 @@ dialog form{
 
 .skill-name{white-space:normal;overflow-wrap:anywhere;max-width:30ch}
 dialog:has(.skill-content),dialog:has(.batch-preview),dialog:has(.copy-row){width:min(600px,94vw)}
-dialog:has(.provider-models){width:min(640px,94vw)}
+dialog:has(.provider-editor){width:min(700px,94vw)}
 .skill-content{
   font:inherit;
   font-size:13px;
@@ -1073,16 +1073,36 @@ dialog:has(.provider-models){width:min(640px,94vw)}
   border-radius:13px;
   background:var(--surface-subtle);
 }
-.provider-model{
-  display:grid;
-  grid-template-columns:repeat(2,minmax(0,1fr));
-  gap:12px;
-  padding:14px;
-  border:1px solid var(--line);
-  border-radius:11px;
-  background:var(--surface-subtle);
-}
-.provider-model>button{justify-self:start}
+.provider-editor,.provider-options,.provider-grid,.provider-model,.provider-settings{
+  display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.provider-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.provider-wide{grid-column:1/-1}
+.provider-model{background:var(--surface-subtle);gap:0;padding:12px 16px 4px;border:1px solid var(--edge);border-radius:12px}
+.provider-model>.provider-grid{margin-block:8px 12px}
+.provider-model-title,.provider-actions,.provider-headers,.provider-test,.provider-tiers{display:flex;align-items:center;gap:12px}
+.provider-model-title{justify-content:space-between;min-height:24px}
+.provider-model-title button{min-height:24px;padding-block:0;color:var(--danger)}
+.provider-actions,.provider-headers{align-items:end}
+.provider-actions label,.provider-headers label{min-width:0;flex:1}
+.provider-tiers{flex-wrap:wrap;font-size:13px;gap:12px}
+#fields .provider-tiers label.check{gap:4px;font-weight:400}
+.provider-tiers input[type=checkbox]{margin:0;cursor:pointer}
+.provider-details{border-top:1px solid var(--line);font-size:13px}
+.provider-details summary{cursor:pointer;font-weight:600;padding:10px 0}
+.provider-details summary::marker{color:var(--muted)}
+.provider-details summary:hover,.provider-options>button.text,.provider-actions button.text,.provider-test button.text{color:var(--link)}
+.provider-details summary:focus-visible{outline:2px solid var(--link);outline-offset:1px;border-radius:4px}
+.provider-details>.provider-options{padding:2px 0 14px}
+.provider-wide>.provider-details>.provider-options{padding-bottom:0}
+.provider-wide>.provider-details>summary{padding-bottom:0}
+.provider-wide>.provider-details[open]>summary{padding-bottom:10px}
+.provider-options>button{justify-self:start}
+.provider-settings{gap:0;border-bottom:1px solid var(--line)}
+#fields .provider-editor textarea{font:13px/1.5 ui-monospace,monospace;min-height:72px;resize:vertical}
+.provider-editor :is(.provider-options:empty,p:empty){display:none}
+.provider-editor button:disabled{cursor:not-allowed}
+.provider-test{gap:8px}
+.provider-test button{margin-left:-8px}
 
 /* Reports & filters */
 .date-presets{
@@ -1301,10 +1321,21 @@ dialog:has(.provider-models){width:min(640px,94vw)}
   .modal-title{padding:14px 18px 12px}
   #fields{padding:16px 18px}
   .modal-actions{padding:12px 18px}
-  .provider-model{gap:8px;padding:10px}
-  .provider-model input{padding-inline:8px}
+  .provider-model{padding:10px 10px 4px}
+  .provider-grid,.provider-headers{gap:8px}
+  .provider-basic{grid-template-columns:minmax(0,1fr)}
+  .provider-editor :is(input,select){padding-inline:6px}
+  .provider-headers{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end}
+  .provider-headers>label:first-child{grid-column:1/-1}
+  .provider-tiers{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 4px}
+  #fields .provider-tiers label.check{padding-inline:0}
+  .provider-tiers strong{grid-column:1/-1}
   .detail-grid{grid-template-columns:1fr}
   .copy-row{grid-template-columns:1fr}
+}
+
+@media(max-width:365px){
+  .provider-grid{grid-template-columns:minmax(0,1fr)}
 }
 
 @media(prefers-reduced-motion:reduce){

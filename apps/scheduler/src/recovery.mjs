@@ -196,7 +196,7 @@ async function restoreLocked(cfg,id,stack,port,project) {
     // requires new credentials before the independent deployment can use it.
     await pool.query('DELETE FROM model_secrets')
     await pool.query('DELETE FROM mcp_connections')
-    await pool.query('UPDATE model_providers SET enabled=false')
+    await pool.query("UPDATE model_providers SET enabled=false,header_names='{}'")
     await pool.query("UPDATE mcp_services SET enabled=false,checked_at=NULL,status='unconfigured'")
     await pool.query('UPDATE backup_schedule SET enabled=false,next_at=NULL')
     const host=new RuntimeHost(target)

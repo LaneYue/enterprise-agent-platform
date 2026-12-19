@@ -41,7 +41,7 @@ export function pythonFixture({sales=false}={}) {
       JSON.stringify(readFileSync(new URL('./sales.py',import.meta.url),'utf8')) + ')'] : []),
     "writeFileSync(join(process.env.HOME,'wt_probe-1.0-py3-none-any.whl'),Buffer.from('" + wheel('1.0') + "','base64'))",
     "appendFileSync(join(dir,'workthink-local.yml')," + JSON.stringify([
-      '- id: agent-default-model', '  config:', '    provider: test-personal', '    model: local',
+      '- id: agent-default-model', '  config:', '    provider: test-plan', '    model: local',
       '- insert:', '    - id: python-test', '      name: workthink-python-test', '',
     ].join('\n')) + ')',
   ].join('\n')

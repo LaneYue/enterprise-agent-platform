@@ -14,9 +14,9 @@ export function verifyIntake(expected,intake) {
 
 export function managedProfile(managed,port) {
   const providers={}
-  for(const {binding,protocol,label,models} of managed.routes) {
+  for(const {binding,protocol,label,config,models} of managed.routes) {
     const url='http://host.docker.internal:'+port+'/provider/'+binding
-    providers['wt-'+binding]={displayName:label,apiKeyEnv:'WORKTHINK_MODEL_ACCESS',
+    providers['wt-'+binding]={...config,displayName:label,apiKeyEnv:'WORKTHINK_MODEL_ACCESS',
       api:protocol,baseURL:protocol==='openai-completions'?url+'/v1':url,models}
   }
   // JSON is a YAML flow mapping. Never interpolate admin text into YAML.

@@ -7,6 +7,23 @@ const reference='WORKTHINK_ROUTE_ACCESS'
 const owned=provider=>/^wt-[a-f0-9-]{36}$/.test(provider)
 const blank={provider:'deepseek-official',model:'deepseek-flash'}
 
+// DSH subtracts the routed completion budget before headroom. Preserve a
+// working native budget. For tight windows reserve at most one quarter
+// of the window and leave at least half the remaining space for messages.
+export function compactPolicies(defaults,active) {
+  const policies=[]
+  for(const [provider,{profile}] of active)for(const {id,contextWindow,maxTokens} of profile.models) {
+    const remaining=contextWindow-maxTokens
+    const retained=defaults.retainTokens??Math.floor(remaining*defaults.retainRatio)
+    const headroomTokens=remaining-defaults.headroomTokens>retained
+      ? defaults.headroomTokens : Math.floor(Math.min(remaining/2,contextWindow/4))
+    const output=Math.min(maxTokens,defaults.maxTokens,Math.max(1,headroomTokens))
+    if(headroomTokens!==defaults.headroomTokens||output!==defaults.maxTokens)
+      policies.push(Object.freeze({provider,model:id,headroomTokens,maxTokens:output}))
+  }
+  return policies.length?Object.freeze([...policies,...defaults.modelPolicies]):defaults.modelPolicies
+}
+
 async function discover(signal) {
   const {models}=JSON.parse(await readFile('/tmp/workthink-intake.json','utf8'))
   if(!models || !Number.isInteger(models.port)||models.port<1024||models.port>65535||
@@ -24,12 +41,25 @@ export function bindModelCatalog(ctx,load=discover) {
   const active=new Map()
   const abort=new AbortController()
   let inflight,credential,officialCredential,lastFamily,missed=false
+  let policies=new WeakMap()
+  ctx.provide('workthinkCatalog',{
+    policies(defaults){
+      if(!policies.has(defaults))policies.set(defaults,compactPolicies(defaults,active))
+      return policies.get(defaults)
+    },
+    allows(provider,model){
+      if(provider===blank.provider)return !!officialCredential && (
+        model===blank.model&&lastFamily!=='pro'||model==='deepseek-v4-pro'&&lastFamily!=='flash')
+      return !!active.get(provider)?.profile.models.some(m=>m.id===model)
+    },
+    endpoint(provider){return active.get(provider)?.profile.baseURL},
+  })
   const apply=async({routes,preferred,access,port,official=null,family='all'})=>{
     if(abort.signal.aborted)return
     const desired=new Map()
-    for(const {binding,label,protocol,models} of routes) {
+    for(const {binding,label,protocol,config,models} of routes) {
       const url='http://host.docker.internal:'+port+'/provider/'+binding
-      const profile={displayName:label,apiKeyEnv:reference,api:protocol,
+      const profile={...config,displayName:label,apiKeyEnv:reference,api:protocol,
         baseURL:protocol==='openai-completions'?url+'/v1':url,models}
       desired.set('wt-'+binding,profile)
     }
@@ -39,6 +69,7 @@ export function bindModelCatalog(ctx,load=discover) {
     for(const [id,route] of active)if(!desired.has(id)) {
       route.handle()
       active.delete(id)
+      policies=new WeakMap()
       changed=true
     }
     if(family!==lastFamily){
@@ -63,19 +94,25 @@ export function bindModelCatalog(ctx,load=discover) {
       if(previous?.hash===hash)continue
       if(previous)previous.handle.replace(profile)
       const handle=previous?.handle??ctx.piAiProviders.register(id,profile)
-      active.set(id,{handle,hash})
+      active.set(id,{handle,hash,profile})
+      policies=new WeakMap()
       changed=true
     }
     const prior=ctx.agentDefaultModel.currentSelection()
     // Writes use DSH's default service, never an existing conversation.
     // Restore policy if a manual session selection also updated the global
     // default. The session itself retains its explicit model projection.
-    const invalid=owned(prior.provider)&&!desired.get(prior.provider)?.models.some(m=>m.id===prior.model)
+    // A disabled scope default can leave other grants available. Keep the
+    // employee's last authorized route, but don't let its saved session
+    // effort (possibly withdrawn since then) become a new-session override.
+    const retained=desired.get(prior.provider)?.models.some(m=>m.id===prior.model)
+      ? {provider:prior.provider,model:prior.model} : owned(prior.provider)?blank:null
     const [binding,...parts]=preferred?.split('/')??[]
     const builtin=family==='pro'?{provider:'deepseek-official',model:'deepseek-v4-pro'}:blank
     const next=preferred?{provider:'wt-'+binding,model:parts.join('/')}:
-      official?builtin:invalid?blank:null
-    if(next && (next.provider!==prior.provider||next.model!==prior.model)) {
+      official?builtin:retained
+    if(next && (next.provider!==prior.provider||next.model!==prior.model||
+        owned(next.provider)&&prior.reasoningEffort!==undefined)) {
       await ctx.agentDefaultModel.saveSelection(next)
       changed=true
     }
@@ -90,6 +127,7 @@ export function bindModelCatalog(ctx,load=discover) {
       if(missed&&!abort.signal.aborted) {
         for(const item of active.values())item.handle()
         active.clear()
+        policies=new WeakMap()
       }
       missed=true
       return false

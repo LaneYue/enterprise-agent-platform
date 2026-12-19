@@ -47,64 +47,389 @@ function renderProviders(root,overview) {
   root.append(create('p','已有 DeepSeek Flash 和 Pro 继续通过「模型授权」中的宿主凭据来源提供。登记新服务不会自动给员工开放。','feature-hint'))
 }
 
+// A blank optional setting is absent on the wire. In particular, zero is a
+// real sampling value, and an unchecked reasoning tier is not an "off" tier.
+const providerTiers={off:'关闭',minimal:'极低',low:'低',medium:'中',high:'高',xhigh:'极高',max:'最高'}
+const enabledTiers=Object.entries(providerTiers).filter(([id])=>id!=='off')
+const providerObject=value=>Object.keys(value).length?value:undefined
+
+function providerBox(parent,cls='provider-grid',tag='div') {
+  const box=create(tag,null,cls)
+  parent.append(box)
+  return box
+}
+
+function providerDetails(parent,caption) {
+  const details=providerBox(parent,'provider-details','details')
+  details.append(create('summary',caption))
+  return providerBox(details,'provider-options')
+}
+
+function providerField(parent,caption,attrs={},tag='input') {
+  const label=create('label',caption)
+  const control=Object.assign(create(tag),attrs)
+  label.append(control)
+  parent.append(label)
+  return control
+}
+
+function providerChoice(parent,caption,choices,value) {
+  const control=enhanceSelect(providerField(parent,caption,{},'select'))
+  control.setAttribute('aria-label',caption)
+  for(const [id,text] of Object.entries(choices))control.add(new Option(text,id))
+  control.value=value??''
+  return control
+}
+
+function providerNumbers(parent,source,specs,placeholder='使用默认值') {
+  const inputs={}
+  for(const [name,label,min=1,max,step=1] of specs) {
+    inputs[name]=providerField(parent,label,{type:'number',value:source?.[name]??'',min,step,placeholder})
+    if(max!=null)inputs[name].max=max
+  }
+  return {inputs,read:()=>providerObject(Object.fromEntries(Object.entries(inputs)
+    .filter(([,x])=>!x.disabled && x.value!=='').map(([k,x])=>[k,x.valueAsNumber])))}
+}
+
+function revealProviderField(control) {
+  for(let p=control.parentElement;p;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true
+}
+
+function providerProblem(control,description) {
+  revealProviderField(control)
+  // The shared submit handler restores focusability in its finally block.
+  requestAnimationFrame(()=>{if(control.isConnected)control.focus()})
+  throw Error(description)
+}
+
+function providerSampling(parent,values) {
+  const area=providerDetails(parent,'高级生成参数')
+  const hint=paragraph('')
+  area.append(hint)
+  const {inputs,read}=providerNumbers(providerBox(area),values,[
+    ['temperature','温度',0,2,'any'],['top_p','Top P',0,1,'any'],
+    ['frequency_penalty','频率惩罚',-2,2,'any'],['presence_penalty','存在惩罚',-2,2,'any'],
+    ['repetition_penalty','重复惩罚',0,null,'any'],
+  ],'跟随供应商')
+  const {temperature,top_p,repetition_penalty}=inputs
+  let messages
+  return {
+    protocol(openai) {
+      messages=!openai
+      temperature.max=openai?2:1
+      for(const [name,x] of Object.entries(inputs))if(name.endsWith('_penalty')){
+        x.disabled=x.parentElement.hidden=!openai
+      }
+      hint.textContent=openai?
+        '留空跟随供应商，仅影响普通对话。温度 0–2，Top P 0–1，频率与存在惩罚 −2 至 2。仅在接口支持时填写重复惩罚，值须大于 0。':
+        '留空跟随供应商。温度和 Top P 均为 0–1，只能选填一项，扩展思考时不生效。此协议不支持惩罚参数。'
+    },
+    read() {
+      if(messages && temperature.value!=='' && top_p.value!=='')
+        providerProblem(top_p,'Anthropic Messages 的温度和 Top P 只能填写一项。')
+      if(!repetition_penalty.disabled && repetition_penalty.valueAsNumber===0)
+        providerProblem(repetition_penalty,'重复惩罚须大于 0，留空则跟随供应商。')
+      return read()
+    }
+  }
+}
+
+function providerThinking(parent,model) {
+  const declared=model?.reasoningEfforts
+  const choice=providerChoice(parent,'思考能力',{'':'未声明',enabled:'支持思考',disabled:'不支持思考'},
+    declared===false?'disabled':declared?'enabled':'')
+  const area=providerBox(parent,'provider-options provider-wide')
+  const choices=providerBox(area,'provider-tiers')
+  choices.append(create('strong','可选档位'))
+  const preferred=providerChoice(area,'默认思考强度',{},'')
+  const mapping=providerDetails(area,'思考档位映射')
+  mapping.append(paragraph('网关使用不同档位名称时再修改。关闭档位留空时，由协议决定如何关闭思考。'))
+  const names=providerBox(mapping)
+  const tiers=Object.entries(providerTiers).map(([id,label])=>{
+    const checked=declared?Object.hasOwn(declared,id):['off','low','medium','high'].includes(id)
+    const check=providerField(choices,label,{type:'checkbox',checked})
+    check.parentElement.className='check'
+    check.parentElement.prepend(check)
+    const wire=providerField(names,label+' · '+id,{value:declared?.[id]??(id==='off'?'':id),maxLength:128,spellcheck:false})
+    return {id,label,check,wire}
+  })
+  const refresh=initial=>{
+    const prev=initial??preferred.value
+    area.hidden=choice.value!=='enabled'
+    setOptions(preferred,new Option('自动选择已启用的档位',''))
+    for(const {id,label,check,wire} of tiers) {
+      wire.disabled=wire.parentElement.hidden=area.hidden||!check.checked
+      if(id!=='off' && check.checked)preferred.add(new Option(label,id))
+    }
+    if([...preferred.options].some(x=>x.value===prev))preferred.value=prev
+  }
+  choice.onchange=choices.onchange=()=>refresh()
+  refresh(model?.reasoning)
+  return ()=>{
+    if(choice.value!=='enabled')return choice.value==='disabled'?{reasoningEfforts:false}:{}
+    if(preferred.options.length===1)providerProblem(tiers[1].check,'支持思考的模型至少需要一个开启档位。')
+    const reasoningEfforts={}
+    for(const {check,id,wire} of tiers)if(check.checked){
+      const value=wire.value.trim()
+      if(!value&&id!=='off')providerProblem(wire,'请填写已选思考档位对应的接口参数值。')
+      reasoningEfforts[id]=value||null
+    }
+    return {reasoningEfforts,reasoning:preferred.value||undefined}
+  }
+}
+
+// Offer the frequent protocol switches directly. The additional object only
+// contains DSH compat keys, never a free-form request body.
+function providerCompat(parent,caption,prior) {
+  const area=providerDetails(parent,caption)
+  const controls=providerBox(area)
+  const extra=providerField(area,'其他兼容选项（JSON 对象）',{rows:3,spellcheck:false},'textarea')
+  area.append(paragraph('兼容选项会下发到员工工作区，请勿填写密钥或敏感信息。'))
+  const binary={'':'默认',true:'支持',false:'不支持'}
+  const formats=['openai','deepseek','openrouter','together','baseten','zai','qwen','chat-template','qwen-chat-template','string-thinking','ant-ling']
+  const drafts=new Map()
+  let active
+  const messages=[
+    ['supportsTemperature','温度参数',binary],
+    ['forceAdaptiveThinking','强制自适应思考',{'':'默认',true:'开启',false:'关闭'}]
+  ]
+  const completions=[
+    ['maxTokensField','输出上限字段',{'':'默认',max_tokens:'max_tokens',max_completion_tokens:'max_completion_tokens'}],
+    ['supportsUsageInStreaming','流式用量统计',binary],
+    ['thinkingFormat','思考参数格式',{'':'默认',...Object.fromEntries(formats.map(k=>[k,k]))}],
+    ['supportsReasoningEffort','思考强度参数',binary]
+  ]
+  return {
+    protocol(openai) {
+      if(active)active.text=extra.value
+      if(!drafts.has(openai)){
+        const values=active?{}:{...prior}
+        const entries=(openai?completions:messages).map(([id,label,options])=>{
+          const x=providerChoice(controls,label,options,values[id])
+          delete values[id]
+          return [id,x]
+        })
+        drafts.set(openai,{entries,text:providerObject(values)?JSON.stringify(values,null,2):''})
+      }
+      active=drafts.get(openai)
+      controls.replaceChildren(...active.entries.map(([,x])=>x.parentElement))
+      extra.placeholder=openai?'例如 {"supportsStore":false}':'例如 {"supportsStrictTools":true}'
+      extra.value=active.text
+    },
+    read() {
+      let config={}
+      if(extra.value.trim()){
+        try {config=JSON.parse(extra.value)}
+        catch {providerProblem(extra,'请检查兼容选项的 JSON 格式。')}
+        if(!config||typeof config!=='object'||Array.isArray(config))providerProblem(extra,'兼容选项需要使用 JSON 对象。')
+      }
+      for(const [id,x] of active.entries) {
+        if(Object.hasOwn(config,id))providerProblem(extra,'请在上方选择 '+id+'，无需在 JSON 中重复填写。')
+        if(x.value)config[id]=x.value==='true'?true:x.value==='false'?false:x.value
+      }
+      return providerObject(config)
+    }
+  }
+}
+
+function providerConnection(parent,config={}) {
+  const category=providerDetails(parent,'供应商默认设置')
+  const common=providerBox(category)
+  const input=providerInputModes(common,'默认输入类型','默认（文本）',config.defaultInput)
+  const reasoning=providerChoice(common,'供应商默认思考强度',{'':'按模型自动选择',...Object.fromEntries(enabledTiers)},config.reasoning)
+  const cache=providerChoice(common,'提示词缓存',{'':'默认',none:'不缓存',short:'短期',long:'长期'},config.cacheRetention)
+  const transport=providerChoice(common,'传输方式',{'':'默认（仅支持 SSE）',sse:'SSE'},config.transport)
+  category.append(paragraph('默认输入类型和思考强度用于没有单独设置相应选项的模型。'))
+  const capacities=providerNumbers(providerBox(category),config,[
+    ['defaultContextWindow','新模型预填上下文长度',1,2097152],['defaultMaxTokens','新模型预填最大输出',1,393216]
+  ])
+  const compat=providerCompat(category,'供应商协议兼容',config.compat)
+
+  const retry=providerDetails(parent,'超时与重试')
+  const times=providerNumbers(providerBox(retry),config,[
+    ['timeoutMs','请求超时（毫秒）'],['streamIdleTimeoutMs','流式空闲超时（毫秒）']
+  ])
+  const policy=config.retryPolicy
+  const rules=providerBox(retry)
+  const mode=providerChoice(rules,'重试策略',{'':'默认（最多 5 次）',normal:'按次数重试',always:'持续重试直至成功或取消'},policy?.mode)
+  const attempts=providerNumbers(rules,policy,[['maxRetries','最多重试次数',0]])
+  const codes=providerField(retry,'可重试的错误代码',{value:policy?.retryableCodes?.join(', ')??'',placeholder:'留空使用默认值，多个代码用逗号分隔'})
+  const backoff=providerBox(retry)
+  const delays=providerNumbers(backoff,policy?.backoff,[
+    ['initialDelayMs','初始等待（毫秒）'],['maxDelayMs','最长等待（毫秒）'],['jitterRatio','随机浮动比例（0–1）',0,1,'any']
+  ])
+  mode.onchange=()=>{
+    for(const x of [attempts.inputs.maxRetries,codes])x.disabled=x.parentElement.hidden=mode.value!=='normal'
+    backoff.hidden=!mode.value
+    for(const x of Object.values(delays.inputs))x.disabled=!mode.value
+  }
+  mode.onchange()
+
+  const limits=providerDetails(parent,'思考与图片预算')
+  limits.append(create('strong','各档思考预算（Token）'))
+  const budgets=providerNumbers(providerBox(limits),config.thinkingBudgets,
+    enabledTiers.slice(0,4).map(([id,name])=>[id,name+' · '+id,0]))
+  limits.append(create('strong','图片处理'))
+  const images=providerNumbers(providerBox(limits),config,[
+    ['requestImagePixelBudget','单图像素上限'],['requestImageMaxDimension','单图最长边（像素）'],
+    ['requestImageMaxBytes','单图大小上限（字节）'],['maxRequestImageBytes','图片总上限（Base64 字节）'],
+    ['maxRequestImages','保留图片数上限'],['requestImageBudgetCount','分摊图片预算的份数'],
+    ['imageOffloadCountQuantum','超限时每批移除张数']
+  ])
+  return {
+    protocol:compat.protocol,
+    defaults:capacities.read,
+    read() {
+      const retryPolicy=mode.value?{mode:mode.value,backoff:delays.read(),...attempts.read()}:undefined
+      if(mode.value==='normal' && codes.value.trim())
+        retryPolicy.retryableCodes=codes.value.split(/[,，]/).map(code=>code.trim())
+      return {defaultInput:input(),reasoning:reasoning.value||undefined,...capacities.read(),
+        cacheRetention:cache.value||undefined,transport:transport.value||undefined,compat:compat.read(),
+        ...times.read(),retryPolicy,thinkingBudgets:budgets.read(),...images.read()}
+    }
+  }
+}
+
+function providerInputModes(parent,caption,fallback,initial) {
+  const choices={'':fallback,text:'仅文本',image:'文本和图片'}
+  let value=initial?'text':''
+  if(initial?.includes('image')){
+    value=initial.includes('text')?'image':'onlyImage'
+    if(value==='onlyImage')choices.onlyImage='仅图片'
+  }
+  const choice=providerChoice(parent,caption,choices,value)
+  return ()=>{
+    if(choice.value===value)return initial
+    if(choice.value==='image')return ['text','image']
+    if(choice.value==='text')return ['text']
+  }
+}
+
+function providerHeadersForm(parent,existing=[],changed) {
+  const area=providerDetails(parent,'自定义请求头')
+  const headers=new Map()
+  area.append(paragraph('值仅在服务端加密保存。留空沿用已保存的值。删除一行并保存即可移除该请求头。'))
+  const rows=providerBox(area,'provider-options')
+  const add=button('添加请求头',()=>append())
+  area.append(add)
+  function append(storedName) {
+    const row=providerBox(rows,'provider-headers')
+    const name=providerField(row,'请求头名称',{required:true,value:storedName??'',readOnly:!!storedName,
+      maxLength:128,placeholder:'X-Project',spellcheck:false})
+    const value=providerField(row,'请求头值',{type:'password',autoComplete:'new-password',required:!storedName,
+      maxLength:4096,placeholder:storedName?'留空沿用':'仅保存在服务端'})
+    headers.set(name,value)
+    row.append(button('移除',()=>{
+      headers.delete(name)
+      row.remove()
+      add.disabled=false
+      changed()
+    }))
+    add.disabled=headers.size>=32
+    if(!storedName){changed();name.focus()}
+  }
+  existing.forEach(append)
+  return newTarget=>{
+    const result=Object.create(null),seen=new Set()
+    for(const [name,value] of headers){
+      const key=name.value.trim()
+      if(seen.has(key.toLowerCase()))providerProblem(name,'同名请求头只能填写一次，名称不区分大小写。')
+      if(newTarget&&!value.value)providerProblem(value,'更换接口地址或协议时，请重新填写或移除已保存的请求头。')
+      result[key]=value.value
+      seen.add(key.toLowerCase())
+    }
+    return result
+  }
+}
+
 function editProvider(prior) {
   dialog(prior?'编辑供应商':'添加供应商','测试并保存',async()=>{
     const response=await request('provider',payload('save'))
     return response.renewGrants?'配置已保存。原路由已失效，请重新授权相关员工。':'默认模型测试通过，配置已保存。'
   })
-  const fields=el('fields')
-  const label=field('供应商名称',prior?.label??'','text',{maxLength:48,required:true,placeholder:'例如 内部推理服务'})
-  const protocol=select('接口协议',{'openai-completions':'OpenAI Chat Completions','anthropic-messages':'Anthropic Messages'},
+  const editor=providerBox(el('fields'),'provider-editor')
+  const basic=providerBox(editor,'provider-grid provider-basic')
+  const label=providerField(basic,'供应商名称',{value:prior?.label??'',maxLength:48,required:true,placeholder:'例如 内部推理服务'})
+  const protocol=providerChoice(basic,'接口协议',{'openai-completions':'OpenAI Chat Completions','anthropic-messages':'Anthropic Messages'},
     prior?.protocol??'openai-completions')
-  const target=field('接口根地址',prior?.endpoint??'','url',{maxLength:512,required:true,placeholder:'https://example.org/v1'})
-  const key=field('服务端密钥','','password',{autoComplete:'new-password',maxLength:4096,required:!prior?.configured,
+  const target=providerField(basic,'接口根地址',{type:'url',value:prior?.endpoint??'',maxLength:512,required:true,placeholder:'https://example.org/v1'})
+  const key=providerField(basic,'服务端密钥',{type:'password',autoComplete:'new-password',maxLength:4096,required:!prior?.configured,
     placeholder:prior?.configured?'留空沿用当前密钥':'仅保存在服务端'})
-  fields.append(paragraph('OpenAI 兼容接口通常填写到 /v1。Messages 接口可填写到根路径。更换地址或协议需重新填写密钥，切换上游、移除模型或调整上下文及输出上限需重新授权。'))
-  const list=create('div',null,'provider-models')
+  const guidance=paragraph('')
+  editor.append(guidance)
+  const list=providerBox(editor,'provider-models')
   const parts=[]
-  function input(box,caption,value,attrs={}) {
-    const tag=create('label',caption)
-    const control=create('input')
-    Object.assign(control,{value,required:true,...attrs})
-    tag.append(control)
-    box.append(tag)
-    return control
+  const more=button('添加模型',()=>{add();changed()})
+  const actions=providerBox(editor,'provider-actions')
+  const defaults=providerChoice(actions,'供应商默认模型',{},'')
+  actions.append(more)
+  const result=paragraph('')
+  result.setAttribute('role','status')
+  let version=0
+  function changed(){
+    version++
+    result.textContent=''
+    el('problem').textContent=''
   }
-  const defaults=select('供应商默认模型',{},'')
+  editor.addEventListener('input',changed)
+  editor.addEventListener('invalid',event=>revealProviderField(event.target),true)
+  const settings=providerBox(editor,'provider-settings')
+  const connection=providerConnection(settings,prior?.config)
+  const headers=providerHeadersForm(settings,prior?.headerNames,changed)
+  const openai=()=>protocol.value==='openai-completions'
+  protocol.onchange=()=>{
+    const switched=prior&&protocol.value!==prior.protocol
+    guidance.textContent=(openai()?'OpenAI 兼容接口通常填写到 /v1。':'Messages 接口可填写到根路径。')+
+      (switched?'更换协议需重填密钥和请求头，保存后仅保留当前协议的兼容选项及可用生成参数。':
+        prior?'更换地址或协议需重填凭据。切换上游、移除模型或调整上下文及输出上限需重新授权。':'')
+    connection.protocol(openai())
+    for(const part of parts)part.protocol(openai())
+  }
+  protocol.onchange()
   const refresh=()=>{
     const prev=defaults.value
     setOptions(defaults)
-    for(const part of parts) defaults.add(new Option(part.name.value.trim()||part.id.value.trim()||'待填写模型',part.uid))
-    if(parts.some(x=>x.uid===prev)) defaults.value=prev
-    for(const item of parts)item.remove.disabled=parts.length<2
+    more.disabled=parts.length>=32
+    parts.forEach((part,index)=>{
+      defaults.add(new Option(part.name.value.trim()||part.id.value.trim()||'待填写模型',part.uid))
+      part.title.textContent='模型 '+(index+1)
+      part.remove.hidden=parts.length<2
+    })
+    if(parts.some(x=>x.uid===prev))defaults.value=prev
   }
-  const add=model=>{
-    if(parts.length>=32) return
-    const container=create('section',null,'provider-model')
-    const item={uid:crypto.randomUUID()}
-    const remove=button('移除模型',()=>{
+  function add(model) {
+    if(parts.length>=32)return
+    const container=providerBox(list,'provider-model','section')
+    const bar=providerBox(container,'provider-model-title')
+    const item={uid:crypto.randomUUID(),title:create('strong')}
+    item.remove=button('移除模型',()=>{
       if(parts.length<=1)return
       parts.splice(parts.indexOf(item),1)
       container.remove()
       refresh()
-      result.textContent=''
+      changed()
     })
-    item.remove=remove
-    item.id=input(container,'模型标识',model?.id??'',{placeholder:'上游模型 ID',maxLength:128})
-    item.name=input(container,'显示名称',model?.name??'',{maxLength:64})
-    item.contextWindow=input(container,'上下文长度',model?.contextWindow??65536,{type:'number',min:1,max:2097152})
-    item.maxTokens=input(container,'最大输出',model?.maxTokens??4096,{type:'number',min:1,max:393216})
-    container.append(remove)
+    bar.append(item.title,item.remove)
+    const grid=providerBox(container)
+    item.id=providerField(grid,'模型标识',{required:true,value:model?.id??'',placeholder:'上游模型 ID',maxLength:128})
+    item.name=providerField(grid,'显示名称',{required:true,value:model?.name??'',maxLength:64})
+    const preset=connection.defaults()
+    const context=providerField(grid,'上下文长度',{required:true,value:model?.contextWindow??preset?.defaultContextWindow??65536,type:'number',min:1,max:2097152})
+    const output=providerField(grid,'最大输出',{required:true,value:model?.maxTokens??preset?.defaultMaxTokens??4096,type:'number',min:1,max:393216})
+    const input=providerInputModes(grid,'输入类型','跟随供应商',model?.input)
+    const thinking=providerThinking(grid,model)
+    const sampling=providerSampling(container,model?.sampling)
+    const compat=providerCompat(container,'模型协议兼容',model?.compat)
+    item.protocol=api=>{sampling.protocol(api);compat.protocol(api)}
+    item.protocol(openai())
+    item.read=()=>({id:item.id.value.trim(),name:item.name.value.trim(),contextWindow:context.valueAsNumber,
+      maxTokens:output.valueAsNumber,input:input(),...thinking(),sampling:sampling.read(),compat:compat.read()})
     parts.push(item)
     item.id.oninput=item.name.oninput=refresh
-    list.append(container)
     refresh()
     if(model&&model.id===prior?.defaultModel)defaults.value=item.uid
     if(!model)item.id.focus()
   }
-  const more=button('添加模型',()=>{add();result.textContent=''})
-  const result=create('p')
-  result.setAttribute('role','status')
   const test=button('测试连接',async()=>{
     if(!el('form').reportValidity())return
     test.disabled=true
@@ -116,16 +441,17 @@ function editProvider(prior) {
     } catch(e){if(stamp===version)result.textContent=e.message}
     finally { test.disabled=false }
   })
-  let version=0
-  fields.append(create('strong','模型配置'),list,more,defaults.parentElement,paragraph('测试与保存都会向默认模型发送简短测试消息，会消耗少量 Token。'),test,result)
-  list.addEventListener('input',()=>{version++;result.textContent=''})
-  for(const x of [label,protocol,target,key,defaults]) x.addEventListener('input',()=>{version++;result.textContent=''})
-  for(const model of prior?.models??[null]) add(model)
+  const footer=providerBox(editor,'provider-test')
+  footer.append(test,paragraph('测试和保存会向默认模型发送简短消息，消耗少量 Token。'))
+  editor.append(result)
+  for(const model of prior?.models??[null])add(model)
   function payload(action) {
+    const endpoint=target.value.trim()
+    const newTarget=prior&&(new URL(endpoint).href.replace(/\/+$/,'')!==prior.endpoint||prior.protocol!==protocol.value)
+    if(newTarget&&!key.value)providerProblem(key,'更换接口地址或协议时，请重新填写密钥。')
     return {action,id:prior?.id,revision:prior?.revision,label:label.value.trim(),protocol:protocol.value,
-      endpoint:target.value.trim(),key:key.value.trim(),defaultModel:parts.find(x=>x.uid===defaults.value)?.id.value.trim(),
-      models:parts.map(item=>({id:item.id.value.trim(),name:item.name.value.trim(),contextWindow:item.contextWindow.valueAsNumber,
-        maxTokens:item.maxTokens.valueAsNumber}))}
+      endpoint,key:key.value.trim(),defaultModel:parts.find(x=>x.uid===defaults.value)?.id.value.trim(),
+      models:parts.map(item=>item.read()),config:connection.read(),headers:headers(newTarget)}
   }
   label.focus()
 }

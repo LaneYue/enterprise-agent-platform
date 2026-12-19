@@ -163,7 +163,7 @@ export function initProfile(options) {
   }
 }
 
-export function patchFiles(options) {
+function basePatchFiles(options) {
   const dir = checkProfile(options)
   const overlay = options.existing
     ? join(project, 'plugins/office-ui/cordis.patch.yml')
@@ -172,7 +172,13 @@ export function patchFiles(options) {
   if (options.personal) {
     if (options.existing) throw new Error('个人容器不能沿用共享 Web 数据。')
     files.push(join(project, 'infra/docker/permissions.yml'))
+    if (!options.bundledPresets || !useApps(options)) files.push(join(project, 'infra/docker/personal-presets.yml'))
   }
+  return files
+}
+
+export function patchFiles(options) {
+  const files = basePatchFiles(options)
   if (options.mode === 'employee') {
     for (const file of ['office-native.yml', 'office-sidebar.yml']) {
       files.push(join(template, 'patches', file))
@@ -236,7 +242,7 @@ const legacyCommand = row => row.name === '@deepseek-ai/dsh-mcp-manager/server' 
 export async function composition(options, profile) {
   const { composeEntries, loadOverlayPatches, readProfilePatches } = await import('@deepseek-ai/dsh-app-boot')
   const files = patchFiles(options)
-  const baseFiles = files.slice(0, options.personal ? 2 : 1)
+  const baseFiles = basePatchFiles(options)
   const display = files.slice(baseFiles.length)
   const context = {
     dir: profile.dir, name: profile.name, patchPath: profile.patchPath,
@@ -253,7 +259,10 @@ export async function composition(options, profile) {
     const defaults = composeEntries([base])
     if (!display.length) return { entries: defaults, files }
     const patches = display.flatMap(file => loadOverlayPatches('dsh', file))
-    const merged = displayOverrides(defaults, patches)
+    // In the personal image this preference already has a bundle default.
+    // Re-applying it from the launch overlay would lock the native switch.
+    const editable = useApps(options) && options.bundledPresets
+    const merged = displayOverrides(defaults, editable ? patches.filter(p => p.id !== 'ui-settings') : patches)
     // Keep the launch guard only for entries outside the editable profile.
     if (useApps(options)) {
       for (const row of defaults.filter(legacyCommand)) merged.push({ id: row.id, disabled: true })
@@ -388,7 +397,10 @@ export function checkComposition(entries, options) {
   const login = row('dsh-login')
   if (options.personal) {
     const policy = row('permission')
-    if (!policy || policy.disabled || policy.config?.defaultPreset !== 'personal' ||
+    const selected = policy?.config?.defaultPreset
+    const selectable = useApps(options) && ['read-only','workspace-write','danger-full-access'].includes(selected) &&
+      policy.config.presets?.[selected]?.sandbox === selected
+    if (!policy || policy.disabled || (selected !== 'personal' && !selectable) ||
         policy.config.presets?.personal?.sandbox !== 'danger-full-access' ||
         policy.config.presets.personal.approval !== 'ask') {
       throw new Error('个人容器的执行配置未正确加载。')
@@ -409,8 +421,10 @@ export function checkComposition(entries, options) {
     throw new Error('登录插件或品牌配置未启用。已停止启动。')
   }
   const tabs = row('better-sidebar').config?.tabsEnabled
+  const codeView = row('ui-settings')?.config?.enabled
+  const personalPreference = useApps(options) && options.bundledPresets && codeView === true
   if (mode === 'employee' && (row('ui-chat').config?.transcriptView !== 'compact' ||
-      row('ui-chat').config?.linkOpening !== 'sidebar' || row('ui-settings')?.config?.enabled !== false ||
+      row('ui-chat').config?.linkOpening !== 'sidebar' || (codeView !== false && !personalPreference) ||
       row('ui-sidebar-terminal')?.disabled !== true || row('ui-plugin-manager')?.disabled !== !useApps(options) ||
       (useApps(options) && row('client-ui-connectors')?.name !== '@deepseek-ai/dsh-client-ui-connectors') ||
       tabs?.['terminal-bottom'] !== false || !tabs.browser || !tabs.files || !tabs.editor)) {

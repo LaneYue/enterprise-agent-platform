@@ -1,0 +1,19 @@
+# Only the dedicated, single-owner image includes these native defaults.
+# Explicit tool decisions remain answerable (DSH's "never" auto-rejects them).
+- id: permission
+  config:
+    defaultPreset: personal
+    presets:
+      personal:
+        name: 个人容器内完整访问
+        description: 可在此容器内直接执行命令、安装软件包和读写个人文件。
+        sandbox: danger-full-access
+        approval: ask
+      read-only: { sandbox: read-only, approval: ask }
+      workspace-write: { sandbox: workspace-write, approval: ask }
+      danger-full-access: { sandbox: danger-full-access, approval: never }
+
+# Staff start with code details collapsed. In a managed personal workspace
+# this is an editable display preference, unlike the terminal/plugin policy.
+- id: ui-settings
+  config: {enabled: false}

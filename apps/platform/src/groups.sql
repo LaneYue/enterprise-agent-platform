@@ -51,14 +51,17 @@ CREATE TABLE IF NOT EXISTS imported_model_grants (
   fingerprint text NOT NULL
 );
 
--- Include display metadata only. Secrets and upstream addresses stay out
--- of web-role queries, employee volumes and model grant previews.
+-- Append the non-sensitive Pi capabilities after the original columns so
+-- CREATE OR REPLACE upgrades dependent views without retiring any grants.
+-- Keep legacy pricing out of both selectors. Only the admin API reads
+-- endpoints and header names; credentials stay in the owner-only table.
 CREATE OR REPLACE VIEW managed_models AS
-  SELECT p.binding,p.label,p.protocol,m.id,m.name,m."contextWindow",m."maxTokens",
-    p.binding::text||'/'||m.id AS resource,p.enabled AND s.provider_id IS NOT NULL AS enabled
+  SELECT p.binding,p.label,p.protocol,spec->>'id' AS id,spec->>'name' AS name,
+    (spec->>'contextWindow')::integer AS "contextWindow",(spec->>'maxTokens')::integer AS "maxTokens",
+    p.binding::text||'/'||(spec->>'id') AS resource,p.enabled AND s.provider_id IS NOT NULL AS enabled,
+    p.config AS route_config,spec-'prices'-'pricing' AS model_spec
   FROM model_providers p LEFT JOIN model_secrets s ON p.id=s.provider_id
-  CROSS JOIN LATERAL jsonb_to_recordset(p.models)
-    AS m(id text,name text,"contextWindow" integer,"maxTokens" integer);
+  CROSS JOIN LATERAL jsonb_array_elements(p.models) AS m(spec);
 
 -- Import previous approvals once. Keep their audience available on rollback.
 -- The compatibility projection is narrowed on withdrawal, never widened
@@ -121,8 +124,10 @@ CREATE OR REPLACE VIEW model_scope_defaults AS
   FROM resource_grants g LEFT JOIN employees e ON e.id=g.employee_id
   WHERE g.kind='model' AND g.preferred_order IS NOT NULL;
 CREATE OR REPLACE VIEW effective_models AS
-  SELECT a.owner_id,a.source,a.scope_kind,a.scope_id,m.*,d.preferred_order,
-    CASE a.scope_kind WHEN 'person' THEN 4 WHEN 'group' THEN 3 WHEN 'department' THEN 2 ELSE 1 END AS priority
+  SELECT a.owner_id,a.source,a.scope_kind,a.scope_id,m.binding,m.label,m.protocol,m.id,m.name,
+    m."contextWindow",m."maxTokens",m.resource,m.enabled,d.preferred_order,
+    CASE a.scope_kind WHEN 'person' THEN 4 WHEN 'group' THEN 3 WHEN 'department' THEN 2 ELSE 1 END AS priority,
+    m.route_config,m.model_spec
   FROM effective_grants a JOIN managed_models m ON a.resource=m.resource
   LEFT JOIN model_scope_defaults d ON a.scope_kind=d.scope_kind AND a.scope_id=d.scope_id AND a.resource=d.resource
   WHERE a.kind='model' AND m.enabled;
