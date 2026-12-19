@@ -51,6 +51,8 @@ CREATE TABLE IF NOT EXISTS model_secrets (
 ALTER TABLE model_providers ADD COLUMN IF NOT EXISTS config jsonb NOT NULL DEFAULT '{}';
 ALTER TABLE model_providers ADD COLUMN IF NOT EXISTS header_names text[] NOT NULL DEFAULT '{}';
 ALTER TABLE model_secrets ADD COLUMN IF NOT EXISTS sealed_headers text;
+-- Only names explicitly classified by an administrator can skip echo checks.
+ALTER TABLE model_secrets ADD COLUMN IF NOT EXISTS ordinary_headers text[] NOT NULL DEFAULT '{}';
 -- Keep legacy monetary data for rollback. New requests omit these columns.
 DO $$
 BEGIN

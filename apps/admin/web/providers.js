@@ -247,8 +247,9 @@ function providerConnection(parent,config={}) {
 
   const retry=providerDetails(parent,'超时与重试')
   const times=providerNumbers(providerBox(retry),config,[
-    ['timeoutMs','请求超时（毫秒）'],['streamIdleTimeoutMs','流式空闲超时（毫秒）']
+    ['timeoutMs','请求超时（毫秒）',1,600000],['streamIdleTimeoutMs','流式空闲超时（毫秒）',1,600000]
   ])
+  retry.append(paragraph('超时最多 600,000 毫秒（10 分钟）。测试连接最多等待 30 秒。'))
   const policy=config.retryPolicy
   const rules=providerBox(retry)
   const mode=providerChoice(rules,'重试策略',{'':'默认（最多 5 次）',normal:'按次数重试',always:'持续重试直至成功或取消'},policy?.mode)
@@ -281,8 +282,10 @@ function providerConnection(parent,config={}) {
     defaults:capacities.read,
     read() {
       const retryPolicy=mode.value?{mode:mode.value,backoff:delays.read(),...attempts.read()}:undefined
-      if(mode.value==='normal' && codes.value.trim())
-        retryPolicy.retryableCodes=codes.value.split(/[,，]/).map(code=>code.trim())
+      if(mode.value==='normal'){
+        const list=codes.value.split(/[,，]/).map(code=>code.trim()).filter(Boolean)
+        if(list.length)retryPolicy.retryableCodes=list
+      }
       return {defaultInput:input(),reasoning:reasoning.value||undefined,...capacities.read(),
         cacheRetention:cache.value||undefined,transport:transport.value||undefined,compat:compat.read(),
         ...times.read(),retryPolicy,thinkingBudgets:budgets.read(),...images.read()}
@@ -305,10 +308,11 @@ function providerInputModes(parent,caption,fallback,initial) {
   }
 }
 
-function providerHeadersForm(parent,existing=[],changed) {
+function providerHeadersForm(parent,prior,changed) {
   const area=providerDetails(parent,'自定义请求头')
   const headers=new Map()
-  area.append(paragraph('值仅在服务端加密保存。留空沿用已保存的值。删除一行并保存即可移除该请求头。'))
+  const ordinary=prior?.ordinaryHeaders??[]
+  area.append(paragraph('值仅在服务端加密保存。默认密钥头，回复中禁止回显。版本号、环境名等非敏感值可选普通头，允许在回复中出现。'))
   const rows=providerBox(area,'provider-options')
   const add=button('添加请求头',()=>append())
   area.append(add)
@@ -318,7 +322,9 @@ function providerHeadersForm(parent,existing=[],changed) {
       maxLength:128,placeholder:'X-Project',spellcheck:false})
     const value=providerField(row,'请求头值',{type:'password',autoComplete:'new-password',required:!storedName,
       maxLength:4096,placeholder:storedName?'留空沿用':'仅保存在服务端'})
-    headers.set(name,value)
+    const kind=providerChoice(row,'请求头类型',{secret:'密钥头',ordinary:'普通头'},
+      ordinary.includes(storedName)?'ordinary':'secret')
+    headers.set(name,{value,kind})
     row.append(button('移除',()=>{
       headers.delete(name)
       row.remove()
@@ -328,17 +334,22 @@ function providerHeadersForm(parent,existing=[],changed) {
     add.disabled=headers.size>=32
     if(!storedName){changed();name.focus()}
   }
-  existing.forEach(append)
+  prior?.headerNames?.forEach(append)
   return newTarget=>{
-    const result=Object.create(null),seen=new Set()
-    for(const [name,value] of headers){
+    const result=Object.create(null),seen=new Set(),ordinaryHeaders=[]
+    for(const [name,{value,kind}] of headers){
       const key=name.value.trim()
       if(seen.has(key.toLowerCase()))providerProblem(name,'同名请求头只能填写一次，名称不区分大小写。')
       if(newTarget&&!value.value)providerProblem(value,'更换接口地址或协议时，请重新填写或移除已保存的请求头。')
+      if(kind.value==='ordinary'){
+        if(!value.value&&!ordinary.includes(key.toLowerCase()))
+          providerProblem(value,'改为普通头时，必须重新填写非敏感值。')
+        ordinaryHeaders.push(key.toLowerCase())
+      }
       result[key]=value.value
       seen.add(key.toLowerCase())
     }
-    return result
+    return {headers:result,ordinaryHeaders}
   }
 }
 
@@ -353,6 +364,8 @@ function editProvider(prior) {
   const protocol=providerChoice(basic,'接口协议',{'openai-completions':'OpenAI Chat Completions','anthropic-messages':'Anthropic Messages'},
     prior?.protocol??'openai-completions')
   const target=providerField(basic,'接口根地址',{type:'url',value:prior?.endpoint??'',maxLength:512,required:true,placeholder:'https://example.org/v1'})
+  const invalidAddress='请填写有效的接口根地址，例如 https://example.org/v1。'
+  target.oninput=()=>target.setCustomValidity(target.validity.typeMismatch?invalidAddress:'')
   const key=providerField(basic,'服务端密钥',{type:'password',autoComplete:'new-password',maxLength:4096,required:!prior?.configured,
     placeholder:prior?.configured?'留空沿用当前密钥':'仅保存在服务端'})
   const guidance=paragraph('')
@@ -375,7 +388,7 @@ function editProvider(prior) {
   editor.addEventListener('invalid',event=>revealProviderField(event.target),true)
   const settings=providerBox(editor,'provider-settings')
   const connection=providerConnection(settings,prior?.config)
-  const headers=providerHeadersForm(settings,prior?.headerNames,changed)
+  const headers=providerHeadersForm(settings,prior,changed)
   const openai=()=>protocol.value==='openai-completions'
   protocol.onchange=()=>{
     const switched=prior&&protocol.value!==prior.protocol
@@ -447,11 +460,13 @@ function editProvider(prior) {
   for(const model of prior?.models??[null])add(model)
   function payload(action) {
     const endpoint=target.value.trim()
-    const newTarget=prior&&(new URL(endpoint).href.replace(/\/+$/,'')!==prior.endpoint||prior.protocol!==protocol.value)
+    let address
+    try{address=new URL(endpoint)}catch{providerProblem(target,invalidAddress)}
+    const newTarget=prior&&(address.href.replace(/\/+$/,'')!==prior.endpoint||prior.protocol!==protocol.value)
     if(newTarget&&!key.value)providerProblem(key,'更换接口地址或协议时，请重新填写密钥。')
     return {action,id:prior?.id,revision:prior?.revision,label:label.value.trim(),protocol:protocol.value,
       endpoint,key:key.value.trim(),defaultModel:parts.find(x=>x.uid===defaults.value)?.id.value.trim(),
-      models:parts.map(item=>item.read()),config:connection.read(),headers:headers(newTarget)}
+      models:parts.map(item=>item.read()),config:connection.read(),...headers(newTarget)}
   }
   label.focus()
 }

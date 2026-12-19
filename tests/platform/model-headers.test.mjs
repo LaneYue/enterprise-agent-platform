@@ -25,6 +25,10 @@ test('custom headers reject reserved names, collisions and invalid values withou
     {'X-App':123},{'X-App':' '.repeat(8)},{'X-App':'a'.repeat(4097)}])
     assert.throws(()=>validate(value),{status:400})
   assert.throws(()=>validateProvider({...provider,config:{headers:{'X-App':secret}}}),{status:400})
+  const marked=ordinaryHeaders=>validateProvider({...provider,headers:{'X-App':'prod'},ordinaryHeaders})
+  assert.deepEqual(marked(['X-APP']).ordinaryHeaders,['x-app'])
+  for(const names of ['x-app',null,['other'],['x-app','X-App'],[1]])
+    assert.throws(()=>marked(names),{status:400})
 })
 
 test('probe honors model then route compatibility, retains sealed values only on the same target',async()=>{
@@ -43,6 +47,7 @@ test('probe honors model then route compatibility, retains sealed values only on
   await run({headers:{}})
   await run({endpoint:'https://new.invalid',key:token(),headers:{'x-app':token()}})
   await assert.rejects(run({headers:{'X-New':''}}),{status:400})
+  await assert.rejects(run({headers:{'X-App':''},ordinaryHeaders:['x-app']}),{status:400})
   for(const headers of [undefined,{'X-App':''}])
     await assert.rejects(run({endpoint:'https://new.invalid',key:token(),headers}),{status:400})
   assert.equal(received.length,4)
@@ -54,6 +59,25 @@ test('probe honors model then route compatibility, retains sealed values only on
   assert(!JSON.stringify(received[3]).includes(secret))
   await assert.rejects(probeProvider(validate({'X-App':secret}),key,
     async()=>new Response(secret,{status:400})),err=>err.status===502&&!err.message.includes(secret))
+})
+
+test('omitting headers retains saved classifications unless an explicit empty list protects them all',async()=>{
+  const cfg={adminKey:token()},id=randomUUID()
+  const old={...provider,id,ordinary_headers:['x-app'],sealed_headers:seal(cfg.adminKey,'model-headers:'+id,{'x-app':'prod'})}
+  const saved=[]
+  const db={release(){},async query(sql,args){
+    if(sql.startsWith('INSERT INTO model_secrets'))saved.push(args[3])
+    return {rowCount:1,rows:[old]}
+  }}
+  const send=async(_url,{headers})=>{
+    assert.equal(headers['x-app'],'prod')
+    return Response.json({choices:[{message:{role:'assistant'}}]})
+  }
+  const save=fields=>manageProvider(cfg,{...db,connect:async()=>db},{...provider,action:'save',id,key,revision:1,...fields},send)
+  await save({})
+  await save({ordinaryHeaders:[]})
+  await assert.rejects(save({ordinaryHeaders:['x-app']}),{status:400})
+  assert.deepEqual(saved,[['x-app'],[]])
 })
 
 test('both discovery paths retain null, false and zero while excluding provider-only connection data',async()=>{
@@ -106,7 +130,7 @@ test('short header flags allow numeric usage and protocol identifiers but cannot
 })
 
 // Exercise the actual HTTP handler and usage tap without opening a socket.
-async function dispatch({openai=false,headers={},config={},payload={},reply}) {
+async function dispatch({openai=false,headers={},ordinaryHeaders,config={},payload={},reply}) {
   const protocol=openai?'openai-completions':'anthropic-messages'
   const bearer='wt_'+randomUUID()+'_'+token()
   let sent,ledger
@@ -114,10 +138,10 @@ async function dispatch({openai=false,headers={},config={},payload={},reply}) {
     if(sql.startsWith('UPDATE model_usage'))ledger=values
     return {rows:[{id:randomUUID()}],rowCount:1}
   }}
-  const auth=async()=>({key,headers,config,provider:{id:binding,protocol},profile:model})
+  const auth=async()=>({key,headers,ordinaryHeaders,config,provider:{id:binding,protocol},profile:model})
   const send=async(_url,request)=>{
     sent={headers:request.headers,body:JSON.parse(request.body)}
-    return new Response(reply,{headers:{'content-type':'text/event-stream'}})
+    return new Response(reply,{headers:{'content-type':payload.stream===false?'application/json':'text/event-stream'}})
   }
   const server=modelRelay(auth,send,{...db,connect:async()=>db})
   const req=Object.assign(Readable.from([Buffer.from(JSON.stringify({model:model.id,stream:true,messages:[],...payload}))]),{
@@ -125,12 +149,105 @@ async function dispatch({openai=false,headers={},config={},payload={},reply}) {
     headers:{'content-type':'application/json','x-api-key':bearer,authorization:'Bearer '+bearer,
       'anthropic-beta':'automatic','x-app':'untrusted'},
   })
-  const res=Object.assign(new Writable({write(_chunk,_encoding,done){done()}}),{
+  const chunks=[]
+  const res=Object.assign(new Writable({write(chunk,_encoding,done){chunks.push(chunk);done()}}),{
     setHeader(){},writeHead(code){this.statusCode=code},statusCode:200,
   })
   await server.listeners('request')[0](req,res)
-  return {sent,ledger,status:res.statusCode}
+  return {sent,ledger,status:res.statusCode,body:Buffer.concat(chunks).toString()}
 }
+
+test('only explicitly ordinary header values pass through text and SSE, even across deltas',async()=>{
+  const headers={'x-version':'1','x-env':'prod','x-app':'workthink','x-secret':secret}
+  const ordinaryHeaders=['x-version','x-env','x-app']
+  for(const openai of [true,false])for(const stream of [true,false]){
+    const call=(parts,ordinary=ordinaryHeaders)=>{
+      const frame=text=>openai?{choices:[{delta:{content:text}}]}:{type:'content_block_delta',delta:{text}}
+      const end=openai?'[DONE]':'{"type":"message_stop"}'
+      const reply=stream?parts.map(s=>'data: '+JSON.stringify(frame(s))+'\n\n').join('')+'data: '+end+'\n\n':
+        JSON.stringify(frame(parts.join('')))
+      return dispatch({openai,headers,ordinaryHeaders:ordinary,payload:{stream},reply})
+    }
+    const response=await call(['2026年表 1 · pr','od · workthink'])
+    assert.equal(response.status,200)
+    assert.match(response.body,/workthink/)
+    assert.equal(response.sent.headers['x-env'],'prod')
+    assert.equal((await call(['1'],[])).status,502)
+    for(const value of [key,secret]){
+      const blocked=await call([value.slice(0,10),value.slice(10)])
+      assert.equal(blocked.status,502)
+      assert(!blocked.body.includes(value.slice(0,10)))
+    }
+  }
+})
+
+test('probes cap long timeouts, keep shorter limits and cancel before writing',async t=>{
+  const timers=[]
+  const timeout=AbortSignal.timeout.bind(AbortSignal)
+  t.mock.method(AbortSignal,'timeout',ms=>{timers.push(ms);return timeout(ms)})
+  const ok=()=>new Response(JSON.stringify({choices:[{message:{role:'assistant'}}]}))
+  for(const timeoutMs of [undefined,9000,600000,2147483647])
+    await probeProvider({...provider,config:{timeoutMs}},key,ok)
+  assert.deepEqual(timers,[12000,9000,30000,30000])
+  await dispatch({openai:true,config:{timeoutMs:2147483647},reply:'data: [DONE]\n\n'})
+  assert.equal(timers.at(-1),600000)
+  const controller=new AbortController()
+  const send=async(_url,init)=>{
+    controller.abort()
+    assert(init.signal.aborted)
+    return ok()
+  }
+  const pool={connect:()=>assert.fail('cancelled save must not start a transaction')}
+  await assert.rejects(manageProvider({},pool,{...provider,action:'save',key},send,controller.signal),{name:'AbortError'})
+  assert(controller.signal.aborted)
+})
+
+test('a cancelled fetch or body read preserves the caller abort and reports deadlines as 504',async()=>{
+  const pool={connect:()=>assert.fail('aborted probe must not write')}
+  for(const stage of ['fetch','body'])for(const timedOut of [false,true]){
+    const controller=new AbortController()
+    const abort=signal=>{
+      controller.abort(timedOut?new DOMException('deadline','TimeoutError'):undefined)
+      signal.throwIfAborted()
+    }
+    const send=async(_url,{signal})=>{
+      if(stage==='fetch')abort(signal)
+      return new Response(new ReadableStream({pull(){abort(signal)}}))
+    }
+    await assert.rejects(manageProvider({},pool,{...provider,action:'save',key},send,controller.signal),
+      error=>timedOut?error.status===504&&error.message.includes('超时'):error===controller.signal.reason)
+  }
+})
+
+test('a cancelled save rolls back even if the browser closes while waiting for a row lock',async()=>{
+  const cfg={adminKey:token()},id=randomUUID(),controller=new AbortController()
+  const sql=[]
+  const db={release(){},async query(query){
+    if(query.includes('FOR UPDATE'))controller.abort()
+    sql.push(query.split(' ')[0])
+    return {rowCount:1,rows:[{...provider,id}]}
+  }}
+  const send=async()=>new Response(JSON.stringify({choices:[{message:{role:'assistant'}}]}))
+  const body={...provider,id,revision:1,action:'save',key}
+  await assert.rejects(manageProvider(cfg,{...db,connect:async()=>db},body,send,controller.signal),{name:'AbortError'})
+  assert.deepEqual(sql,['SELECT','BEGIN','SELECT','ROLLBACK'])
+})
+
+test('the overall deadline returns 504 before probing and rolls back a pending commit',async()=>{
+  const reason=new DOMException('deadline','TimeoutError'),controller=new AbortController()
+  const body={...provider,action:'save',key}
+  const sql=[]
+  const db={release(){},async query(query){
+    sql.push(query.split(' ')[0])
+    if(query.startsWith('INSERT INTO activity'))controller.abort(reason)
+  }}
+  const send=()=>Response.json({choices:[{message:{role:'assistant'}}]})
+  const save=signal=>manageProvider({adminKey:token()},{connect:async()=>db},body,send,signal)
+  await assert.rejects(save(AbortSignal.abort(reason)),{status:504})
+  assert.deepEqual(sql,[])
+  await assert.rejects(save(controller.signal),{status:504})
+  assert.deepEqual(sql,['BEGIN','INSERT','INSERT','INSERT','ROLLBACK'])
+})
 
 test('Messages uses admin beta features ahead of the native fallback and never forwards caller secrets',async()=>{
   const reply='data: {"type":"message_stop"}\n\n'

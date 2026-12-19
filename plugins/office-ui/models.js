@@ -7,16 +7,13 @@ const reference='WORKTHINK_ROUTE_ACCESS'
 const owned=provider=>/^wt-[a-f0-9-]{36}$/.test(provider)
 const blank={provider:'deepseek-official',model:'deepseek-flash'}
 
-// DSH subtracts the routed completion budget before headroom. Preserve a
-// working native budget. For tight windows reserve at most one quarter
-// of the window and leave at least half the remaining space for messages.
+// Bound the native headroom continuously. Crossing the retained-tail size
+// must not suddenly free tens of thousands of tokens for the same model.
 export function compactPolicies(defaults,active) {
   const policies=[]
   for(const [provider,{profile}] of active)for(const {id,contextWindow,maxTokens} of profile.models) {
     const remaining=contextWindow-maxTokens
-    const retained=defaults.retainTokens??Math.floor(remaining*defaults.retainRatio)
-    const headroomTokens=remaining-defaults.headroomTokens>retained
-      ? defaults.headroomTokens : Math.floor(Math.min(remaining/2,contextWindow/4))
+    const headroomTokens=Math.floor(Math.min(defaults.headroomTokens,remaining/2,contextWindow/4))
     const output=Math.min(maxTokens,defaults.maxTokens,Math.max(1,headroomTokens))
     if(headroomTokens!==defaults.headroomTokens||output!==defaults.maxTokens)
       policies.push(Object.freeze({provider,model:id,headroomTokens,maxTokens:output}))

@@ -8,7 +8,7 @@ import { oauthCallback } from '../patches/oauth-callback.mjs'
 import { managedCompaction, managedPiAi } from '../patches/managed-models.mjs'
 import { createOfficeInteractions, createOfficeLogin, loginWorkspace } from '../patches/office-interactions.mjs'
 import { createConnectorNetwork, createConnectorSessionCheck, createPersonalConnectors } from '../patches/personal-connectors.mjs'
-import { createPersonalSettings } from '../patches/personal-settings.mjs'
+import { createPersonalSettings, validPersonalValue } from '../patches/personal-settings.mjs'
 
 const assets = fileURLToPath(new URL('../branding/', import.meta.url))
 const web = '@deepseek-ai/dsh-web-frontend/dist'
@@ -112,11 +112,13 @@ function loginConnectors(js) {
     'function createApiBridgeAuth(deps) {',
   ].join('\n'))
   const init = 'const ownership = new OwnershipIndex(join4(dataDir, "ownership.json"));'
-  js = replaceOnce(js, init, init + '\n  const connectorAccess = (' +
+  js = replaceOnce(js, init, init + '\n  ' + validPersonalValue.toString().replaceAll('\r\n', '\n') +
+    '\n  const connectorAccess = (' +
     createPersonalConnectors.toString().replaceAll('\r\n', '\n') + ')(\n' +
     '    process.env.WORKTHINK_MANAGED, process.env.WORKTHINK_CONNECTOR_OWNER,\n' +
     '    () => ctx.get("configEditor")?.configuration() ?? [], process.env.WORKTHINK_RELAY_PORT, workthinkNetwork,\n' +
-    '    (' + createPersonalSettings.toString().replaceAll('\r\n', '\n') + ')(id => ownership.lookup(id) === process.env.WORKTHINK_CONNECTOR_OWNER)\n' +
+    '    (' + createPersonalSettings.toString().replaceAll('\r\n', '\n') + ')(id => ownership.lookup(id) === process.env.WORKTHINK_CONNECTOR_OWNER,\n' +
+    '      () => ctx.get("configEditor")?.entries() ?? [])\n' +
     '  );')
   js = replaceOnce(js, 'createApiBridgeAuth({\n        interactions,', 'createApiBridgeAuth({\n        connectorAccess,\n        interactions,')
   js = replaceOnce(js, '!deps.interactions?.accepts(request)) {',

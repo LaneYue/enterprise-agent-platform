@@ -10,6 +10,7 @@ import { loadOptionalPatches } from '@deepseek-ai/dsh-app-boot'
 import { parseDocument } from 'yaml'
 import { CREDENTIALS_FILENAME, parseCredentialsDocument } from '@deepseek-ai/dsh-credentials-local'
 import { prepareBrand } from './branding.mjs'
+import { validPersonalValue } from '../patches/personal-settings.mjs'
 
 export const project = fileURLToPath(new URL('../../', import.meta.url))
 export const installAnchor = join(project, 'dsh/package.json')
@@ -239,6 +240,25 @@ function displayOverrides(entries, patches) {
 const legacyCommand = row => row.name === '@deepseek-ai/dsh-mcp-manager/server' &&
   row.config?.transport === 'stdio' && row.id === 'mcp-server-' + row.config.serverName && row.disabled !== true
 
+// Earlier managed images accepted these values before checking that the
+// workspace could use them. Never repair an unknown permission into full access.
+function personalRepairs(patches, entries) {
+  const repairs = []
+  for (const [id, field, fallback] of [
+    ['permission', 'defaultPreset', 'read-only'],
+    ['agent-preset-registry', 'selectedDefault', 'standard'],
+    ['bash-sandbox', 'timeoutMs', 60000],
+    ['bash-sandbox', 'maxOutputBytes', 64000],
+  ]) {
+    const index = patches.findLastIndex(row => row.id === id && row.config)
+    const config = patches[index]?.config
+    if (!config || !Object.hasOwn(config, field)) continue
+    const valid = value => validPersonalValue(id, field, value, () => entries)
+    if (!valid(config[field]) && valid(fallback)) repairs.push({ index, field, fallback })
+  }
+  return repairs
+}
+
 export async function composition(options, profile) {
   const { composeEntries, loadOverlayPatches, readProfilePatches } = await import('@deepseek-ai/dsh-app-boot')
   const files = patchFiles(options)
@@ -255,22 +275,28 @@ export async function composition(options, profile) {
     const switches = useApps(options) ? composeEntries([profile.patches ?? []])
       .filter(legacyCommand).map(({ id }) => ({ id, disabled: true })) : []
     const effective = switches.length ? { ...profile, patches: [...profile.patches, ...switches] } : profile
-    const base = readProfilePatches('dsh', context, effective)
+    let base = readProfilePatches('dsh', context, effective)
     const defaults = composeEntries([base])
     if (!display.length) return { entries: defaults, files }
     const patches = display.flatMap(file => loadOverlayPatches('dsh', file))
     // In the personal image this preference already has a bundle default.
     // Re-applying it from the launch overlay would lock the native switch.
     const editable = useApps(options) && options.bundledPresets
+    const repairs = editable ? personalRepairs(profile.patches, defaults) : []
+    if (repairs.length) {
+      const patches = structuredClone(effective.patches)
+      for (const { index, field, fallback } of repairs) patches[index].config[field] = fallback
+      base = readProfilePatches('dsh', context, { ...effective, patches })
+    }
     const merged = displayOverrides(defaults, editable ? patches.filter(p => p.id !== 'ui-settings') : patches)
     // Keep the launch guard only for entries outside the editable profile.
     if (useApps(options)) {
       for (const row of defaults.filter(legacyCommand)) merged.push({ id: row.id, disabled: true })
     }
     const entries = composeEntries([base, merged])
-    if (isDeepStrictEqual(merged, patches)) return { entries, files, switches }
+    if (isDeepStrictEqual(merged, patches)) return { entries, files, switches, repairs }
     // Only the three display rows can carry inherited fields.
-    return { entries, files: baseFiles, display: stringifyEntryYaml(merged), switches }
+    return { entries, files: baseFiles, display: stringifyEntryYaml(merged), switches, repairs }
   } catch {
     // A parser error can quote personal settings.
     throw new Error('DSH 配置合并失败。请核对配置格式与显示偏好。')
@@ -279,7 +305,7 @@ export async function composition(options, profile) {
 
 // Like DSH's plugin manager, append a separate {id, disabled} override. Both
 // its editor and a later remove can then change it without a workspace restart.
-function disableLegacyCommands(profile, switches) {
+function updatePersonalPatch(profile, switches, repairs) {
   const file = profile.patchPath
   try {
     if (!lstatSync(file).isFile()) throw Error()
@@ -288,9 +314,14 @@ function disableLegacyCommands(profile, switches) {
       customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: value => value }],
     })
     if (document.errors.length) throw document.errors[0]
+    if (!isDeepStrictEqual(loadOptionalPatches('dsh', file), profile.patches)) throw Error()
     for (const row of switches) document.add(row)
-    const expected = [...profile.patches, ...switches]
-    const backup = file + '.' + randomUUID() + '.before-remote-mcp'
+    const expected = [...structuredClone(profile.patches), ...switches]
+    for (const { index, field, fallback } of repairs) {
+      document.setIn([index, 'config', field], fallback)
+      expected[index].config[field] = fallback
+    }
+    const backup = file + '.' + randomUUID() + (repairs.length ? '.before-settings' : '.before-remote-mcp')
     const tmp = file + '.' + randomUUID() + '.tmp'
     writeFileSync(tmp, String(document), { flag: 'wx', mode: 0o600 })
     try {
@@ -303,13 +334,14 @@ function disableLegacyCommands(profile, switches) {
     }
     profile.patches = expected
   } catch {
+    if (repairs.length) throw new Error('无法安全修复旧版个人设置，已停止启动。请检查个人配置文件。')
     throw new Error('无法安全停用旧版个人 MCP 命令，已停止启动。请检查个人配置文件。')
   }
 }
 
 // Only startup writes the editable switch and the combined display layer.
 export function startupPatches(profile, plan) {
-  if (plan.switches?.length) disableLegacyCommands(profile, plan.switches)
+  if (plan.switches?.length || plan.repairs?.length) updatePersonalPatch(profile, plan.switches, plan.repairs)
   if (!plan.display) return plan.files
   const file = join(profile.dir, 'workthink-display.generated.yml')
   const marker = '# workthink display preferences (generated)\n'

@@ -160,6 +160,65 @@ test('managed startup refuses a concurrent personal edit before replacing a lega
   assert(!readdirSync(dirname(file)).some(name => name.endsWith('.tmp')))
 })
 
+test('managed startup backs up and repairs only unusable saved settings, once',async t=>{
+  const local=testHome(t)
+  const managed={...local,personal:true,managedApps:true,bundledPresets:true,host:'172.18.0.2'}
+  initProfile(managed)
+  const file=join(checkProfile(managed),'cordis.patch.yml')
+  const saved=[
+    '# Keep the rest of this profile',
+    '- id: permission','  config: {defaultPreset: gone}',
+    '- id: agent-preset-registry','  config: {default: standard, selectedDefault: missing}',
+    '- id: bash-sandbox','  config: {timeoutMs: 0, maxOutputBytes: 56000}',
+    '- id: ui-chat','  config: {foldedReplies: all}','',
+  ].join('\n')
+  writeFileSync(file,saved)
+  const shared=await composition(local,await resolvedWebProfile(local))
+  assert.equal(shared.entries.find(row=>row.id==='permission').config.defaultPreset,'gone')
+  const profile=await resolvedWebProfile(managed)
+  const plan=await composition(managed,profile)
+  assert.equal(readFileSync(file,'utf8'),saved)
+  assert.equal(plan.entries.find(row=>row.id==='permission').config.defaultPreset,'read-only')
+  assert.equal(plan.entries.find(row=>row.id==='agent-preset-registry').config.selectedDefault,'standard')
+  assert.equal(plan.entries.find(row=>row.id==='bash-sandbox').config.timeoutMs,60000)
+  writeFileSync(file,saved.replace('gone','personal'))
+  assert.throws(()=>startupPatches(profile,plan),/无法安全修复/)
+  writeFileSync(file,saved)
+  startupPatches(profile,plan)
+  const updated=readFileSync(file,'utf8')
+  assert.match(updated,/# Keep the rest/)
+  assert.match(updated,/56000/)
+  const reloaded=await resolvedWebProfile(managed)
+  assert.deepEqual(reloaded.patches,profile.patches)
+  const second=await composition(managed,reloaded)
+  assert.deepEqual(second.repairs,[])
+  startupPatches(reloaded,second)
+  assert.equal(readFileSync(file,'utf8'),updated)
+  const copies=readdirSync(dirname(file)).filter(n=>n.endsWith('.before-settings'))
+  assert.equal(copies.length,1)
+  assert.equal(readFileSync(join(dirname(file),copies[0]),'utf8'),saved)
+})
+
+test('managed startup never rewrites a preset to a disabled fallback',async t=>{
+  const managed={...testHome(t),personal:true,managedApps:true,bundledPresets:true,host:'172.18.0.2'}
+  initProfile(managed)
+  const file=join(checkProfile(managed),'cordis.patch.yml')
+  for(const selectedDefault of ['missing','standard']){
+    const saved=`- id: preset-standard
+  disabled: true
+- id: agent-preset-registry
+  config: {default: standard, selectedDefault: ${selectedDefault}}
+`
+    writeFileSync(file,saved)
+    const profile=await resolvedWebProfile(managed)
+    const plan=await composition(managed,profile)
+    assert.deepEqual(plan.repairs,[])
+    startupPatches(profile,plan)
+    assert.equal(readFileSync(file,'utf8'),saved)
+    assert(!readdirSync(dirname(file)).some(n=>n.endsWith('.before-settings')))
+  }
+})
+
 test('reruns preserve settings, and refuse a mismatched profile', t => {
   const options = testHome(t)
   initProfile(options)
