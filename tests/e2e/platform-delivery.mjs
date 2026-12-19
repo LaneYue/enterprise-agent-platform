@@ -6,10 +6,16 @@ import { digest } from '../../apps/platform/src/shared.mjs'
 import { docker } from '../../apps/scheduler/src/deployment.mjs'
 import { restartConfiguredWorkspace } from '../../apps/scheduler/src/model-access.mjs'
 import { withLab,until } from './platform-lab.mjs'
-import { employee } from './employee.mjs'
+import { addWorkspace,employee } from './employee.mjs'
 import { installAdapter } from './offline-model.mjs'
 
-await withLab(async lab=>{
+// Use separate disposable homes so quota, restart and revision checks are
+// identical for provisioned, user-created and HOME workspaces.
+for(const [location,cwd] of [
+  ['默认工作区','/home/workthink/.workthink/workspaces/delivery-test'],
+  ['自定义工作区','/home/workthink/newyork'],
+  ['主目录','/home/workthink'],
+]) await withLab(async lab=>{
   const browser=await chromium.launch({channel:process.env.WORKTHINK_BROWSER||'chrome',headless:true})
   const {cfg,pool,row}=lab
   const name='delivery-test'
@@ -24,8 +30,10 @@ await withLab(async lab=>{
     const filler=Buffer.alloc(1024*1024-4)
     await archive(pool,active,{kind:'original',name:'quota.bin',source:'test:quota',size:1,sha256:digest(filler)},filler)
     let page=await user.open()
+    if(location==='自定义工作区') await addWorkspace(page,'newyork')
+    if(location==='主目录') await addWorkspace(page)
     await page.locator('[data-composer-input]:visible').click()
-    await page.keyboard.insertText('请交付两份合成成果。')
+    await page.keyboard.insertText('请在'+location+'交付两份合成成果。')
     await page.getByRole('button',{name:'发送消息',exact:true}).click()
     const response=page.getByText(/^(两份成果已重新提交|未拦截错误路径|未成功重试|缺少全局路径提示)$/).first()
     await response.waitFor({timeout:40000}).catch(async err=>{
@@ -49,8 +57,8 @@ await withLab(async lab=>{
     await page.close()
     // Simulate a late edit and a process restart while the employee is away.
     // Only the immutable queued copy may appear in the final archive.
-    await docker(['exec',active.container_id,'sh','-ec',
-      'cd /home/workthink/.workthink/workspaces/delivery-test && test -f 成果/report.txt && printf edited > 成果/report.txt'])
+    await docker(['exec','-w',cwd,active.container_id,'sh','-ec',
+      'test -f 成果/report.txt && printf edited > 成果/report.txt'])
     // An operator-requested restart must protect the pending archive.
     // Reproduce an unplanned shutdown separately in this disposable home.
     await assert.rejects(restartConfiguredWorkspace(cfg,pool,active),{status:409})
@@ -62,7 +70,7 @@ await withLab(async lab=>{
       const data=await pool.query("SELECT name,batch,batch_size,revision FROM file_versions WHERE kind='result'")
       return data.rowCount>=2&&data
     },'Missing delivered files')
-    assert.equal(rows.length,2)
+    assert.deepEqual(rows.map(r=>r.name).sort(),['data.csv','report.txt'])
     assert.equal(new Set(rows.map(r=>r.batch)).size,1)
     assert(rows.every(r=>r.batch_size===2&&r.revision===1))
     await until(async()=>{
@@ -91,6 +99,6 @@ await withLab(async lab=>{
       return [response.status,await response.text()]
     })
     assert.deepEqual(part,[206,'42'])
-    console.log('Prompt, mixed batch rejection and retry, invisible partial archive, offline restart and immutable downloads passed')
+    console.log(cwd,'Prompt, mixed batch rejection and retry, invisible partial archive, offline restart and immutable downloads passed')
   }finally{await browser.close()}
 })
