@@ -195,7 +195,7 @@ await withLab(async lab=>{
         const i=doc.contents.items.findLastIndex(item=>item.get('id')===id)
         doc.setIn([i,'config',key],value)
       }
-      writeFileSync(file,String(doc))`})
+      writeFileSync(file,String(doc)+"\\n- id: preset-minimal\\n  disabled: !!js process.platform === 'linux'\\n")`})
     await restartConfiguredWorkspace(cfg,pool,row)
     page=await user.open()
     const repaired=await readSettings(page)
@@ -203,6 +203,9 @@ await withLab(async lab=>{
     assert.equal(repaired['agent-preset-registry'].selectedDefault,'standard')
     assert.equal(repaired['bash-sandbox'].timeoutMs,60000)
     assert.equal(repaired['bash-sandbox'].maxOutputBytes,56000)
+    const disabled=await settingsRpc(page,'settings/update',{ns:'agent-preset-registry',patch:{selectedDefault:'minimal'}})
+    assert.equal(disabled.error?.code,'forbidden')
+    assert.equal((await readSettings(page))['agent-preset-registry'].selectedDefault,'standard')
     assert((await settingsRpc(page,'settings/update',{ns:'agent-preset-registry',patch:{selectedDefault:'chat'}})).ok)
     console.log('Legacy invalid settings recovered without escalating permissions or locking future edits.')
   } catch(error) {

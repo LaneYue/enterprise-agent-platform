@@ -94,6 +94,11 @@ export function outputField(openai,compat) {
   return openai ? compat.maxTokensField ?? 'max_completion_tokens' : 'max_tokens'
 }
 
+function checkProviderAbort(signal) {
+  if(signal?.reason?.name==='TimeoutError')throw new HttpError(504,'供应商操作超时，原配置保持不变。')
+  signal?.throwIfAborted()
+}
+
 export async function probeProvider(item,key,send=fetch,signal) {
   const {protocol,defaultModel}=item
   const openai=protocol==='openai-completions'
@@ -119,6 +124,7 @@ export async function probeProvider(item,key,send=fetch,signal) {
       answer?.type==='message'&&Array.isArray(answer.content))) throw Error()
   } catch {
     if(deadline.aborted)throw new HttpError(504,'默认模型连接测试超时，原配置保持不变。')
+    checkProviderAbort(signal)
     throw new HttpError(502,'默认模型测试失败，请核对接口地址、协议、网络和凭据。原配置保持不变。')
   }
 }
@@ -142,10 +148,7 @@ function resolveHeaders(cfg,old,item,newTarget) {
   const submitted=item.headers
   if(newTarget && old.sealed_headers)check(submitted!==undefined,'更换接口地址或协议时必须重新填写或移除请求头。')
   const prior=newTarget?{}:headersFor(cfg,old)
-  if(submitted===undefined){
-    item.ordinaryHeaders=old?.ordinary_headers??[]
-    return prior
-  }
+  if(submitted===undefined)return prior
   for(const name of Object.keys(submitted)) {
     if(submitted[name]!=='')continue
     check(Object.hasOwn(prior,name),'请填写新增请求头的值。更换接口地址或协议后，需重新填写或移除请求头。')
@@ -157,7 +160,7 @@ function resolveHeaders(cfg,old,item,newTarget) {
 }
 
 export async function manageProvider(cfg,pool,body,send=fetch,signal) {
-  signal?.throwIfAborted()
+  checkProviderAbort(signal)
   const {id,action,revision}=body
   check(['save','test','enable','disable','delete'].includes(action))
   check(id==null?(action==='save'||action==='test'):typeof id==='string'&&uuid.test(id)&&bounded(revision,2147483647))
@@ -172,11 +175,12 @@ export async function manageProvider(cfg,pool,body,send=fetch,signal) {
       ? {...old,defaultModel:old.default_model}:validateProvider(body)
     const newTarget=old&&(old.endpoint!==item.endpoint||old.protocol!==item.protocol)
     if(newTarget) check(!!body.key,'更换接口地址或协议时必须输入新凭据。')
+    if(body.headers===undefined&&body.ordinaryHeaders===undefined)item.ordinaryHeaders=old?.ordinary_headers??[]
     item.headers=resolveHeaders(cfg,old,item,newTarget)
     key=body.key||(old?.sealed?keyFor(cfg,id,old.sealed):null)
     check(validText(key,4096)&&/^[\x21-\x7e]+$/.test(key),'请填写有效的服务端密钥。')
     await probeProvider(item,key,send,signal)
-    signal?.throwIfAborted()
+    checkProviderAbort(signal)
     if(action==='test') return {ok:true}
     // Retired routes must never redirect old conversations to a new host,
     // or regain access when an administratively removed model reappears.
@@ -189,7 +193,7 @@ export async function manageProvider(cfg,pool,body,send=fetch,signal) {
         const locked=await db.query('SELECT 1 FROM model_providers WHERE id=$1 AND revision=$2 FOR UPDATE',[id,revision])
         check(locked.rowCount,stale,409)
       }
-      signal?.throwIfAborted()
+      checkProviderAbort(signal)
       if(action==='delete') {
         check(!old.enabled,'请先停用供应商，再删除。',409)
         await db.query('DELETE FROM model_providers WHERE id=$1',[id])
@@ -214,7 +218,7 @@ export async function manageProvider(cfg,pool,body,send=fetch,signal) {
       }
       await db.query(`INSERT INTO activity(kind,resource,actor,outcome) VALUES ($1,$2,'admin','success')`,
         ['provider_'+action,current+' · '+(item?.label??old.label)])
-      signal?.throwIfAborted()
+      checkProviderAbort(signal)
       return {ok:true,id:current,renewGrants:rotate}
     })
   } catch(error) {

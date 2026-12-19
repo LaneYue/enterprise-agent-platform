@@ -11,6 +11,17 @@ const settings=createPersonalSettings(id=>id==='mine',()=>[
 ])
 const policy=managed=>createPersonalConnectors(managed,employee.username,()=>[],null,null,settings)
 
+test('preset writes use the live Cordis disabled state including conditions and parent groups',()=>{
+  const entry={options:{name:'@deepseek-ai/dsh-agent-preset',config:{id:'chat'},disabled:{__jsExpr:'false'}},disabled:false}
+  const settings=createPersonalSettings(()=>true,()=>[entry])
+  const ns='agent-preset-registry'
+  for(const disabled of [false,true]){
+    entry.disabled=disabled
+    assert.equal(settings.rpc('settings/update',{ns,patch:{selectedDefault:'chat'}}),!disabled)
+    assert.equal(settings.rpc('settings/mutate',{ns,ops:[{op:'set',path:['selectedDefault'],value:'chat'}]}),!disabled)
+  }
+})
+
 test('the runtime settings boundary is restricted to the signed-in owner and their own sessions',async()=>{
   const access=policy('1')
   for(const endpoint of ['settings/describe','settings/mutate','agentPresets/list','agentPresets/select']){

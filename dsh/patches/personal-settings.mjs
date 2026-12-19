@@ -3,8 +3,11 @@ export function validPersonalValue(ns, field, value, entries) {
   if (ns === 'permission' && field === 'defaultPreset')
     return ['personal', 'read-only', 'workspace-write', 'danger-full-access'].includes(value)
   if (ns === 'agent-preset-registry' && field === 'selectedDefault')
-    return typeof value === 'string' && entries().some(row =>
-      row.name === '@deepseek-ai/dsh-agent-preset' && row.disabled !== true && row.config?.id === value)
+    return typeof value === 'string' && entries().some(entry => {
+      // Only live Cordis entries resolve disabled conditions and parent groups.
+      const { name, config } = entry.options ?? entry
+      return name === '@deepseek-ai/dsh-agent-preset' && config?.id === value && entry.disabled !== true
+    })
   if (ns === 'bash-sandbox' && (field === 'timeoutMs' || field === 'maxOutputBytes')) {
     // Use the bundled Bash executor's command timeout and spill budget as upper bounds.
     const max = field === 'timeoutMs' ? 600000 : 64 * 1024 * 1024

@@ -61,6 +61,25 @@ test('probe honors model then route compatibility, retains sealed values only on
     async()=>new Response(secret,{status:400})),err=>err.status===502&&!err.message.includes(secret))
 })
 
+test('omitting headers retains saved classifications unless an explicit empty list protects them all',async()=>{
+  const cfg={adminKey:token()},id=randomUUID()
+  const old={...provider,id,ordinary_headers:['x-app'],sealed_headers:seal(cfg.adminKey,'model-headers:'+id,{'x-app':'prod'})}
+  const saved=[]
+  const db={release(){},async query(sql,args){
+    if(sql.startsWith('INSERT INTO model_secrets'))saved.push(args[3])
+    return {rowCount:1,rows:[old]}
+  }}
+  const send=async(_url,{headers})=>{
+    assert.equal(headers['x-app'],'prod')
+    return Response.json({choices:[{message:{role:'assistant'}}]})
+  }
+  const save=fields=>manageProvider(cfg,{...db,connect:async()=>db},{...provider,action:'save',id,key,revision:1,...fields},send)
+  await save({})
+  await save({ordinaryHeaders:[]})
+  await assert.rejects(save({ordinaryHeaders:['x-app']}),{status:400})
+  assert.deepEqual(saved,[['x-app'],[]])
+})
+
 test('both discovery paths retain null, false and zero while excluding provider-only connection data',async()=>{
   const {config,models}=validate({'X-App':secret})
   config.compat.supportsUsageInStreaming=false
@@ -183,6 +202,23 @@ test('probes cap long timeouts, keep shorter limits and cancel before writing',a
   assert(controller.signal.aborted)
 })
 
+test('a cancelled fetch or body read preserves the caller abort and reports deadlines as 504',async()=>{
+  const pool={connect:()=>assert.fail('aborted probe must not write')}
+  for(const stage of ['fetch','body'])for(const timedOut of [false,true]){
+    const controller=new AbortController()
+    const abort=signal=>{
+      controller.abort(timedOut?new DOMException('deadline','TimeoutError'):undefined)
+      signal.throwIfAborted()
+    }
+    const send=async(_url,{signal})=>{
+      if(stage==='fetch')abort(signal)
+      return new Response(new ReadableStream({pull(){abort(signal)}}))
+    }
+    await assert.rejects(manageProvider({},pool,{...provider,action:'save',key},send,controller.signal),
+      error=>timedOut?error.status===504&&error.message.includes('超时'):error===controller.signal.reason)
+  }
+})
+
 test('a cancelled save rolls back even if the browser closes while waiting for a row lock',async()=>{
   const cfg={adminKey:token()},id=randomUUID(),controller=new AbortController()
   const sql=[]
@@ -195,6 +231,22 @@ test('a cancelled save rolls back even if the browser closes while waiting for a
   const body={...provider,id,revision:1,action:'save',key}
   await assert.rejects(manageProvider(cfg,{...db,connect:async()=>db},body,send,controller.signal),{name:'AbortError'})
   assert.deepEqual(sql,['SELECT','BEGIN','SELECT','ROLLBACK'])
+})
+
+test('the overall deadline returns 504 before probing and rolls back a pending commit',async()=>{
+  const reason=new DOMException('deadline','TimeoutError'),controller=new AbortController()
+  const body={...provider,action:'save',key}
+  const sql=[]
+  const db={release(){},async query(query){
+    sql.push(query.split(' ')[0])
+    if(query.startsWith('INSERT INTO activity'))controller.abort(reason)
+  }}
+  const send=()=>Response.json({choices:[{message:{role:'assistant'}}]})
+  const save=signal=>manageProvider({adminKey:token()},{connect:async()=>db},body,send,signal)
+  await assert.rejects(save(AbortSignal.abort(reason)),{status:504})
+  assert.deepEqual(sql,[])
+  await assert.rejects(save(controller.signal),{status:504})
+  assert.deepEqual(sql,['BEGIN','INSERT','INSERT','INSERT','ROLLBACK'])
 })
 
 test('Messages uses admin beta features ahead of the native fallback and never forwards caller secrets',async()=>{

@@ -199,6 +199,26 @@ test('managed startup backs up and repairs only unusable saved settings, once',a
   assert.equal(readFileSync(join(dirname(file),copies[0]),'utf8'),saved)
 })
 
+test('managed startup never rewrites a preset to a disabled fallback',async t=>{
+  const managed={...testHome(t),personal:true,managedApps:true,bundledPresets:true,host:'172.18.0.2'}
+  initProfile(managed)
+  const file=join(checkProfile(managed),'cordis.patch.yml')
+  for(const selectedDefault of ['missing','standard']){
+    const saved=`- id: preset-standard
+  disabled: true
+- id: agent-preset-registry
+  config: {default: standard, selectedDefault: ${selectedDefault}}
+`
+    writeFileSync(file,saved)
+    const profile=await resolvedWebProfile(managed)
+    const plan=await composition(managed,profile)
+    assert.deepEqual(plan.repairs,[])
+    startupPatches(profile,plan)
+    assert.equal(readFileSync(file,'utf8'),saved)
+    assert(!readdirSync(dirname(file)).some(n=>n.endsWith('.before-settings')))
+  }
+})
+
 test('reruns preserve settings, and refuse a mismatched profile', t => {
   const options = testHome(t)
   initProfile(options)

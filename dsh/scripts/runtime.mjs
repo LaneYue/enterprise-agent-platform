@@ -253,8 +253,8 @@ function personalRepairs(patches, entries) {
     const index = patches.findLastIndex(row => row.id === id && row.config)
     const config = patches[index]?.config
     if (!config || !Object.hasOwn(config, field)) continue
-    if (!validPersonalValue(id, field, config[field], () => entries))
-      repairs.push({ index, field, fallback })
+    const valid = value => validPersonalValue(id, field, value, () => entries)
+    if (!valid(config[field]) && valid(fallback)) repairs.push({ index, field, fallback })
   }
   return repairs
 }

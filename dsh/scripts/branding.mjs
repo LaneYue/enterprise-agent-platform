@@ -118,7 +118,7 @@ function loginConnectors(js) {
     '    process.env.WORKTHINK_MANAGED, process.env.WORKTHINK_CONNECTOR_OWNER,\n' +
     '    () => ctx.get("configEditor")?.configuration() ?? [], process.env.WORKTHINK_RELAY_PORT, workthinkNetwork,\n' +
     '    (' + createPersonalSettings.toString().replaceAll('\r\n', '\n') + ')(id => ownership.lookup(id) === process.env.WORKTHINK_CONNECTOR_OWNER,\n' +
-    '      () => ctx.get("configEditor")?.entries().map(entry => entry.options) ?? [])\n' +
+    '      () => ctx.get("configEditor")?.entries() ?? [])\n' +
     '  );')
   js = replaceOnce(js, 'createApiBridgeAuth({\n        interactions,', 'createApiBridgeAuth({\n        connectorAccess,\n        interactions,')
   js = replaceOnce(js, '!deps.interactions?.accepts(request)) {',
