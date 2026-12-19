@@ -178,9 +178,6 @@ export class RuntimeHost {
       const image = await createPersonal(spec,currentImage,args=>docker([
         ...args.slice(0,-1),'-e','WORKTHINK_RELAY_PORT='+port,
         '-e','WORKTHINK_CONNECTOR_OWNER='+internalUsername(row),
-        // New managed volumes use a stable default directory. Existing
-        // containers keep their original marker-free path during upgrades.
-        '-e','WORKTHINK_DEFAULT_WORKSPACE_DIRECTORY=default-workspace',
         '-e','WORKTHINK_OAUTH_ORIGIN='+oauthOrigin,args.at(-1)]),this.cfg.relayBridge)
       container = await inspect('container', spec.name)
       verifyContainer(container, spec)
