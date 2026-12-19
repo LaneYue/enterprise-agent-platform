@@ -8,15 +8,14 @@ import { docker } from '../../apps/scheduler/src/deployment.mjs'
 import { until } from './platform-lab.mjs'
 
 const doc = 'pilot-a-sales.docx'
-const docPath = '/home/workthink/.workthink/workspaces/pilot-a/' + doc
+const docPath = '/home/workthink/.workthink/workspaces/default-workspace/' + doc
 const run = (id,...args) => docker(['exec',id,...args])
 
 // The harness writes only into the synthetic pilot's private test container.
 // The model adapter is never present in a deployment image.
 export async function prepareOffice(id) {
   const input = [pythonFixture({sales:true}),
-    "const path = join(options.home,'workspaces','pilot-a')",
-    "mkdirSync(path,{recursive:true})",
+    "const path = join(options.home,'workspaces','default-workspace')",
     "writeFileSync(join(path,'" + doc + "'),Buffer.from('" + Buffer.from(fixture()).toString('base64') + "','base64'))",
   ].join('\n')
   await docker(['exec','-i',id,'/usr/local/bin/node','--input-type=module'],{input})
@@ -35,6 +34,7 @@ export async function checkTools(id,other) {
 
 export async function exerciseOffice(a, b, id, other, screenshot) {
   const {page} = a
+  await page.getByRole('button',{name:'选择工作区',exact:true}).filter({hasText:'默认工作区'}).waitFor()
   const web = createServer((req,res)=>{
     res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store'})
     res.end('<!doctype html><title>指标</title><h1>指标说明</h1><p>测试口径</p>')
@@ -83,7 +83,7 @@ export async function exerciseOffice(a, b, id, other, screenshot) {
   await finished.or(blocked).first().waitFor({timeout:35000})
   assert(await finished.isVisible(),'Native Bash should run the fixed offline pip and Python test without a command prompt')
   await page.locator('[data-presented-file]').filter({hasText:'pilot-a-summary.csv'}).first().waitFor()
-  const csv = await run(id,'cat','/home/workthink/.workthink/workspaces/pilot-a/pilot-a-summary.csv')
+  const csv = await run(id,'cat','/home/workthink/.workthink/workspaces/default-workspace/pilot-a-summary.csv')
   assert.equal(csv.replaceAll('\r',''),'记录数,数量合计\n3,87')
   await checkTools(id,other)
   await screenshot(page,'python')

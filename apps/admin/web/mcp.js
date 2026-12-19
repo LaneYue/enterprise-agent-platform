@@ -90,7 +90,7 @@ async function renderMcp(root,overview,signal) {
   const table=create('table')
   const labels=['服务与标识','只读工具','连接状态','最近检查','操作']
   const header=table.createTHead().insertRow()
-  for(const label of labels) header.append(create('th',label))
+  for(const [i,label] of labels.entries()) header.append(create('th',label,i===labels.length-1?'num':null))
   const rows=table.createTBody()
   const wrap=create('div',null,'table-wrap mcp-table')
   wrap.append(table)
@@ -112,9 +112,9 @@ async function renderMcp(root,overview,signal) {
     cell(2,tag)
     cell(3,create('span',date(service.checkedAt)))
     const actions=create('div',null,'actions')
-    actions.append(button('编辑',()=>edit(service)))
-    if(service.configured) actions.append(button('测试连接',e=>check(service,e.currentTarget)),
-      button(service.enabled?'停用':'启用',()=>toggle(service)))
+    actions.append(actionButton('编辑',()=>edit(service),'primary'))
+    if(service.configured) actions.append(button('测试连接',e=>check(service,e.currentTarget)),actionSep(),
+      actionButton(service.enabled?'停用':'启用',()=>toggle(service),service.enabled?'danger':'positive'))
     cell(4,actions)
   }
 

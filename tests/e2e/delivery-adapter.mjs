@@ -18,7 +18,7 @@ export function apply(ctx) {
       const prompt=JSON.stringify([messages,system])
       const home=prompt.includes('请在主目录')
       const cwd=home?'/home/workthink':prompt.includes('请在自定义工作区')?
-        '/home/workthink/newyork':'/home/workthink/.workthink/workspaces/delivery-test'
+        '/home/workthink/newyork':'/home/workthink/.workthink/workspaces/default-workspace'
       const guide='workthink 文件交付规则：当前会话工作目录为 '+JSON.stringify(cwd)+'。'
       const guided=prompt.includes(JSON.stringify(guide).slice(1,-1))
       // HOME permits report.txt. Mix in a synthetic dotfile to test rejection there.

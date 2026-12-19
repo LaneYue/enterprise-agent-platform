@@ -1,3 +1,20 @@
+// The volume survives container replacements. Keep an existing owner's
+// original sandbox and only mark new layouts, without moving any files.
+export function loginWorkspace(owner, workspaceRoot, dataDir, sandboxSegment, join, fs) {
+  const legacy = name => join(workspaceRoot, sandboxSegment(name))
+  if (!owner) return { personalRoot: legacy }
+  const marker = join(dataDir, 'default-workspace')
+  if (!fs.existsSync(marker)) {
+    if (fs.existsSync(legacy(owner))) return { personalRoot: legacy }
+    fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 })
+    fs.writeFileSync(marker, '', { flag: 'wx', mode: 0o600 })
+  }
+  return {
+    title: '默认工作区',
+    personalRoot: name => name === owner ? join(workspaceRoot, 'default-workspace') : legacy(name),
+  }
+}
+
 // Only expose the authenticated user and the directory chosen by the login
 // provisioner. Two different names may collapse to the same directory (for
 // example, by folding underscores or on case-insensitive filesystems).

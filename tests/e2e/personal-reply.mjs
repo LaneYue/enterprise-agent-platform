@@ -28,7 +28,7 @@ function* call(tools,name,id,params) {
 
 export const inject = ['llm']
 export function apply(ctx) {
-  ctx.llm.registerAdapter(['test-personal'], new class extends LlmAdapter {
+  ctx.llm.registerAdapter(['test-plan'], new class extends LlmAdapter {
     async listModels(provider) {
       return [{ provider, id:'local', name:'本地装包测试' }]
     }

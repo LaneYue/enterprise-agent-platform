@@ -118,7 +118,7 @@ for(const custom of live?[false]:[false,true]) await withLab(async lab=>{
     const {rows:results}=await pool.query(`SELECT name,bytes FROM file_versions WHERE kind='result' AND owner_id=$1`,[person.owner_id])
     assert.equal(results.length,1)
     if(!live) {
-      const cwd=custom?'/home/workthink/newyork':'/home/workthink/.workthink/workspaces/'+name
+      const cwd=custom?'/home/workthink/newyork':'/home/workthink/.workthink/workspaces/default-workspace'
       await docker(['exec','-w',cwd,person.container_id,'sh','-ec',
         'test -s 企业数据-*/regional-v1.xlsx && test -s 分析汇总.xlsx'])
     }

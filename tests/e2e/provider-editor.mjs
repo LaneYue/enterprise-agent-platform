@@ -35,6 +35,8 @@ try {
       } catch(error) {return route.fulfill({status:400,json:{error:error.message}})}
     }
     if(path==='/theme.css')return route.fulfill({contentType:'text/css',body:css.join('\n')})
+    if(path==='/logo.png')return route.fulfill({contentType:'image/png',body:await readFile(new URL('../../platform/web/logo.png',web))})
+    if(path==='/check.svg'||path==='/chevron.svg')return route.fulfill({contentType:'image/svg+xml',body:await readFile(new URL(path.slice(1),web))})
     if(path==='/favicon.svg')return route.fulfill({status:204})
     const file=path==='/'?'index.html':path.slice(1)
     if(!/^[a-z]+\.(?:css|js|html)$/.test(file))return route.abort()
@@ -111,6 +113,11 @@ try {
   assert.equal(await field('最大输出',second).inputValue(),'32015')
   assert.equal(await field('最大输出',first).inputValue(),'4096')
   await field('思考能力',second).selectOption('disabled')
+  if(await page.evaluate(()=>CSS.supports('appearance','base-select'))){
+    assert.equal(await dialog.locator('select:not(:has(selectedcontent))').count(),0)
+    assert.equal(await field('供应商默认模型').locator('selectedcontent').innerText(),'版式检查')
+    assert.equal(await field('默认思考强度',first).locator('selectedcontent').innerText(),'中')
+  }
   await click('测试连接')
   await dialog.getByText(/默认模型连接正常/).waitFor()
   await save()

@@ -6,7 +6,7 @@ import sharp from 'sharp'
 import { employeePluginManager, employeeConnectors } from '../patches/employee-apps.mjs'
 import { oauthCallback } from '../patches/oauth-callback.mjs'
 import { managedCompaction, managedPiAi } from '../patches/managed-models.mjs'
-import { createOfficeInteractions, createOfficeLogin } from '../patches/office-interactions.mjs'
+import { createOfficeInteractions, createOfficeLogin, loginWorkspace } from '../patches/office-interactions.mjs'
 import { createConnectorNetwork, createConnectorSessionCheck, createPersonalConnectors } from '../patches/personal-connectors.mjs'
 import { createPersonalSettings } from '../patches/personal-settings.mjs'
 
@@ -57,6 +57,16 @@ function loginView(js, logo) {
 }
 
 function loginInteractions(js) {
+  js = 'import * as workspaceFs from "node:fs";\n' + js
+  js = replaceOnce(js, 'const dir = join2(this.deps.workspaceRoot, sandboxSegment(username));',
+    'const dir = this.deps.personalRoot(username);')
+  js = replaceOnce(js, 'const provisioner = new DefaultWorkspaceProvisioner({\n    workspaceRoot,', [
+    'const workspace = (' + loginWorkspace.toString().replaceAll('\r\n', '\n') + ')(',
+    '    process.env.WORKTHINK_MANAGED === "1" && process.env.WORKTHINK_CONNECTOR_OWNER,',
+    '    workspaceRoot, dataDir, sandboxSegment, join4, workspaceFs);',
+    '  const provisioner = new DefaultWorkspaceProvisioner({',
+    '    ...workspace,',
+  ].join('\n'))
   // Resolve the live session on each request. Do not expose the cookie store,
   // a second credential verifier or any identity selected by the browser.
   const published = 'ctx.provide("dshLoginOwnership", ownership);'
@@ -64,7 +74,7 @@ function loginInteractions(js) {
     '  if (process.env.WORKTHINK_OFFICE_EDITOR === "native" || process.env.WORKTHINK_MANAGED === "1") ctx.provide("workthinkOfficeLogin", (' +
       createOfficeLogin.toString().replaceAll('\r\n', '\n') + ')(',
     '    headers => sessionFromHeaders(headers, store)?.user, ownership,',
-    '    name => join4(workspaceRoot, sandboxSegment(name))',
+    '    workspace.personalRoot',
     '  ));',
   ].join('\n'))
   const init = 'const ownership = new OwnershipIndex(join4(dataDir, "ownership.json"));'
