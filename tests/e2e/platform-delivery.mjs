@@ -12,7 +12,7 @@ import { installAdapter } from './offline-model.mjs'
 // Use separate disposable homes so quota, restart and revision checks are
 // identical for provisioned, user-created and HOME workspaces.
 for(const [location,cwd] of [
-  ['默认工作区','/home/workthink/.workthink/workspaces/delivery-test'],
+  ['默认工作区','/home/workthink/.workthink/workspaces/default-workspace'],
   ['自定义工作区','/home/workthink/newyork'],
   ['主目录','/home/workthink'],
 ]) await withLab(async lab=>{

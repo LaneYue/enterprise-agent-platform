@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { Readable } from 'node:stream'
 import { link, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import * as fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { parseRequest } from '../../plugins/office-ui/editor/http.js'
 import { EditorService } from '../../plugins/office-ui/editor/service.js'
@@ -10,7 +11,7 @@ import { changedBand } from '../../plugins/office-ui/editor/engine.js'
 import { OfficeFile, officePath, workspace } from '../../plugins/office-ui/editor/files.js'
 import { editSelectionTool, validReplacement } from '../../plugins/office-ui/editor/ai.js'
 import { apply } from '../../plugins/office-ui/index.js'
-import { createOfficeLogin } from '../../dsh/patches/office-interactions.mjs'
+import { createOfficeLogin, loginWorkspace } from '../../dsh/patches/office-interactions.mjs'
 
 const code = status => error => error.status === status
 const signal = new AbortController().signal
@@ -24,6 +25,28 @@ test('live login refuses ambiguous personal directories and expired sessions', (
   assert.equal(login.current({ active: false }), undefined)
   owners.add('_ACCOUNT_')
   assert.equal(login.current({ active: true }), undefined)
+})
+
+test('managed login and Office agree on new and restored workspace paths without aliasing admins', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'workthink-login-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const owner = 'employee__a'
+  const workspace = (volume, user = owner) => loginWorkspace(user, join(home, volume, 'workspaces'),
+    join(home, volume, '.dsh-login'), name => name.replaceAll('__', '_'), join, fs)
+  const legacy = volume => join(home, volume, 'workspaces', 'employee_a')
+  const fresh = workspace('new')
+  const directory = join(home, 'new', 'workspaces', 'default-workspace')
+  assert.equal(fresh.title, '默认工作区')
+  const login = createOfficeLogin(() => ({ username: owner, isAdmin: false }),
+    { knownUsernames: () => [owner, 'sys_admin'] }, fresh.personalRoot)
+  assert.equal(login.current({}).personalRoot, directory)
+  await mkdir(legacy('new'), { recursive: true })
+  assert.equal(workspace('new').personalRoot(owner), directory)
+  await mkdir(legacy('old'), { recursive: true })
+  assert.equal(workspace('old').personalRoot(owner), legacy('old'))
+  const shared = workspace('shared', null)
+  assert.equal(shared.title, undefined)
+  assert.equal(shared.personalRoot(owner), legacy('shared'))
 })
 
 async function fixture(t, factory) {
