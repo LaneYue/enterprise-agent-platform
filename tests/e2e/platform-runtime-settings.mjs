@@ -5,6 +5,7 @@ import { mkdir } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import { manageProvider,providerList } from '../../apps/scheduler/src/providers.mjs'
 import { configureModel,restartConfiguredWorkspace } from '../../apps/scheduler/src/model-access.mjs'
+import { docker } from '../../apps/scheduler/src/deployment.mjs'
 import { employee } from './employee.mjs'
 import { mock } from './model-service.mjs'
 import { withLab,until } from './platform-lab.mjs'
@@ -45,6 +46,12 @@ async function verifyBoundary(page) {
     ['settings/update',{ns:'llm-pi-ai',patch:{}}],
     ['settings/mutate',{ns:'llm-pi-ai',ops:[{op:'unset',path:['providers']}]}],
     ['settings/mutate',{ns:'permission',ops:[{op:'unset',path:['presets']}]}],
+    ['settings/mutate',{ns:'permission',ops:[{op:'set',path:['defaultPreset'],value:'missing'}]}],
+    ['settings/update',{ns:'agent-preset-registry',patch:{selectedDefault:'missing'}}],
+    ['settings/mutate',{ns:'agent-preset-registry',ops:[{op:'set',path:['selectedDefault'],value:'missing'}]}],
+    ['settings/mutate',{ns:'bash-sandbox',ops:[{op:'set',path:['timeoutMs'],value:5000},
+      {op:'set',path:['maxOutputBytes'],value:-1}]}],
+    ['settings/mutate',{ns:'bash-sandbox',ops:[{op:'set',path:['timeoutMs'],value:0}]}],
     ['settings/mutate',{ns:'agent-loop',ops:[{op:'set',path:['maxParallelToolCalls'],value:9},
       {op:'unset',path:['unrelated']}]}]
   ]){
@@ -174,6 +181,30 @@ await withLab(async lab=>{
     assert.deepEqual(errors,[])
     assert.equal(service.state.requests,0)
     console.log('Permission, preset, Agent loop, Shell and subagent settings survived workspace restart and sign-in.')
+
+    // Simulate an old image that persisted bad values in this disposable home.
+    await page.close()
+    const row=await lab.row(user.name)
+    await docker(['exec','-i',row.container_id,'node','--input-type=module'],{input:`
+      import {readFileSync,writeFileSync} from 'node:fs'
+      import {parseDocument} from 'yaml'
+      const file=process.env.WORKTHINK_HOME+'/profiles/web/cordis.patch.yml'
+      const doc=parseDocument(readFileSync(file,'utf8'))
+      for (const [id,key,value] of [['permission','defaultPreset','missing'],
+        ['agent-preset-registry','selectedDefault','missing'],['bash-sandbox','timeoutMs',0]]) {
+        const i=doc.contents.items.findLastIndex(item=>item.get('id')===id)
+        doc.setIn([i,'config',key],value)
+      }
+      writeFileSync(file,String(doc))`})
+    await restartConfiguredWorkspace(cfg,pool,row)
+    page=await user.open()
+    const repaired=await readSettings(page)
+    assert.equal(repaired.permission.defaultPreset,'read-only')
+    assert.equal(repaired['agent-preset-registry'].selectedDefault,'standard')
+    assert.equal(repaired['bash-sandbox'].timeoutMs,60000)
+    assert.equal(repaired['bash-sandbox'].maxOutputBytes,56000)
+    assert((await settingsRpc(page,'settings/update',{ns:'agent-preset-registry',patch:{selectedDefault:'chat'}})).ok)
+    console.log('Legacy invalid settings recovered without escalating permissions or locking future edits.')
   } catch(error) {
     if(page&&!page.isClosed()) {
       await page.screenshot({path:output+'/failure.png'}).catch(()=>{})

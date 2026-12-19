@@ -13,7 +13,7 @@ import { TokenMeter } from '@deepseek-ai/dsh-token-meter'
 import { BasicCompactionEngine } from '@deepseek-ai/dsh-compaction-basic'
 import * as compact from '@deepseek-ai/dsh-command-compact'
 import { beginUsage } from '../../apps/scheduler/src/usage.mjs'
-import { bindModelCatalog } from '../../plugins/office-ui/models.js'
+import { bindModelCatalog, compactPolicies } from '../../plugins/office-ui/models.js'
 import { protectManagedModels } from '../../plugins/office-ui/index.js'
 
 const summary='Invoice 27 total 34'
@@ -227,6 +227,38 @@ async function compactor(ctx) {
   }
   return {meter,engine,manual,makeAgent}
 }
+
+test('managed headroom caps are monotone across 128K output limits and retain large-window defaults',async t=>{
+  const {ctx,state,refresh,sent}=await fixture(t)
+  const {engine,makeAgent,meter}=await compactor(ctx)
+  const {headroomTokens,maxTokens,thresholdRatio,retainRatio}=engine.config
+  const defaults={headroomTokens,maxTokens,retainRatio,modelPolicies:[]}
+  const threshold=(contextWindow,limit)=>{
+    const model={id:'m',contextWindow,maxTokens:limit}
+    const [policy=defaults]=compactPolicies(defaults,[['provider',{profile:{models:[model]}}]])
+    assert(policy.maxTokens>0 && policy.maxTokens<=limit)
+    return Math.floor(Math.min(contextWindow*thresholdRatio,contextWindow-limit-policy.headroomTokens))
+  }
+  assert.equal(threshold(65536,4096),45056)
+  assert.equal(threshold(128000,32000),64000)
+  assert.equal(threshold(131072,32015),66289)
+  assert.equal(threshold(128000,48000),48000)
+  assert.equal(threshold(128000,49980),46020)
+  assert.equal(threshold(128000,49981),46019)
+  assert.equal(threshold(128000,50000),46000)
+  assert.equal(threshold(262144,65536),131072)
+  assert.equal(threshold(262144,196608),32768)
+  // The old 49,980 branch asked for a second summary of the first summary.
+  for(const service of state.routes)for(const limit of [49980,49981]){
+    Object.assign(service.models[0],{contextWindow:128000,maxTokens:limit})
+    await refresh()
+    const agent=makeAgent(routeFor(service.binding),1800)
+    const tokens=meter.measure(agent.session).totalTokens
+    assert(tokens>12484 && tokens<46019)
+    assert.equal(await engine.compactIfNeeded(agent,'pressure',new AbortController().signal),null)
+  }
+  assert.equal(sent.length,0)
+})
 
 test('native pressure and /compact with live policies respect the actual summary model across 16 combinations',async t=>{
   const {ctx,state,refresh,sent}=await fixture(t)

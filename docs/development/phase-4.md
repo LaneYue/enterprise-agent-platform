@@ -64,7 +64,10 @@ report-02,财务部,报表组;复核组
 | 模型的「思考能力」 | 选择供应商支持的档位，按需调整档位映射。声明支持思考后默认开启，优先使用模型默认档、供应商默认档，均不适用时优先选中档或较低可用档。仅在服务支持关闭时勾选关闭。 |
 | 模型的「高级生成参数」 | 每项留空表示跟随供应商，清空保存即可恢复。允许填零的参数保留零。OpenAI 兼容服务按支持情况设置温度、Top P、频率惩罚、存在惩罚和重复惩罚。Anthropic Messages 的温度与 Top P 只能选填一项，扩展思考时两者均省略。只为普通对话提供默认值，保留 DSH 显式调用参数、标题和摘要的原生行为。 |
 | 「供应商默认设置」和模型协议兼容 | 可设置缓存、思考预算、图片预算、超时和重试。模型同名兼容选项优先。OpenAI 兼容路由默认使用 `max_completion_tokens`，需要旧字段时选 `max_tokens`。不支持流式用量参数的网关可关闭该选项，未返回用量的请求单列为缺失。只支持 SSE。 |
-| 「自定义请求头」 | 仅填写上游要求的附加头。值在服务端加密，重新编辑时只显示名称，留空沿用原值，移除该行并保存即可删除。更换地址或协议须重新填写密钥并重填或移除原请求头。恢复到新部署时密钥、请求头值和名称一并清空。避免使用容易出现在回复正文里的短值，回显保护可能拦截这些回复。 |
+| 「超时与重试」 | 请求超时和流式空闲超时可留空，填写时限 1 至 600,000 毫秒。正式请求最多 10 分钟，低于回收检查的 11 分钟保护期。「测试连接」和保存前的测试默认等待 12 秒，配置后最多 30 秒。探活超时不会保存。重试代码可用中英文逗号分隔，空项自动忽略。 |
+| 「自定义请求头」 | 新增和升级前的请求头默认为「密钥头」，禁止回复回显。版本号、环境名等确认为非敏感的标识可选「普通头」，如 `X-Version: 1` 和 `X-Env: prod`。普通头的值可以出现在回复里，切勿用它保存凭据。已有密钥头转为普通头时须重填值。 |
+
+两类请求头都在服务端加密保存。重新编辑时只显示名称和类型，留空沿用原值，移除该行并保存即可删除。更换地址或协议须重新填写密钥并重填或移除原请求头。API 密钥、上游根地址和其他密钥头的回显保护始终生效。恢复到新部署时密钥、请求头值、名称及类型一并清空。
 
 压缩只需填写模型的上下文长度和最大输出，前者应大于后者。系统自动适配 DSH 的预留空间和摘要上限，后台没有压缩策略开关。新能力和生成参数按现有授权在线同步，旧会话仍保留有效的档位。员工通过输入框或 `/model` 切换模型，在输入框中调整推理等级。某个档位撤下后，可在原会话重选。
 
@@ -136,10 +139,10 @@ report-02,财务部,报表组;复核组
 | `npm run test:platform:model-groups`、`npm run test:platform:onboarding` | 跨组授权、入职预设、冲突与撤权、在线同步、新旧会话与实际调用 |
 | `npm run test:platform:packages`、`npm run test:platform:delivery`、`npm run test:business:audit-plan` | 跨会话技能包、故障恢复、整批归档及[合成文档核对](../../tests/business/audit-plan/README.md) |
 | `npm run test:platform:providers` | 同名模型双协议、原生 Bash 和流式回复、错误响应、密钥轮换、Token 分项、排队撤权 |
-| `npm run test:platform:provider-editor` | 管理端宽窄屏、深浅主题、模型独立编辑、零值与清空、请求头留空沿用。浏览器使用内存模拟接口。 |
-| `npm run test:platform:model-config` | 旧库升级、授权热更新、加密请求头、跨分片回显、兼容性和恢复清理 |
+| `npm run test:platform:provider-editor` | 管理端宽窄屏、深浅主题、模型独立编辑、零值与清空、请求头类型切换、超时上限和表单容错。浏览器使用内存模拟接口。 |
+| `npm run test:platform:model-config` | 旧库升级、授权热更新、请求头分类与加密、普通标识回显、跨分片密钥保护、兼容性和恢复清理 |
 | `npm run test:platform:model-capabilities` | 真实 DSH 选模和思考档位、合成图片和三类文档渲染、子智能体、手动压缩后继续对话、撤档重选 |
-| `npm run test:platform:runtime-settings` | 托管员工的设置权限、保存、刷新、重新登录与越权拒绝 |
+| `npm run test:platform:runtime-settings` | 托管员工的设置权限、保存、刷新、重新登录、越权拒绝和旧版无效设置恢复 |
 | `node --test tests/platform/relay-diagnostics.test.mjs`、`node tests/e2e/platform-stream-break.mjs` | [中继诊断](platform.md#模型断流诊断)、结束帧、下游背压、无效用量、首次请求与连续 5 次原生重试 |
 | `npm run test:platform:admin`、`npm run test:platform:console` | 首页、管理站点隔离、导入与预览、密码重置与原对话、跨月用量、507 条筛选导出、明暗主题与窄屏 |
 | `npm run test:platform:grants`、`npm run test:platform:skills` | 历史授权迁移、旧审批、重名重建、调岗、退回、下架、越权和多来源保留 |

@@ -10,6 +10,7 @@ import { UsageTap, beginUsage, finishUsage, modelFamily } from './usage.mjs'
 import { beginTrace,traceWriter } from './relay-diagnostics.mjs'
 import { checkedReply } from './model-response.mjs'
 import { resolveManaged, providerHeaders, modelCompat, outputField } from './providers.mjs'
+import { maxRequestMs } from './model-config.mjs'
 
 const destination = 'https://api.deepseek.com/anthropic/v1/messages'
 const portFile = cfg => join(cfg.state,'model-port')
@@ -208,7 +209,8 @@ export function modelRelay(authorize,send=fetch,pool,catalog,diagnostics) {
         if(controller.signal.aborted){trace?.fail('downstream_closed');status=499;return}
       }
       const headers=providerHeaders(protocol,key,payload?.stream!==false,identity.headers,req.headers['anthropic-beta'])
-      deadline=AbortSignal.timeout(identity.config?.timeoutMs ?? 600000)
+      // Also bound values saved before timeout validation was introduced.
+      deadline=AbortSignal.timeout(Math.min(identity.config?.timeoutMs ?? maxRequestMs,maxRequestMs))
       if(trace)deadline.addEventListener('abort',timedOut,{once:true})
       stage='upstream_before_headers'
       trace?.sent()
@@ -230,7 +232,10 @@ export function modelRelay(authorize,send=fetch,pool,catalog,diagnostics) {
         return reject(res,upstream.ok ? 502 : upstream.status,
           '模型服务' + (messages[upstream.status] ?? '请求失败') + ' (HTTP ' + upstream.status + ')')
       }
-      const sensitive=[key,identity.endpoint,...Object.values(identity.headers??{})]
+      const sensitive=[key,identity.endpoint]
+      for(const [name,value] of Object.entries(identity.headers??{})){
+        if(!identity.ordinaryHeaders?.includes(name))sensitive.push(value)
+      }
       const source=pool?checkedReply(upstream.body,streaming,sensitive,protocol,trace):upstream.body
       tap=new UsageTap(streaming,protocol)
       // Write headers lazily, so even a provider error wrapped in HTTP 200

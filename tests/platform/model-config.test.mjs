@@ -51,6 +51,13 @@ test('the host and the installed DSH compatibility gates agree for both protocol
   }
 })
 
+test('provider request and idle timeouts stay inside the idle guard',()=>{
+  for(const field of ['timeoutMs','streamIdleTimeoutMs']){
+    assert.equal(validate(openai,{[field]:600000}).config[field],600000)
+    for(const n of [0,1.25,600001,2147483647])reject(openai,{[field]:n})
+  }
+})
+
 test('route and model validation rejects malformed, unsupported and transport-owned fields',()=>{
   for(const config of [
     null,[],{transport:'websocket'},{transport:'auto'},{websocketConnectTimeoutMs:1000},{apiKeyEnv:'test'},

@@ -1084,6 +1084,7 @@ dialog:has(.provider-editor){width:min(700px,94vw)}
 .provider-model-title button{min-height:24px;padding-block:0;color:var(--danger)}
 .provider-actions,.provider-headers{align-items:end}
 .provider-actions label,.provider-headers label{min-width:0;flex:1}
+.provider-headers label:has(select){flex:0 0 112px}
 .provider-tiers{flex-wrap:wrap;font-size:13px;gap:12px}
 #fields .provider-tiers label.check{gap:4px;font-weight:400}
 .provider-tiers input[type=checkbox]{margin:0;cursor:pointer}
@@ -1326,7 +1327,7 @@ dialog:has(.provider-editor){width:min(700px,94vw)}
   .provider-basic{grid-template-columns:minmax(0,1fr)}
   .provider-editor :is(input,select){padding-inline:6px}
   .provider-headers{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end}
-  .provider-headers>label:first-child{grid-column:1/-1}
+  .provider-headers>label:has(input){grid-column:1/-1}
   .provider-tiers{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 4px}
   #fields .provider-tiers label.check{padding-inline:0}
   .provider-tiers strong{grid-column:1/-1}

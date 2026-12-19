@@ -42,7 +42,7 @@ function validateHeaders(headers,protocol) {
   return result
 }
 
-export function validateProvider({label,protocol,endpoint,models,defaultModel,config,headers}) {
+export function validateProvider({label,protocol,endpoint,models,defaultModel,config,headers,ordinaryHeaders=[]}) {
   check(validText(label,48)&&protocols.includes(protocol),'请填写名称并选择接口协议。')
   const hint='请输入 HTTPS 接口根地址，不含密钥、参数或片段。本机测试可使用 127.0.0.1 的非特权端口。'
   check(validText(endpoint,512)&&!/[?#\\\s]/.test(endpoint),hint)
@@ -63,7 +63,12 @@ export function validateProvider({label,protocol,endpoint,models,defaultModel,co
       '请检查上下文和最大输出，输出不能超过上下文。')
   }
   check(ids.has(defaultModel),'请从该供应商选择默认模型。')
-  return {label,protocol,endpoint:base,defaultModel,headers:validateHeaders(headers,protocol),
+  const custom=validateHeaders(headers,protocol)
+  check(Array.isArray(ordinaryHeaders)&&ordinaryHeaders.every(name=>typeof name==='string'&&
+    Object.hasOwn(custom??{},name.toLowerCase())),'普通请求头必须是已填写的请求头。')
+  const names=ordinaryHeaders.map(name=>name.toLowerCase())
+  check(new Set(names).size===names.length,'普通请求头名称不能重复。')
+  return {label,protocol,endpoint:base,defaultModel,headers:custom,ordinaryHeaders:names,
     ...validateCapabilities(protocol,config,models)}
 }
 
@@ -89,14 +94,15 @@ export function outputField(openai,compat) {
   return openai ? compat.maxTokensField ?? 'max_completion_tokens' : 'max_tokens'
 }
 
-export async function probeProvider(item,key,send=fetch) {
+export async function probeProvider(item,key,send=fetch,signal) {
   const {protocol,defaultModel}=item
   const openai=protocol==='openai-completions'
   const model=item.models.find(m=>m.id===defaultModel)
   const field=outputField(openai,modelCompat(item.config,model))
+  const deadline=AbortSignal.timeout(Math.min(item.config?.timeoutMs ?? 12000,30000))
   try {
     const response=await send(upstreamURL(item),{method:'POST',headers:providerHeaders(protocol,key,false,item.headers),
-      redirect:'error',signal:AbortSignal.timeout(item.config?.timeoutMs ?? 12000),body:JSON.stringify({
+      redirect:'error',signal:signal?AbortSignal.any([signal,deadline]):deadline,body:JSON.stringify({
         model:defaultModel,[field]:Math.min(model.maxTokens,32),stream:false,
         messages:[{role:'user',content:'Reply with OK.'}],
       })})
@@ -112,12 +118,14 @@ export async function probeProvider(item,key,send=fetch) {
     if(answer?.error || !(openai ? answer?.choices?.[0]?.message?.role==='assistant' :
       answer?.type==='message'&&Array.isArray(answer.content))) throw Error()
   } catch {
+    if(deadline.aborted)throw new HttpError(504,'默认模型连接测试超时，原配置保持不变。')
     throw new HttpError(502,'默认模型测试失败，请核对接口地址、协议、网络和凭据。原配置保持不变。')
   }
 }
 
 export async function providerList(db) {
   return (await db.query(`SELECT p.id,p.binding,p.label,p.protocol,p.endpoint,p.models,p.config,p.header_names AS "headerNames",
+    COALESCE(s.ordinary_headers,'{}') AS "ordinaryHeaders",
     p.default_model AS "defaultModel",p.enabled,p.revision,p.tested_at AS "testedAt",
     s.provider_id IS NOT NULL AS configured FROM model_providers p
     LEFT JOIN model_secrets s ON s.provider_id=p.id ORDER BY p.label`)).rows.map(p=>({...p,
@@ -126,30 +134,37 @@ export async function providerList(db) {
 
 const keyFor=(cfg,id,sealed)=>openSecret(cfg.adminKey,'model:'+id,sealed)
 const headersFor=(cfg,row)=>row?.sealed_headers?openSecret(cfg.adminKey,'model-headers:'+row.id,row.sealed_headers):{}
-const connection=`SELECT p.*,s.sealed,s.sealed_headers FROM model_providers p LEFT JOIN model_secrets s ON s.provider_id=p.id`
+const connection=`SELECT p.*,s.sealed,s.sealed_headers,s.ordinary_headers FROM model_providers p LEFT JOIN model_secrets s ON s.provider_id=p.id`
 
 // Omission keeps the old set. An explicit object replaces it; an empty
 // value keeps just that saved field. Never replay a secret at a new target.
-function resolveHeaders(cfg,old,submitted,newTarget) {
+function resolveHeaders(cfg,old,item,newTarget) {
+  const submitted=item.headers
   if(newTarget && old.sealed_headers)check(submitted!==undefined,'更换接口地址或协议时必须重新填写或移除请求头。')
   const prior=newTarget?{}:headersFor(cfg,old)
-  if(submitted===undefined)return prior
+  if(submitted===undefined){
+    item.ordinaryHeaders=old?.ordinary_headers??[]
+    return prior
+  }
   for(const name of Object.keys(submitted)) {
     if(submitted[name]!=='')continue
     check(Object.hasOwn(prior,name),'请填写新增请求头的值。更换接口地址或协议后，需重新填写或移除请求头。')
+    check(!item.ordinaryHeaders.includes(name)||old.ordinary_headers?.includes(name),
+      '改为普通头时，必须重新填写非敏感值。')
     submitted[name]=prior[name]
   }
   return submitted
 }
 
-export async function manageProvider(cfg,pool,body,send=fetch) {
+export async function manageProvider(cfg,pool,body,send=fetch,signal) {
+  signal?.throwIfAborted()
   const {id,action,revision}=body
   check(['save','test','enable','disable','delete'].includes(action))
   check(id==null?(action==='save'||action==='test'):typeof id==='string'&&uuid.test(id)&&bounded(revision,2147483647))
   const old=id?(await pool.query(connection+' WHERE p.id=$1 AND p.revision=$2',[id,revision])).rows[0]:null
   if(id) check(old,stale,409)
   const toggle=action==='enable'||action==='disable'
-  if(toggle) check(body.key==null&&body.headers===undefined,'启停操作只使用已保存的凭据，请在编辑供应商时更新密钥或请求头。')
+  if(toggle) check(body.key==null&&body.headers===undefined&&body.ordinaryHeaders===undefined,'启停操作只使用已保存的凭据，请在编辑供应商时更新密钥或请求头。')
   const current=id??randomUUID()
   let item, key, rotate=false
   if(!['disable','delete'].includes(action)) {
@@ -157,10 +172,11 @@ export async function manageProvider(cfg,pool,body,send=fetch) {
       ? {...old,defaultModel:old.default_model}:validateProvider(body)
     const newTarget=old&&(old.endpoint!==item.endpoint||old.protocol!==item.protocol)
     if(newTarget) check(!!body.key,'更换接口地址或协议时必须输入新凭据。')
-    item.headers=resolveHeaders(cfg,old,item.headers,newTarget)
+    item.headers=resolveHeaders(cfg,old,item,newTarget)
     key=body.key||(old?.sealed?keyFor(cfg,id,old.sealed):null)
     check(validText(key,4096)&&/^[\x21-\x7e]+$/.test(key),'请填写有效的服务端密钥。')
-    await probeProvider(item,key,send)
+    await probeProvider(item,key,send,signal)
+    signal?.throwIfAborted()
     if(action==='test') return {ok:true}
     // Retired routes must never redirect old conversations to a new host,
     // or regain access when an administratively removed model reappears.
@@ -173,6 +189,7 @@ export async function manageProvider(cfg,pool,body,send=fetch) {
         const locked=await db.query('SELECT 1 FROM model_providers WHERE id=$1 AND revision=$2 FOR UPDATE',[id,revision])
         check(locked.rowCount,stale,409)
       }
+      signal?.throwIfAborted()
       if(action==='delete') {
         check(!old.enabled,'请先停用供应商，再删除。',409)
         await db.query('DELETE FROM model_providers WHERE id=$1',[id])
@@ -189,12 +206,15 @@ export async function manageProvider(cfg,pool,body,send=fetch) {
           updated_at=now(),tested_at=now() WHERE id=$1`,[...args,rotate])
         else await db.query(`INSERT INTO model_providers(id,label,protocol,endpoint,models,default_model,config,header_names)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,args)
-        await db.query(`INSERT INTO model_secrets(provider_id,sealed,sealed_headers) VALUES($1,$2,$3)
-          ON CONFLICT(provider_id) DO UPDATE SET sealed=excluded.sealed,sealed_headers=excluded.sealed_headers`,
-        [current,seal(cfg.adminKey,'model:'+current,key),names.length?seal(cfg.adminKey,'model-headers:'+current,item.headers):null])
+        await db.query(`INSERT INTO model_secrets(provider_id,sealed,sealed_headers,ordinary_headers) VALUES($1,$2,$3,$4)
+          ON CONFLICT(provider_id) DO UPDATE SET sealed=excluded.sealed,sealed_headers=excluded.sealed_headers,
+            ordinary_headers=excluded.ordinary_headers`,
+        [current,seal(cfg.adminKey,'model:'+current,key),names.length?seal(cfg.adminKey,'model-headers:'+current,item.headers):null,
+          item.ordinaryHeaders])
       }
       await db.query(`INSERT INTO activity(kind,resource,actor,outcome) VALUES ($1,$2,'admin','success')`,
         ['provider_'+action,current+' · '+(item?.label??old.label)])
+      signal?.throwIfAborted()
       return {ok:true,id:current,renewGrants:rotate}
     })
   } catch(error) {
@@ -228,7 +248,7 @@ export async function resolveManaged(cfg,pool,grant,{binding,model,protocol}) {
   const {rows:[provider]}=await pool.query(connection+' WHERE p.binding=$1 AND p.enabled AND p.protocol=$2',[binding,protocol])
   const profile=provider?.models.find(m=>m.id===model)
   if(!profile||!provider.sealed)return
-  return {key:keyFor(cfg,provider.id,provider.sealed),headers:headersFor(cfg,provider),
+  return {key:keyFor(cfg,provider.id,provider.sealed),headers:headersFor(cfg,provider),ordinaryHeaders:provider.ordinary_headers,
     url:upstreamURL(provider),endpoint:provider.endpoint,profile,config:provider.config,
     provider:{id:provider.id,label:provider.label,protocol,binding,revision:provider.revision}}
 }

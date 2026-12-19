@@ -128,8 +128,13 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
     }
     if(path==='/api/mcp') return send(res,200,await manageMcp(cfg,pool,body))
     if(path==='/api/provider') {
+      const cancel=new AbortController()
+      res.once('close',()=>{if(!res.writableFinished)cancel.abort()})
+      // The browser gives up at 45s. Cancel the probe and any uncommitted save together.
+      const signal=AbortSignal.any([cancel.signal,AbortSignal.timeout(40000)])
       if(['save','enable'].includes(body.action))await ensureRelay()
-      return send(res,200,await manageProvider(cfg,pool,body))
+      if(res.destroyed)return
+      return send(res,200,await manageProvider(cfg,pool,body,fetch,signal))
     }
     if(path==='/api/review') return send(res,200,await review(pool,body))
     if(path==='/api/department') return send(res,200,await setDepartment(pool,body))

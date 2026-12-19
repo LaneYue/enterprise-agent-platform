@@ -12,6 +12,9 @@ const range = (min, max) => value => Number.isFinite(value) && value >= min && v
 const nonnegative = value => Number.isSafeInteger(value) && value >= 0
 const positive = value => nonnegative(value) && value > 0
 const delay = value => positive(value) && value <= 2147483647
+// The idle worker protects pending requests for 11 minutes.
+export const maxRequestMs = 600000
+const requestTimeout = value => positive(value) && value <= maxRequestMs
 const label = value => typeof value === 'string' && value.trim().length > 0 &&
   value.length <= 128 && !/[\x00-\x1f\x7f]/.test(value) && value.isWellFormed()
 const eachUnique = test => value => Array.isArray(value) && value.length > 0 &&
@@ -110,7 +113,7 @@ export function validateCapabilities(protocol, config = {}, models) {
       check(value === 'sse', '目前只支持 SSE 传输，不能启用 WebSocket 或自动切换。')
       return true
     },
-    timeoutMs: delay, streamIdleTimeoutMs: delay,
+    timeoutMs: requestTimeout, streamIdleTimeoutMs: requestTimeout,
     ...fields(['requestImagePixelBudget', 'requestImageMaxDimension', 'requestImageMaxBytes',
       'requestImageBudgetCount', 'maxRequestImageBytes', 'maxRequestImages', 'imageOffloadCountQuantum'], positive),
   }, '供应商配置')

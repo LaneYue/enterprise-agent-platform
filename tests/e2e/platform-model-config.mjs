@@ -48,7 +48,7 @@ async function beforeUp(cfg) {
 await withLab(async lab=>{
   const {cfg,pool,row}=lab
   const [old]=await providerList(pool)
-  assert.deepEqual([old.config,old.headerNames,old.models],[{},[],[model]])
+  assert.deepEqual([old.config,old.headerNames,old.ordinaryHeaders,old.models],[{},[],[],[model]])
   const apiKey=token(),secret=token(),nextSecret=token()
   const requests=[]
   let echo=false
@@ -65,7 +65,7 @@ await withLab(async lab=>{
     if(!body.stream)return res.end(JSON.stringify({choices:[{message:{role:'assistant',content:'OK'}}]}))
     res.writeHead(200,{'content-type':'text/event-stream','x-test-tenant':tenant})
     const write=msg=>res.write('data: '+JSON.stringify(msg)+'\n\n')
-    for(const content of echo?[tenant.slice(0,12),tenant.slice(12)]:['OK'])write({model:model.id,choices:[{delta:{content}}]})
+    for(const content of echo?[tenant.slice(0,12),tenant.slice(12)]:['表 1',' 2026-12-01 OK'])write({model:model.id,choices:[{delta:{content}}]})
     res.end('data: [DONE]\n\n')
   })
   const browser=await chromium.launch({channel:process.env.WORKTHINK_BROWSER||'chrome',headless:true})
@@ -86,6 +86,7 @@ await withLab(async lab=>{
     const initial=await get()
     const {binding}=initial
     assert.deepEqual(initial.headerNames,['x-test-tenant','x-version'])
+    assert.deepEqual(initial.ordinaryHeaders,[])
     const resource=binding+'/'+model.id
     await configureModel(cfg,pool,user.name,'managed',{models:[resource],preferred:resource})
     const catalog=async()=>workspaceCatalog(cfg,pool,access)
@@ -104,7 +105,10 @@ await withLab(async lab=>{
     assert(await identity.current())
     const changed={...item,action:'save',id,revision:1,headers:{'x-test-tenant':'','x-version':''},
       config:{...config,cacheRetention:'none'},models:[{...spec,sampling:{top_p:0.5}},item.models[1]]}
-    const result=await send(changed)
+    await assert.rejects(send({...changed,ordinaryHeaders:['x-version']}),{status:400})
+    changed.ordinaryHeaders=['X-Version']
+    const result=await send({...changed,headers:{...changed.headers,'x-version':'1'}})
+    assert.deepEqual((await get()).ordinaryHeaders,['x-version'])
     assert.equal(result.renewGrants,false)
     assert(!await identity.current())
     assert.equal((await get()).binding,binding)
@@ -122,7 +126,7 @@ await withLab(async lab=>{
     const completed=await call()
     assert.equal(completed.status,200)
     assert.equal(completed.headers.get('x-test-tenant'),null)
-    assert.match(await completed.text(),/OK/)
+    assert.match(await completed.text(),/表 1[\s\S]*2026-12-01 OK/)
     assert.equal((await send({...changed,revision:2,headers:{...changed.headers,'x-test-tenant':nextSecret}})).renewGrants,false)
     echo=true
     const blocked=await call()
@@ -144,6 +148,7 @@ await withLab(async lab=>{
     assert.deepEqual(usage.rows,[{outcome:'incomplete'},{outcome:'incomplete'}])
     await migrate(pool,cfg)
     assert.deepEqual(await catalog(),current)
+    assert.deepEqual((await get()).ordinaryHeaders,['x-version'])
     console.log('Legacy migration, online update, owner checks, encrypted header rotation, compat and split response redaction passed')
     await user.context.close()
     await stopStack(cfg,pool)
@@ -154,6 +159,7 @@ await withLab(async lab=>{
     await withLab(async target=>{
       const restored=(await providerList(target.pool)).find(p=>p.id===id)
       assert.deepEqual(restored.headerNames,[])
+      assert.deepEqual(restored.ordinaryHeaders,[])
       assert(!restored.enabled&&!restored.configured)
       assert.deepEqual(restored.config,changed.config)
       assert.deepEqual(restored.models,changed.models)
