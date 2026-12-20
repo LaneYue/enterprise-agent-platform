@@ -33,7 +33,9 @@ export function apply(ctx) {
       return [{ provider, id:'local', name:'本地装包测试' }]
     }
     async *stream({ purpose, tools, messages }) {
-      const replay=sales && JSON.stringify(messages.findLast(m=>m.role==='user')).includes('验证超时恢复')
+      // Bash exit notices also use the user role.
+      const prompt=messages.findLast(m=>m.role==='user' && m.source.kind==='user')
+      const replay=sales && prompt?.content.some(b=>b.type==='text' && b.text.includes('验证超时恢复'))
       if (!purpose && replay) {
         const output=name=>messages.findLast(m=>m.role==='tool' && m.toolCallId===name)
         if (!output('probe_timeout')) return yield* call(tools,'bash','probe_timeout',{
@@ -41,6 +43,8 @@ export function apply(ctx) {
           description:'验证超时状态',
         })
         if (!output('probe_timeout').content.some(b=>b.text?.includes('TASK_TIMEOUT'))) throw Error('Expected timeout')
+        if (!messages.some(m=>m.source?.kind==='workthink-bash-exit' &&
+          m.source.callId==='probe_timeout' && m.source.exitCode===1)) throw Error('Expected timeout exit notice')
         if (!output('retry_csv')) return yield* call(tools,'bash','retry_csv',{
           command:'python "'+script+'" && printf "合计已复核\\n" >> pilot-a-summary.csv',
           description:'重试并核对结果',
