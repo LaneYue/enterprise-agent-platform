@@ -321,8 +321,14 @@ test('installation is idempotent and retains login endpoints', async () => {
   assert.equal(paths.length, 2)
   assert.deepEqual(paths.map(([, , fill]) => fill), ['#83ca41', '#ff8621'])
   const loginBrand = readFileSync(join(project, 'dsh/branding/login.html'), 'utf8')
+  const wordmark = readFileSync(join(project, 'dsh/branding/wordmark.svg'), 'utf8')
+  const wordmarkPaths = [...wordmark.matchAll(/<path d="([^"]+)"/g)]
+  assert.equal(wordmarkPaths.length, 10)
   const officeClient = readFileSync(join(project, 'plugins/office-ui/client.js'), 'utf8')
-  assert(officeClient.includes("return h('span', { 'data-workthink-name': '' }, 'WorkThink')"))
+  assert(officeClient.includes("h('span', { 'data-workthink-sr': '' }, 'WorkThink')"))
+  for (const [, d] of wordmarkPaths) {
+    assert(officeClient.includes(`d: '${d}'`), 'office-ui Name wordmark must match wordmark.svg')
+  }
   for (const [, d, fill] of paths) {
     assert(loginBrand.includes(`d="${d}" fill="${fill}"`), '3080 login SVG must match mark.svg')
     assert(officeClient.includes(`d: '${d}'`) && officeClient.includes(`fill: '${fill}'`),

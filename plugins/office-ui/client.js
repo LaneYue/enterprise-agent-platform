@@ -28,7 +28,28 @@ window.__ModuleLoader__.load({
       }))
     }
     function Name() {
-      return h('span', { 'data-workthink-name': '' }, 'WorkThink')
+      return h('span', { 'data-workthink-name': '' },
+        h('svg', { viewBox: '0 0 122 28', width: 105, height: 24, fill: 'none', 'aria-hidden': 'true' },
+          h('g', { transform: 'translate(3.2,0) skewX(-7.5)' },
+            h('g', { stroke: 'currentColor', strokeWidth: 2.4, strokeLinecap: 'round', strokeLinejoin: 'round' },
+              h('path', { d: 'M1.8 6.8 L4.6 19.3 C5.0 21.0 6.5 21.0 7.1 19.3 L9.9 10.8 C10.3 9.7 11.3 9.7 11.7 10.8 L14.4 19.3 C15.0 21.0 16.4 21.0 17.0 19.2 L20.5 6.5' }),
+              h('ellipse', { cx: 27.9, cy: 15.9, rx: 4.9, ry: 5.3 }),
+              h('path', { d: 'M37.4 10.8 V21.1 M37.6 14.7 C38.1 11.8 40.3 10.6 43.1 10.9' }),
+              h('path', { d: 'M46.8 5.9 V21.1 M54.2 10.8 L47.2 16.0 M49.9 14.2 C51.5 16.5 53.0 19.0 54.7 21.1' }),
+              h('path', { d: 'M58.8 7.0 Q64.8 5.8 71.0 6.7 M64.7 6.5 V21.1' }),
+              h('path', { d: 'M74.2 5.9 V21.1 M74.4 14.8 C74.8 11.7 76.8 10.6 79.4 10.6 C82.0 10.6 83.6 12.2 83.6 15.0 V21.1' }),
+              h('path', { d: 'M88.6 11.0 V21.1' }),
+              h('path', { d: 'M93.5 10.8 V21.1 M93.7 14.8 C94.1 11.7 96.1 10.6 98.7 10.6 C101.3 10.6 102.9 12.2 102.9 15.0 V21.1' }),
+              h('path', { d: 'M107.6 5.9 V21.1 M115.0 10.8 L108.0 16.0 M110.7 14.2 C112.3 16.5 113.8 19.0 115.4 21.1' })),
+            h('path', {
+              d: 'M88.6 5.1 C90.2 5.1 90.9 6.5 90.0 7.7 C89.4 8.5 87.8 8.5 87.3 7.6 C86.6 6.4 87.4 5.1 88.6 5.1 Z',
+              fill: '#83ca41', transform: 'rotate(14 88.6 6.7)',
+            })),
+          h('path', {
+            d: 'M60.2 25.0 C75.0 23.2 95.5 23.1 113.8 24.8 C95.5 24.4 75.0 24.5 60.2 25.0 Z',
+            fill: '#ff8621', opacity: 0.92,
+          })),
+        h('span', { 'data-workthink-sr': '' }, 'WorkThink'))
     }
     function Download({actionUrl}) {
       const [label,setLabel]=require('react').useState('下载')
@@ -375,8 +396,15 @@ window.__ModuleLoader__.load({
             }
           }
           [data-workthink-name] {
-            display: inline-block; font: 650 19px/24px "Segoe UI", system-ui, sans-serif;
-            letter-spacing: -.04em; white-space: nowrap;
+            position: relative; display: inline-flex; align-items: center;
+            height: 24px; flex-shrink: 0; color: inherit;
+          }
+          [data-workthink-name] svg {
+            display: block; height: 24px; width: auto;
+          }
+          [data-workthink-sr] {
+            position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+            overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
           }
           [data-workthink-starters] {display: none}
           [data-workthink-download] {
