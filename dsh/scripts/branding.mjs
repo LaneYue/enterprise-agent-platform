@@ -234,6 +234,12 @@ function runningStatus(js, logo) {
   return replaceOnce(js, whale, mark)
 }
 
+function thinkIcon(js) {
+  const atom = '"think-outline":{size:16,svg:strokeWidth=>`<svg xmlns="http://www.w3.org/2000/svg" viewBox=".75 .75 14.5 14.5" fill="none" stroke-width="${strokeWidth}"><path vector-effect="non-scaling-stroke" d="M10.2854 5.71481C12.9673 8.39663 14.1182 11.5938 12.8562 12.8559C11.5942 14.1179 8.39706 12.9669 5.71518 10.2851C3.03333 7.60323 1.88236 4.40608 3.14441 3.14403C4.40644 1.882 7.6036 3.03297 10.2854 5.71481Z" stroke="currentColor"></path><path vector-effect="non-scaling-stroke" d="M10.2854 10.2851C7.6036 12.9669 4.40644 14.1179 3.14441 12.8559C1.88236 11.5938 3.03333 8.39663 5.71518 5.71481C8.39706 3.03297 11.5942 1.882 12.8562 3.14403C14.1182 4.40608 12.9673 7.60323 10.2854 10.2851Z" stroke="currentColor"></path><path d="M8.86291 8.0002C8.86291 8.47549 8.47762 8.86087 8.00224 8.86087C7.52694 8.86087 7.1416 8.47549 7.1416 8.0002C7.1416 7.52485 7.52694 7.13953 8.00224 7.13953C8.47762 7.13953 8.86291 7.52485 8.86291 8.0002Z" fill="currentColor"></path></svg>`}'
+  const bulb = '"think-outline":{size:16,svg:strokeWidth=>`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round"><path vector-effect="non-scaling-stroke" d="M5.75 10.75C5.75 9.6 4.8 8.95 4.25 7.95C3.65 6.85 3.85 5.3 4.65 4.3C5.5 3.25 6.7 2.75 8 2.75C9.3 2.75 10.5 3.25 11.35 4.3C12.15 5.3 12.35 6.85 11.75 7.95C11.2 8.95 10.25 9.6 10.25 10.75" stroke="currentColor"></path><path vector-effect="non-scaling-stroke" d="M6 12.25H10" stroke="currentColor"></path><path vector-effect="non-scaling-stroke" d="M6.75 13.85H9.25" stroke="currentColor"></path></svg>`}'
+  return replaceOnce(js, atom, bulb)
+}
+
 // This build still advertises an older release in the one-time notice.
 // Retain the preview warning and credit. Provider and account names stay intact.
 function welcomeCopy(js) {
@@ -265,6 +271,7 @@ export async function prepareBrand(modules, { check = false } = {}) {
       replaceOnce(js, 'const productTitle=\x60DeepSeek Harness\x60', 'const productTitle=\x60workthink\x60'),
     '@deepseek-ai/dsh-client-ui-conversation/lib/client.js': heroCopy,
     '@deepseek-ai/dsh-client-ui-chat/lib/client.js': js => runningStatus(js, logo),
+    '@deepseek-ai/dsh-client-ui-primitives/lib/client.js': thinkIcon,
     '@deepseek-ai/dsh-client-ui-settings-models/lib/client.js': welcomeCopy,
     '@deepseek-ai/dsh-config-editor/lib/index.js': configEditor,
     '@deepseek-ai/dsh-compaction-basic/lib/index.js': js => managedCompaction(js, replaceOnce),
