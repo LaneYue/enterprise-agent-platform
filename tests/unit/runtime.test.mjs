@@ -316,9 +316,22 @@ test('patch anchors reject unknown and ambiguous sources', () => {
 
 test('installation is idempotent and retains login endpoints', async () => {
   assert.deepEqual(await prepareBrand(modules, {check:true}), [])
+  const mark = readFileSync(join(project, 'dsh/branding/mark.svg'), 'utf8')
+  const paths = [...mark.matchAll(/<path d="([^"]+)" fill="(#[0-9a-f]{6})"\/>/g)]
+  assert.equal(paths.length, 2)
+  assert.deepEqual(paths.map(([, , fill]) => fill), ['#83ca41', '#ff8621'])
+  const loginBrand = readFileSync(join(project, 'dsh/branding/login.html'), 'utf8')
+  const officeClient = readFileSync(join(project, 'plugins/office-ui/client.js'), 'utf8')
+  for (const [, d, fill] of paths) {
+    assert(loginBrand.includes(`d="${d}" fill="${fill}"`), '3080 login SVG must match mark.svg')
+    assert(officeClient.includes(`d: '${d}'`) && officeClient.includes(`fill: '${fill}'`),
+      'office-ui Mark SVG must match mark.svg')
+  }
   const view = readFileSync(join(modules,'@islibaodong/dsh-login/dist/index.js'), 'utf8')
   assert(view.includes('登录 workthink'))
   assert(view.includes('初始化 workthink'))
+  assert(view.includes('data:image/svg+xml;base64,' + Buffer.from(mark).toString('base64')))
+  assert(view.includes(paths[0][1]))
   assert(view.includes('/api/auth/login'))
   assert(view.includes('/api/auth/setup'))
   assert(view.includes('const dir = this.deps.personalRoot(username)'))
@@ -327,6 +340,8 @@ test('installation is idempotent and retains login endpoints', async () => {
   const web = join(modules,'@deepseek-ai/dsh-web-frontend/dist')
   assert.equal(JSON.parse(readFileSync(join(web,'manifest.webmanifest'))).short_name, 'workthink')
   assert.match(readFileSync(join(web,'index.html'), 'utf8'), /<title>workthink<\/title>/)
+  assert.equal(readFileSync(join(web,'favicon.svg'), 'utf8'), mark)
+  assert.equal(readFileSync(join(web,'favicon-dark.svg'), 'utf8'), mark)
   for(const size of [192,512]) {
     const image=readFileSync(join(web,'icon-'+size+'.png'))
     assert.equal(image.readUInt32BE(16),size)
