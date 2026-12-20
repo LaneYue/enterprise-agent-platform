@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { request } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { parsePeople } from '../../apps/admin/src/accounts.mjs'
 import { csvRow,publicText,report } from '../../apps/admin/src/reports.mjs'
+import { startAdmin } from '../../apps/admin/src/server.mjs'
 import { token } from '../../apps/platform/src/shared.mjs'
 
 test('imports honor CSV quotes and record boundaries before validating names and duplicates',()=>{
@@ -47,4 +52,28 @@ test('invalid dates and malformed exact filters fail before touching the databas
   for(const item of [{from:'2027-02-29'},{to:'12/03/2026'},{to:'2026-12-02',from:'2026-12-03'},
     {page:0},{page:1.01},{type:'raw'},{login:'test\n'},{model:[]},{kind:'x'.repeat(129)}])
     await assert.rejects(report(null,{type:'audit',...item}),{status:400})
+})
+
+test('admin console serves the unified brand favicon SVG',async t=>{
+  const state=mkdtempSync(join(tmpdir(),'workthink-admin-test-'))
+  t.after(()=>rmSync(state,{recursive:true,force:true}))
+  const server=await startAdmin({state,stack:'test'},{},{})
+  t.after(()=>{ server.close(); server.closeAllConnections() })
+  const port=server.address().port
+  const get=path=>new Promise((resolve,reject)=>{
+    const req=request({host:'127.0.0.1',port,path,headers:{host:'admin-test.localhost:'+port}},res=>{
+      const chunks=[]
+      res.on('data',c=>chunks.push(c))
+      res.on('end',()=>resolve({status:res.statusCode,headers:res.headers,body:Buffer.concat(chunks).toString('utf8')}))
+    })
+    req.on('error',reject)
+    req.end()
+  })
+  const home=await get('/')
+  assert.equal(home.status,200)
+  assert.match(home.body,/type="image\/svg\+xml" href="\/favicon\.svg"/)
+  const icon=await get('/favicon.svg')
+  assert.equal(icon.status,200)
+  assert.match(icon.headers['content-type']??'',/^image\/svg\+xml\b/)
+  assert.equal(icon.body,readFileSync(new URL('../../dsh/branding/mark.svg',import.meta.url),'utf8'))
 })

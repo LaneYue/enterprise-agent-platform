@@ -260,15 +260,15 @@ export async function prepareBrand(modules, { check = false } = {}) {
       ...JSON.parse(data), name: 'workthink', short_name: 'workthink',
     }, null, 2) + '\n',
     [web + '/favicon.svg']: () => logo,
-    [web + '/favicon-dark.svg']: () => logo.toString('utf8').replace('#16191d', '#fafafa').replace('#fff"', '#16191d"'),
+    [web + '/favicon-dark.svg']: () => logo,
   }
   for (const [file, size] of [['apple-touch-icon.png', 180], ['icon-192.png', 192],
     ['icon-512.png', 512], ['icon-maskable-512.png', 512]]) {
     transforms[web + '/' + file] = () => file.startsWith('icon-maskable')
-      ? sharp(logo, { density: 1152 }).resize(384, 384)
-        .extend({ top: 64, bottom: 64, left: 64, right: 64, background: '#16191d' })
-        .flatten({ background: '#16191d' }).png().toBuffer()
-      : sharp(logo, { density: 1152 }).resize(size, size).png().toBuffer()
+      ? sharp(logo, { density: 288 }).resize(384, 384)
+        .extend({ top: 64, bottom: 64, left: 64, right: 64, background: '#ffffff' })
+        .flatten({ background: '#ffffff' }).png().toBuffer()
+      : sharp(logo, { density: 288 }).resize(size, size).png().toBuffer()
   }
 
   const manifest = join(modules, '.workthink-install.json')
