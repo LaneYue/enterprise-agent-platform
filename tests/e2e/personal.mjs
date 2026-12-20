@@ -58,12 +58,19 @@ async function scenario() {
   `)
   const baseURL = primary.up()
   const secondURL = other.up()
-  other.check('python', '-c', 'import pypdf, pdfplumber, fitz; assert pypdf.employee')
+  other.check('python', '-c', 'import pypdf, pdfplumber, pymupdf, pandas; assert pypdf.employee')
   primary.check('python','-c',`
 from io import BytesIO
 from subprocess import check_output
-import fitz, pdfplumber, pypdf, openpyxl, docx
-doc = fitz.open()
+import pymupdf, pdfplumber, pypdf, pandas, docx
+sheet = BytesIO()
+pandas.DataFrame({'amount':[12, 30]}).to_excel(sheet, index=False)
+assert pandas.read_excel(sheet)['amount'].sum() == 42
+report = docx.Document()
+report.add_paragraph('workthink 42')
+report.save('/tmp/test.docx')
+assert b'workthink 42' in check_output(['unzip', '-p', '/tmp/test.docx', 'word/document.xml'])
+doc = pymupdf.open()
 doc.new_page().insert_text((72, 72), 'workthink 42')
 pdf = doc.tobytes()
 assert len(pypdf.PdfReader(BytesIO(pdf)).pages) == 1

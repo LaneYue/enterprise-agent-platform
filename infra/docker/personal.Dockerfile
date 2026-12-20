@@ -17,13 +17,14 @@ RUN WORKTHINK_HOME=/tmp/workthink-build node dsh/scripts/setup.mjs
 FROM base AS personal
 LABEL io.workthink.live-models="1"
 RUN apt-get update && apt-get install -y --no-install-recommends git build-essential pkg-config \
-        file fontconfig fonts-noto-cjk fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea poppler-utils \
+        file unzip fontconfig fonts-noto-cjk fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea poppler-utils \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m pip install --no-cache-dir --disable-pip-version-check pipx==1.8.0
 RUN groupadd -g 1000 workthink && useradd -m -u 1000 -g workthink -s /bin/bash workthink
 COPY skills/common/requirements.txt /tmp/workthink-office-requirements.txt
 RUN --mount=type=cache,target=/root/.cache/pip python3 -m venv /opt/workthink/office-env \
-    && /opt/workthink/office-env/bin/python -m pip install --disable-pip-version-check --only-binary=:all: -r /tmp/workthink-office-requirements.txt \
+    && /opt/workthink/office-env/bin/python -m pip install --disable-pip-version-check --only-binary=:all: \
+        -r /tmp/workthink-office-requirements.txt pandas==2.3.3 \
     && ln -s /opt/workthink/skills/common/workthink_office /opt/workthink/office-env/lib/python3.12/site-packages/workthink_office
 RUN --mount=type=cache,target=/root/.cache/pip python3 -m pip install --disable-pip-version-check --only-binary=:all: \
         --target /opt/workthink/pdf-packages PyMuPDF==1.28.2 pdfplumber==0.11.11 pypdf==7.4.2

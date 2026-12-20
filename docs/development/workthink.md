@@ -102,7 +102,7 @@ docker compose -f infra/docker/compose.yaml port workthink 3080
 | `/home/workthink` | 每人独立的持久卷，包括 `.workthink` 中的会话和文件、`.venv` 中的 Python 依赖、`.local` 中的 CLI 和 npm 全局包。 |
 | [个人镜像](../../infra/docker/personal.Dockerfile) | 使用普通 Linux 用户。默认 `python` 与 `pip` 指向个人虚拟环境。可直接 `pipx install`、`npm install -g` 或为项目另建 `venv`。系统级库随镜像维护。 |
 
-新镜像提供 `file`、Fontconfig、中文及西文字体和 Poppler 命令。默认个人 Python 通过 `workthink-office.pth` 读取镜像中的 Office 处理库和 PyMuPDF、pdfplumber、pypdf。个人环境已安装的版本优先；新建项目虚拟环境按项目需要自行装包。启动时不联网装包，也不替换已有个人模块。
+新镜像提供 `file`、`unzip`、Fontconfig、中文及西文字体和 Poppler 命令。默认个人 Python 通过 `workthink-office.pth` 读取镜像中的 Office 处理库、pandas、PyMuPDF、pdfplumber 和 pypdf。个人环境已安装的版本优先。新建项目虚拟环境按项目需要自行装包。启动时不联网装包，也不替换已有个人模块。
 
 Linux 托管工作区的前台 Bash 命令返回非零退出码时，Agent 还会收到带调用标识和退出码的 `workthink-bash-exit` 提示。工具原始输出和 DSH 的执行状态保留。无匹配的检索也可能返回非零，应结合任务判断。管道只返回最终状态，需检查上游失败时使用 `set -o pipefail`。
 
