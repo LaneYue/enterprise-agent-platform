@@ -102,9 +102,13 @@ docker compose -f infra/docker/compose.yaml port workthink 3080
 | `/home/workthink` | 每人独立的持久卷，包括 `.workthink` 中的会话和文件、`.venv` 中的 Python 依赖、`.local` 中的 CLI 和 npm 全局包。 |
 | [个人镜像](../../infra/docker/personal.Dockerfile) | 使用普通 Linux 用户。默认 `python` 与 `pip` 指向个人虚拟环境。可直接 `pipx install`、`npm install -g` 或为项目另建 `venv`。系统级库随镜像维护。 |
 
-新镜像提供 `file`、`unzip`、Fontconfig、中文及西文字体和 Poppler 命令。缺少原字体时，宋体、楷体、仿宋等回退到 Noto Serif CJK SC，黑体、微软雅黑、等线等回退到 Noto Sans CJK SC。仍需在目标阅读器核对分页。
+个人镜像提供 `file`、`zip`、`unzip`、Fontconfig 和 Poppler 命令。内置 Noto CJK、文泉驿微米黑、文鼎楷体和明体、Liberation、Carlito、Caladea、DejaVu、Noto 和 OpenSymbol。原字体缺失时，Fontconfig 将宋体、楷体、仿宋等映射到 Noto Serif CJK SC，黑体、微软雅黑、等线等映射到 Noto Sans CJK SC，Aptos 和 Segoe UI 映射到 Carlito。替代字体可能改变字宽，特殊符号和分页仍需在目标阅读器核对。
+
+DSH 预览文档和导出 PDF 时通过 [Office Kit 个人预设](../../infra/docker/personal-presets.yml) 应用字体替代规则。独立调用 LibreOffice Kit 的 SDK 或命令行不会读取该预设。`fontFallbacks` 会整体替换上游配置，升级时须核对新版默认组，并在个人容器测试中检查 PDF 的实际字体。
 
 默认个人 Python 通过 `workthink-office.pth` 读取镜像中的 Office 处理库、pandas、PyMuPDF、pdfplumber 和 pypdf。个人环境已安装的版本优先。启动时不联网装包，也不覆盖已有的路径文件。旧卷中若缺少匹配的 `site-packages` 或该目录不可写，会跳过路径注入并继续启动，此时默认库可能不完整。
+
+默认 Python 可通过 pandas 配合 xlrd、pyxlsb 读取 `.xls` 和 `.xlsb` 工作簿。内置报表工具的输入格式不变。Matplotlib 使用 `sans-serif`（默认 DejaVu Sans），中文缺字时回退到文泉驿微米黑。员工可单独设置 `font.sans-serif` 更换首选字体，也可用 ReportLab 把图表写入 PDF。
 
 Linux 托管工作区的前台 Bash 命令返回非零退出码时，Agent 还会收到带调用标识和退出码的 `workthink-bash-exit` 提示。工具原始输出和 DSH 的执行状态保留。无匹配的检索也可能返回非零，应结合任务判断。管道只返回最终状态，需检查上游失败时使用 `set -o pipefail`。
 

@@ -1,7 +1,7 @@
 // This adapter is copied only into a disposable Docker Compose project.
 // The DSH Bash tool runs fixed, offline commands. No input becomes code.
 import { LlmAdapter } from '@deepseek-ai/dsh-llm'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 const script = fileURLToPath(new URL('./sales.py',import.meta.url))
@@ -26,7 +26,7 @@ function* call(tools,name,id,params) {
   yield { type:'finish', reason:{kind:'tool-calls'} }
 }
 
-export const inject = ['llm']
+export const inject = sales ? ['llm'] : ['llm', 'officeKit']
 export function apply(ctx) {
   ctx.llm.registerAdapter(['test-plan'], new class extends LlmAdapter {
     async listModels(provider) {
@@ -58,6 +58,14 @@ export function apply(ctx) {
       const report = messages.findLast(m => m.role === 'tool' && m.toolCallId === 'pilot_report')
       const match = result?.content.map(b=>b.text).join('\n').match(sales ? /NET_TOTAL=(-?\d+)/ : /WT_TOTAL=(\d+)/)
       const ok = result && !result.isError && match && !report?.isError
+      if (!purpose && !sales && ok) {
+        // Exercise the running DSH provider with the image's effective font settings.
+        const { pdf } = await ctx.officeKit.convert({
+          extension:'docx', priority:'foreground',
+          source:{ key:'/tmp/test.docx', version:'1', read:async () => ({bytes:readFileSync('/tmp/test.docx'), version:'1'}) },
+        })
+        writeFileSync('/tmp/test.pdf', pdf)
+      }
       if (!purpose && sales && ok && !report) {
         return yield* call(tools,'present','pilot_report',{files:[{path:'pilot-a-summary.csv',description:'数量汇总'}]})
       }
