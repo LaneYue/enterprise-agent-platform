@@ -348,6 +348,32 @@ window.__ModuleLoader__.load({
           [data-workthink-mark] {
             display: block; flex-shrink: 0;
           }
+          [data-chat-running] [data-workthink-running-mark] {
+            width: calc(16px + var(--dsh-content-font-delta, 0px));
+            height: calc(16px + var(--dsh-content-font-delta, 0px));
+            contain: none; overflow: visible;
+          }
+          [data-workthink-running-mark] svg { display: block; overflow: visible; }
+          @keyframes workthink-crown-wag {
+            0%, 100% { transform: rotate(0deg) translateY(0); }
+            35% { transform: rotate(-7deg) translateY(-3px); }
+            70% { transform: rotate(4deg) translateY(1px); }
+          }
+          @keyframes workthink-arc-rock {
+            0%, 100% { transform: rotate(0deg); }
+            35% { transform: rotate(2deg); }
+            70% { transform: rotate(-1.5deg); }
+          }
+          @media (prefers-reduced-motion: no-preference) {
+            [data-chat-running]:not([data-holding]) [data-workthink-crown] {
+              transform-box: fill-box; transform-origin: 48% 82%;
+              animation: workthink-crown-wag 1.7s ease-in-out infinite;
+            }
+            [data-chat-running]:not([data-holding]) [data-workthink-arc] {
+              transform-box: fill-box; transform-origin: 50% 60%;
+              animation: workthink-arc-rock 1.7s ease-in-out infinite;
+            }
+          }
           [data-workthink-name] {
             display: inline-block; font: 650 19px/24px "Segoe UI", system-ui, sans-serif;
             letter-spacing: -.04em; white-space: nowrap;

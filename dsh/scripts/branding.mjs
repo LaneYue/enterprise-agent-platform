@@ -215,6 +215,25 @@ function heroCopy(js) {
   return js
 }
 
+function runningStatus(js, logo) {
+  for (const [from, to] of [
+    ['深度求索中', '正在处理中'],
+    ['深度求索中，用时 {duration} ···', '正在处理中，用时 {duration} ···'],
+    ['Deep diving', 'Working'],
+    ['Deep diving for {duration} ···', 'Working for {duration} ···'],
+  ]) js = replaceOnce(js, '\x60' + from + '\x60', '\x60' + to + '\x60')
+  const paths = [...logo.toString('utf8').matchAll(/<path d="([^"]+)" fill="(#[0-9a-f]{6})"\/>/g)]
+  if (paths.length !== 2 || paths.some(([, d]) => /[\x60\\]|\$\{/.test(d))) {
+    throw new Error('品牌矢量图标结构无效。')
+  }
+  const [[, crownD, crownFill], [, arcD, arcFill]] = paths
+  const whale = 'function RunningWhaleTail(){return(0,react_jsx_runtime.jsxs)(\x60span\x60,{className:ChatView_module_css_default.runningIcon,"aria-hidden":\x60true\x60,children:[(0,react_jsx_runtime.jsx)(\x60span\x60,{className:ChatView_module_css_default.runningWhaleAnimated}),(0,react_jsx_runtime.jsx)(\x60svg\x60,{className:ChatView_module_css_default.runningWhaleStill,width:\x60100%\x60,height:\x60100%\x60,viewBox:\x600 0 16 16\x60,fill:\x60none\x60,children:(0,react_jsx_runtime.jsx)(\x60path\x60,{d:REST_PATH,stroke:\x60currentColor\x60,strokeWidth:1})})]})}'
+  const mark = 'function RunningWhaleTail(){return(0,react_jsx_runtime.jsx)(\x60span\x60,{className:ChatView_module_css_default.runningIcon,"data-workthink-running-mark":\x60\x60,"aria-hidden":\x60true\x60,children:(0,react_jsx_runtime.jsxs)(\x60svg\x60,{width:\x60100%\x60,height:\x60100%\x60,viewBox:\x600 0 192 192\x60,fill:\x60none\x60,children:[(0,react_jsx_runtime.jsx)(\x60path\x60,{"data-workthink-crown":\x60\x60,d:\x60' +
+    crownD + '\x60,fill:\x60' + crownFill + '\x60}),(0,react_jsx_runtime.jsx)(\x60path\x60,{"data-workthink-arc":\x60\x60,d:\x60' +
+    arcD + '\x60,fill:\x60' + arcFill + '\x60})]})})}'
+  return replaceOnce(js, whale, mark)
+}
+
 // This build still advertises an older release in the one-time notice.
 // Retain the preview warning and credit. Provider and account names stay intact.
 function welcomeCopy(js) {
@@ -245,6 +264,7 @@ export async function prepareBrand(modules, { check = false } = {}) {
     '@deepseek-ai/dsh-client-ui-layout/lib/client.js': js =>
       replaceOnce(js, 'const productTitle=\x60DeepSeek Harness\x60', 'const productTitle=\x60workthink\x60'),
     '@deepseek-ai/dsh-client-ui-conversation/lib/client.js': heroCopy,
+    '@deepseek-ai/dsh-client-ui-chat/lib/client.js': js => runningStatus(js, logo),
     '@deepseek-ai/dsh-client-ui-settings-models/lib/client.js': welcomeCopy,
     '@deepseek-ai/dsh-config-editor/lib/index.js': configEditor,
     '@deepseek-ai/dsh-compaction-basic/lib/index.js': js => managedCompaction(js, replaceOnce),
