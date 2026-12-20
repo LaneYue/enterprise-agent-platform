@@ -8,6 +8,7 @@ import { digest, event, lockLogin, token, transaction, validAccount, validLogin,
 import { RuntimeHost } from './docker.mjs'
 import { keepBeforeBuild } from './image-history.mjs'
 import { withDeploymentLock } from './deployment-lock.mjs'
+import { reachable, repairColdGateway } from './maintenance.mjs'
 import { configureModel, restartConfiguredWorkspace } from './model-access.mjs'
 import { relayLive } from './model-relay.mjs'
 import { issueAdminFile } from '../../admin/src/operations.mjs'
@@ -79,7 +80,12 @@ async function startDeployment(cfg, rebuild) {
     await compose(cfg, [...start,'gateway'], {timeout:130000})
     // A healthy process inside Docker does not by itself prove that the
     // loopback listener still reaches the control interface after a restart.
-    await waitForEntry(cfg)
+    if (!await waitForEntry(cfg)) {
+      const id = await compose(cfg,['ps','-q','gateway'])
+      const repaired = await transaction(pool, db=>repairColdGateway(cfg,db,id))
+      if (!repaired || !await waitForEntry(cfg))
+        throw new Error('容器已启动，但本机无法连接平台入口。请检查网关网络与端口绑定。')
+    }
     await launchScheduler(cfg,pool)
     console.log('workthink 平台入口', cfg.origin)
   } finally {release?.();await pool.end()}
@@ -88,13 +94,10 @@ async function startDeployment(cfg, rebuild) {
 async function waitForEntry(cfg) {
   const end = Date.now()+15000
   while (Date.now()<end) {
-    try {
-      const response = await fetch((cfg.localOrigin ?? cfg.origin)+'/healthz',{redirect:'error',signal:AbortSignal.timeout(2000)})
-      if (response.ok && (await response.json()).ok === true) return
-    } catch { /* The port forwarding rule may still be pending. */ }
+    if (await reachable(cfg)) return true
     await delay(400)
   }
-  throw new Error('容器已启动，但本机无法连接平台入口。请检查网关网络与端口绑定。')
+  return false
 }
 
 export async function invite(pool, login, previous) {

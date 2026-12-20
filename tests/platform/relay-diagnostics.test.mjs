@@ -190,6 +190,25 @@ test('invalid usage before a forwarded terminal cannot turn a normal close into 
   }
 })
 
+test('the caller receives tool arguments while the upstream is still open',{timeout:5000},async t=>{
+  const tool=fn=>frame({choices:[{delta:{tool_calls:[{index:0,function:fn}]}}]})
+  // The last letter of lookup is also the first letter of the protected key.
+  const {diag,status}=await exercise(t,res=>res.write(tool({name:'lookup'})+tool({arguments:'{'})),{disconnect:'before_terminal'})
+  assert.equal(status,200)
+  assert.equal(diag.clientClose,'before_terminal')
+  assert(!diag.terminal)
+})
+
+test('long tool arguments keep the terminal and usage visible after forwarding',async t=>{
+  const tool=fn=>frame({choices:[{delta:{tool_calls:[{index:0,function:fn}]}}]})
+  const stream=tool({name:'lookup'})+tool({arguments:'abcdef'.repeat(50)}).repeat(6000)+usage+done
+  const {diag,text}=await exercise(t,res=>res.end(stream))
+  assert(text===stream)
+  assert.equal(diag.result,'complete')
+  assert.equal(diag.usage,'reported')
+  assert(diag.terminal)
+})
+
 test('usage missing after a valid terminal is separate from transport failure',async t=>{
   const {diag,text}=await exercise(t,res=>res.end(data+done))
   assert.equal(text,data+done)

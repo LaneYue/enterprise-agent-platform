@@ -2,9 +2,11 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { writeFile,readFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
-import { token } from '../../apps/platform/src/shared.mjs'
-import { database,docker } from '../../apps/scheduler/src/deployment.mjs'
-import { inspect } from '../../apps/scheduler/src/docker.mjs'
+import { token,transaction } from '../../apps/platform/src/shared.mjs'
+import { compose,database,docker } from '../../apps/scheduler/src/deployment.mjs'
+import { inspect,resources } from '../../apps/scheduler/src/docker.mjs'
+import { stopStack } from '../../apps/scheduler/src/cli.mjs'
+import { reachable,repairColdGateway } from '../../apps/scheduler/src/maintenance.mjs'
 import { configureModel,restartConfiguredWorkspace } from '../../apps/scheduler/src/model-access.mjs'
 import { replacePersonalModels } from '../../apps/scheduler/src/personal-models.mjs'
 import { grantFile,relayLive } from '../../apps/scheduler/src/model-relay.mjs'
@@ -77,6 +79,17 @@ await withLab(async lab=>{
       const fresh=(await db.query('SELECT state,generation FROM workspaces WHERE id=$1',[previous.id])).rows[0]
       assert.deepEqual(fresh,{state:'ready',generation:previous.generation+1})
       console.log('Reused ID retained its running generation on stale and busy requests. Idle restart claimed exactly one generation.')
+      const gateway=await compose(cfg,['ps','-q','gateway'])
+      const repair=()=>transaction(db,conn=>repairColdGateway(cfg,conn,gateway))
+      assert.equal(await repair(),false)
+      await stopStack(cfg,db)
+      const {network}=resources(cfg.project,previous,cfg.relayBridge)
+      await docker(['network','connect',network,gateway])
+      assert.equal(await repair(),true)
+      await until(()=>reachable(cfg),'Gateway did not recover on loopback')
+      assert.equal((await inspect('container',gateway)).NetworkSettings.Networks[network],undefined)
+      assert.equal(await repair(),false)
+      console.log('Cold gateway dropped its idle interface once and recovered on loopback')
     } finally {await db.end()}
   } finally {await browser.close()}
 })

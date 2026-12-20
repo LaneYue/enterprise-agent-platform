@@ -25,6 +25,8 @@ export function apply(ctx) {
       const doc=home?'.wt-qa-config':'/home/workthink/report.txt'
       const other={path:'data.csv',description:'表格'}
       if(!purpose){
+        if(!result('probe'))return yield* call('probe','bash',{
+          command:'printf QA_PROBE && (exit 7)',description:'检查命令退出状态'})
         if(!result('make'))return yield* call('make','bash',{
           command:'printf 123 > data.csv && printf TEST42 > "$HOME/report.txt"'+
             (home?' && printf SYNTHETIC > .wt-qa-config':''),description:'生成合成成果'})
@@ -35,7 +37,11 @@ export function apply(ctx) {
           if(!result('good'))return yield* call('good','present',{files:[other,{path:'成果/report.txt'}]})
         }
       }
-      const text=purpose?'合成交付':!guided?'缺少全局路径提示':
+      const notices=messages.filter(m=>m.source?.kind==='workthink-bash-exit')
+      const checked=notices.length===1&&notices[0].source.callId==='probe'&&notices[0].source.exitCode===7&&
+        notices[0].content.some(b=>b.text?.includes('「probe」'))&&
+        !result('probe')?.isError&&result('probe')?.content.some(b=>b.text?.includes('QA_PROBE'))
+      const text=purpose?'合成交付':!guided?'缺少全局路径提示':!checked?'命令退出状态异常':
         !result('bad')?.isError?'未拦截错误路径':!result('good')||result('good').isError?'未成功重试':'两份成果已重新提交'
       yield {type:'block-start',index:0,blockType:'text'}
       yield {type:'text-delta',index:0,text}

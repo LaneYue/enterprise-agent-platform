@@ -1,7 +1,9 @@
 // Managed personal containers only. The prompt and present guard use the same
 // session root as the archive. Temporary files and shell commands are unaffected.
+import { hash } from 'node:crypto'
 import { accessSync, constants, lstatSync, realpathSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { maxFileBytes, prepareBatch } from './outbox.js'
 
 export { maxFileBytes }
@@ -32,9 +34,13 @@ export function isAllowedSessionDirectory(env,cwd) {
 export function deliveryGuide(cwd) {
   return [
     'workthink 文件交付规则：当前会话工作目录为 '+JSON.stringify(cwd)+'。',
+    '以本次指定的材料和版本为准。除非员工指定，勿用其他任务的脚本、数据或旧稿代替本次处理。续做前核对中间稿的来源和版本。',
+    '执行前确认工作目录。Bash 管道用 set -o pipefail 检查上游失败，核对退出状态后再使用结果。',
+    '处理 Excel 先核对工作表和表头，按范围集中读取并复用。修改 Word XML 时从 docx.oxml 导入 OxmlElement，从 docx.oxml.ns 导入 qn，保留模板样式。',
+    '转换或预览文档可加载 office，按需调用 document_convert 或 document_render。读取 PDF 可用 pypdf、PyMuPDF 或 pdfplumber。',
     '临时计算可用其他目录。最终交付文件必须在当前会话工作目录内，建议放入相对路径“成果/本次任务/”。',
     '若你生成的成果在工作目录外，请先将它复制到工作目录内的新文件，保留原件，勿覆盖已有文件。不要复制或交付个人配置、凭据、主目录顶层的隐藏文件及隐藏目录内的文件。默认工作区内的成果可以正常交付。',
-    '请核对内容，确认每份均为可读的普通文件，单份不超过 64 MiB，不用符号链接或硬链接。',
+    '交付前重开本次生成的最终文件，依据源材料独立复核关键数据、缺项和版式。确认每份均为可读的普通文件，单份不超过 64 MiB，不用符号链接或硬链接。',
     '用 present 一次提交本批成果的相对路径。失败时按反馈修正并重试整批，不要让员工搬运文件或在失败时声称已交付。',
     '中断后续做时，先核对已有文件、工具结果和交付记录，再从未完成处继续。已成功提交的批次由平台自动重试归档，不重复提交或执行已完成的操作。'
   ].join('\n')
@@ -81,6 +87,23 @@ export function registerDelivery(ctx,env=process.env) {
   // The native tool has resolved its paths, but DSH has not yet emitted
   // tools/result. An error here prevents a success card and reaches the model.
   ctx.on('tools/post-execute',async(exec,result,next)=>{
+    // DSH treats a completed process as a successful tool dispatch. Preserve that contract and its output.
+    if(exec.name==='bash' && exec.agent && !exec.parent && !exec.host && !result.isError) {
+      const decision=await next()
+      const value=result.value
+      if(decision.kind!=='accept'||Object.hasOwn(decision,'value')||exec.signal?.aborted||
+          value?.kind!=='foreground'||!Number.isInteger(value.exitCode)||value.exitCode===0||
+          value.aborted||value.stopped!==undefined||value.timedOut||value.signal||
+          value.sandbox?.denied||value.sandbox?.runnerFailed) return decision
+      // Provider IDs are opaque. Never interpolate arbitrary upstream text into the notice.
+      const label=/^[\w.-]{1,128}$/.test(exec.callId)?exec.callId:'sha256-'+hash('sha256',exec.callId).slice(0,16)
+      const summary='命令退出码为 '+value.exitCode
+      const notice=createUserMessage({
+        source:{kind:'workthink-bash-exit',form:'notice',summary,callId:exec.callId,exitCode:value.exitCode},
+        content:[{type:'text',text:'Bash 调用「'+label+'」的'+summary+'。请判断是否符合预期。若命令失败，先查明原因并核验修复结果，勿沿用旧文件。'}]
+      })
+      return {...decision,additionalContexts:[...decision.additionalContexts??[],notice]}
+    }
     if(exec.name!=='present'||result.isError||!exec.agent) return next()
     const decision=await next()
     if(decision.kind!=='accept') return decision
