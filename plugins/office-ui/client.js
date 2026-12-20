@@ -28,7 +28,7 @@ window.__ModuleLoader__.load({
       }))
     }
     function Name() {
-      return h('span', { 'data-workthink-name': '' }, 'workthink')
+      return h('span', { 'data-workthink-name': '' }, 'WorkThink')
     }
     function Download({actionUrl}) {
       const [label,setLabel]=require('react').useState('下载')
