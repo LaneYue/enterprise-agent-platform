@@ -124,7 +124,7 @@ test('access requires both durable session ownership and the provisioned workspa
   assert.throws(() => workspace(ctx, user, 'mine'), code(403))
 })
 
-test('managed editing follows the current workspace and limits native editing to DOCX and XLSX', async t => {
+test('managed editing follows the current workspace and limits native editing to DOCX, XLSX and PPTX', async t => {
   const { ctx, user, home, session, policy } = await fixture(t)
   const config = join(home, '.workthink')
   t.mock.property(process, 'env', { ...process.env, WORKTHINK_MANAGED: '1', WORKTHINK_CONNECTOR_OWNER: user.username,
@@ -145,12 +145,14 @@ test('managed editing follows the current workspace and limits native editing to
   assert.equal(current(), project)
   assert.equal(officePath(project, 'report.DOCX').format, 'docx')
   assert.equal(officePath(project, 'report.XLSX').format, 'xlsx')
-  for (const ext of ['xls', 'xlsm', 'pptx']) assert.throws(() => officePath(project, 'report.' + ext), code(415))
+  assert.equal(officePath(project, 'report.PPTX').format, 'pptx')
+  for (const ext of ['xls', 'xlsm', 'ppt', 'pptm']) assert.throws(() => officePath(project, 'report.' + ext), code(415))
   policy.workspaceRoot = home
   assert.equal(current(), home)
   assert.throws(() => officePath(home, join(user.personalRoot, 'private.docx')), code(403))
   assert.throws(() => officePath(home, '.ssh/private.docx'), code(403))
   assert.throws(() => officePath(home, '.ssh/private.xlsx'), code(403))
+  assert.throws(() => officePath(home, '.ssh/private.pptx'), code(403))
   process.env.WORKTHINK_CONNECTOR_OWNER = 'other'
   assert.throws(current, code(403))
 })

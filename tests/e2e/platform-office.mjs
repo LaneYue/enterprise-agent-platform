@@ -3,13 +3,14 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { fixture, docText, pythonFixture } from './fixtures.mjs'
-import { workbook, xml } from '../office/fixtures.mjs'
+import { slides, workbook, xml } from '../office/fixtures.mjs'
 import { docker } from '../../apps/scheduler/src/deployment.mjs'
 import { onlyRuntime } from '../../apps/scheduler/src/idle.mjs'
 import { until } from './platform-lab.mjs'
 
 const doc = 'pilot-a-sales.docx'
 const sheet = 'pilot-a-totals.xlsx'
+const deck = 'pilot-a-report.pptx'
 const workspace = '/home/workthink/.workthink/workspaces/default-workspace/'
 const run = (id,...args) => docker(['exec',id,...args])
 const native = process.env.WORKTHINK_OFFICE_EDITOR !== 'superdoc'
@@ -22,6 +23,7 @@ export async function prepareOffice(id) {
     "const path = join(options.home,'workspaces','default-workspace')",
     "writeFileSync(join(path,'" + doc + "'),Buffer.from('" + Buffer.from(fixture()).toString('base64') + "','base64'))",
     "writeFileSync(join(path,'" + sheet + "'),Buffer.from('" + Buffer.from(book).toString('base64') + "','base64'))",
+    "writeFileSync(join(path,'" + deck + "'),Buffer.from('" + Buffer.from(slides()).toString('base64') + "','base64'))",
   ].join('\n')
   await docker(['exec','-i',id,'/usr/local/bin/node','--input-type=module'],{input})
 }
@@ -123,6 +125,65 @@ async function editWorkbook(page,id,openFile,screenshot) {
   console.log('XLSX cell, formula, cached total, headers and reopen passed')
 }
 
+async function editSlides(page,id,openFile,screenshot) {
+  const editor=page.locator('.wo-editor[data-format="pptx"]:visible')
+  const picker=editor.getByLabel('幻灯片',{exact:true})
+  const paper=editor.locator('.wo-paper[data-rendered="true"]')
+  async function selectTitle() {
+    const box=await paper.boundingBox()
+    await paper.dblclick({position:{x:box.width*.112,y:box.height*.18}})
+    await page.keyboard.press('Home')
+    const selected=page.waitForResponse(r=>r.url().endsWith('/office/edit') &&
+      r.request().postDataJSON().event?.key==='End')
+    await page.keyboard.press('Shift+End')
+    const response=await selected
+    const {id,sessionId}=response.request().postDataJSON()
+    return page.evaluate(async data=>{
+      const r=await fetch('/workthink/office/edit',{method:'POST',body:JSON.stringify(data),
+        headers:{'Content-Type':'application/json','X-Workthink-Office':'1'}})
+      if (!r.ok) throw Error('Cannot read slide title: '+r.status)
+      return (await r.json()).text.trim()
+    },{id,sessionId,action:'selection'})
+  }
+  async function switchTo(part) {
+    const response=page.waitForResponse(r=>r.url().endsWith('/office/edit') &&
+      r.request().postDataJSON().event?.op==='part')
+    await picker.selectOption(String(part))
+    const state=await (await response).json()
+    assert.equal(state.part,part)
+    await paper.locator('canvas[data-frame="'+state.frame+'"]').waitFor()
+    return state
+  }
+  const original=await savedDoc(id,deck)
+  await openFile(deck)
+  await paper.waitFor()
+  assert.equal(await picker.inputValue(),'0')
+  assert.equal(await picker.locator('option').count(),2)
+  assert.equal((await switchTo(1)).dirty,false)
+  assert.equal(await selectTitle(),'下月工作安排')
+  await page.keyboard.insertText('下月重点项目')
+  const save=editor.getByRole('button',{name:'保存',exact:true})
+  await save.waitFor()
+  assert((await switchTo(0)).dirty)
+  assert((await switchTo(1)).dirty)
+  assert.deepEqual(await savedDoc(id,deck),original)
+  await save.click()
+  await editor.getByText('已保存',{exact:true}).waitFor()
+  const bytes=await savedDoc(id,deck)
+  assert.match(xml(bytes,'ppt/slides/slide1.xml'),/月度经营简报/)
+  const second=xml(bytes,'ppt/slides/slide2.xml')
+  assert.match(second,/下月重点项目/)
+  assert.doesNotMatch(second,/下月工作安排/)
+  await closeOffice(page,id,deck)
+  await openFile(deck)
+  await paper.waitFor()
+  assert.equal((await switchTo(1)).dirty,false)
+  await screenshot(page,'pptx-reopened')
+  assert.equal(await selectTitle(),'下月重点项目')
+  await closeOffice(page,id,deck)
+  console.log('PPTX slide switching, unsaved text, save and reopen passed')
+}
+
 export async function exerciseOffice(a, b, id, other, screenshot) {
   const {page} = a
   await page.getByRole('button',{name:'选择工作区',exact:true}).filter({hasText:'默认工作区'}).waitFor()
@@ -148,7 +209,10 @@ export async function exerciseOffice(a, b, id, other, screenshot) {
       if (await files.isVisible()) await files.click()
       await item.click()
     }
-    if (native) await editWorkbook(page,id,openFile,screenshot)
+    if (native) {
+      await editWorkbook(page,id,openFile,screenshot)
+      await editSlides(page,id,openFile,screenshot)
+    }
     const superdoc=page.getByRole('textbox',{name:/SuperDoc body/})
     const editor=native ? page.locator('.wo-paper[data-rendered="true"]:visible') : superdoc
     const [frame]=await Promise.all([
