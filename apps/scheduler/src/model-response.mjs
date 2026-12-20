@@ -1,3 +1,5 @@
+import { deflateRawSync, inflateRawSync } from 'node:zlib'
+
 // Keep complete JSON or SSE frames until they have passed validation.
 // Some compatible services send error details in an HTTP 200 response.
 // Never forward those details or let a split credential escape in chunks.
@@ -91,7 +93,7 @@ function deltaGuard(key) {
   }
 }
 
-function frame(raw,state) {
+function* frame(raw,state) {
   const data=[]
   let event=''
   for(const line of raw.split(/\r\n?|\n/)){
@@ -120,18 +122,32 @@ function frame(raw,state) {
   let hold=false
   if(message)for(const check of state.checks)if(check(message))hold=true
   if(hold&&!state.complete) {
+    // A suspended tool name (e.g. the h in bash) can hold thousands of
+    // repetitive argument frames. Bound both stored and expanded bytes.
+    state.expanded+=result.length
+    if(state.expanded>16777216)invalid('held_limit')
     state.heldBytes+=result.length
-    if(state.heldBytes>2097152)invalid('held_limit')
     state.held.push(result)
+    if(state.heldBytes>=256*1024) {
+      const block=deflateRawSync(Buffer.concat(state.held),{level:1})
+      state.blocks.push(block)
+      state.packed+=block.length
+      state.held=[]
+      state.heldBytes=0
+    }
+    if(state.packed+state.heldBytes>2097152)invalid('held_limit')
     return
   }
-  const safe=state.held.length?Buffer.concat([...state.held,result]):result
-  if(state.held.length){
+  if(state.expanded){
+    for(const block of state.blocks)yield inflateRawSync(block)
+    if(state.held.length)yield Buffer.concat(state.held)
+    state.blocks=[]
+    state.packed=state.expanded=0
     state.held=[]
     state.heldBytes=0
   }
-  if(state.complete)state.trace?.markTerminal(safe)
-  return safe
+  if(state.complete)state.trace?.markTerminal(result)
+  yield result
 }
 
 export async function* checkedReply(body,streaming,credentials,protocol='openai-completions',trace) {
@@ -148,7 +164,7 @@ export async function* checkedReply(body,streaming,credentials,protocol='openai-
 async function* decodeReply(body,streaming,credentials,protocol,trace) {
   const decoder=new TextDecoder('utf-8',{fatal:true})
   let pending=''
-  const state={trace,complete:false,protocol,...responseChecks(credentials),held:[],heldBytes:0}
+  const state={trace,complete:false,protocol,...responseChecks(credentials),held:[],heldBytes:0,blocks:[],packed:0,expanded:0}
   for await(const part of body) {
     trace?.packet(part.byteLength)
     pending+=decoder.decode(part,{stream:true})
@@ -157,8 +173,7 @@ async function* decodeReply(body,streaming,credentials,protocol,trace) {
       pending=frames.pop()
       for(const raw of frames){
         if(raw.length>2097152)invalid('frame_limit')
-        const safe=frame(raw,state)
-        if(safe)yield safe
+        yield* frame(raw,state)
       }
     }
     if(pending.length>(streaming?2097152:16777216))invalid('frame_limit')
@@ -173,10 +188,7 @@ async function* decodeReply(body,streaming,credentials,protocol,trace) {
     yield safe
     return
   }
-  if(pending.trim()){
-    const safe=frame(pending,state)
-    if(safe)yield safe
-  }
+  if(pending.trim())yield* frame(pending,state)
   // A clean HTTP EOF can still be a truncated model turn. Do not close the
   // downstream response successfully on incomplete tool arguments or text.
   // A real length/max_tokens stop with a terminator is left to native DSH.

@@ -126,6 +126,8 @@ Get-Content -LiteralPath '.local/platform/dev/relay-diagnostics.ndjson' -Tail 20
 | `usage_missing`、`usage_invalid` | 用量缺失或格式错误。即使传输完整也可能出现，不据此推定断流。 |
 | `output_limit`、`complete` | 正常触及输出上限或完成。用 `stop` 核对原因，`usage` 和 `settled` 分别表示用量可用性与结算操作状态。 |
 
+出现 `held_limit` 时，中继正等待后续内容来排除跨帧凭据回显。例如工具名称末尾的字符与受保护地址的开头相同，后续大量参数属于另一个字段，无法立即解除暂存。已校验的连续帧分块压缩，仅在内存中暂存，按原顺序释放。每次暂存的压缩块与未压缩尾部合计上限为 2 MiB，展开后累计上限为 16 MiB。超限仍拒绝转发。可用 `node --test tests/platform/providers.test.mjs tests/platform/relay-diagnostics.test.mjs` 验证长参数、跨帧保护、结束标记及用量。
+
 单测使用合成长输出，无需真实账号与供应商。运行 `node --test tests/platform/relay-diagnostics.test.mjs`。需要复现约 25 秒后上游断开时，在该测试进程设置 `WORKTHINK_SLOW_STREAM=1`。使用 `npm run test:platform:providers` 在临时部署核对原生 DSH、两种协议、脱敏和台账关联。人工注入的故障不能替代真实上游的历史证据。
 
 要复现员工端连续断流，运行 `node tests/e2e/platform-stream-break.mjs`。需要 Docker 和 Chrome，使用临时工作区与本机模拟供应商。测试从原生界面发一条消息，模拟上游对每次正文请求返回 HTTP 200 并发送 240 个文本片段，然后断开。核对原生首次请求与 5 次重试、最终报错和 6 条不完整的用量记录，逐条关联中继日志。默认加快模拟输出，设置 `WORKTHINK_SLOW_STREAM=1` 可按约 25 秒一次复现。此开关只控制模拟端发送间隔。
