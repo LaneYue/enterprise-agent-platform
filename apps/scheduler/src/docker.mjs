@@ -66,6 +66,7 @@ export function createArgs(spec, image, relayBridge) {
     '--security-opt', 'no-new-privileges:true', '--memory', '2g', '--cpus', '2', '--pids-limit', '512',
     '--tmpfs', '/tmp:mode=1777', '--tmpfs', '/var/tmp:mode=1777',
     '-e', 'NARB_DISABLE_NATIVE_CACHE=1', '-e', 'WORKTHINK_MANAGED=1',
+    '-e', 'WORKTHINK_OFFICE_EDITOR=' + (process.env.WORKTHINK_OFFICE_EDITOR === 'superdoc' ? 'superdoc' : 'native'),
     '--mount', 'type=volume,source=' + spec.volume + ',target=/home/workthink',
     image]
 }

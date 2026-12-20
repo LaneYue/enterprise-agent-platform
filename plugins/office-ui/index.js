@@ -52,10 +52,9 @@ export async function explainModelError({provider,failure,signal},next) {
   }
 }
 
-// Keep the standard SuperDoc profile, including Linux containers, free of
-// native editor routes and model tools. Only an explicit pilot opts in.
 export function apply(ctx) {
-  if (process.platform === 'linux' && process.env.WORKTHINK_MANAGED === '1') {
+  const managed = process.platform === 'linux' && process.env.WORKTHINK_MANAGED === '1'
+  if (managed) {
     ctx.inject(['systemPrompt','workingDirectory','tools'],async fork=>{
       const { registerDelivery }=await import('./delivery.js')
       registerDelivery(fork)
@@ -108,8 +107,12 @@ export function apply(ctx) {
   if (process.env.WORKTHINK_OFFICE_EDITOR !== 'native') return
   ctx.inject(['webServer', 'workthinkOfficeLogin', 'dshLoginOwnership', 'sessions',
     'officeKit', 'sandboxPolicy', 'agents', 'tools'], async fork => {
-    const runtime = await fork.officeKit.discoverRuntime()
-    if (!runtime?.nativePreview) {
+    const runtime = await fork.officeKit.discoverRuntime().catch(() => undefined)
+    // The pinned Linux editor patch supports only the managed DOCX raster viewer.
+    const supported = managed
+      ? process.arch === 'x64' && runtime?.version === '0.2.5' && runtime.backend === 'native'
+      : runtime?.nativePreview
+    if (!supported) {
       fork.logger.warn('当前主机不支持 Office 原生编辑，继续使用原有侧栏。')
       return
     }

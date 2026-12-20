@@ -4,8 +4,8 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { createArgs, createPersonal, resources, requireLabels, verifyContainer } from '../../apps/scheduler/src/docker.mjs'
 import { deployment } from '../../apps/scheduler/src/deployment.mjs'
-import { allowedPath, forwardedHeaders, Gateway, target } from '../../apps/platform/src/gateway.mjs'
-import { parseURL } from '../../apps/platform/src/server.mjs'
+import { allowedPath, forwardedHeaders, Gateway, responseHeaders, target } from '../../apps/platform/src/gateway.mjs'
+import { lanRoute, parseURL } from '../../apps/platform/src/server.mjs'
 
 const row = {id:randomUUID(),owner_id:randomUUID(),volume_id:randomUUID()}
 const spec = resources('wt-dev',row)
@@ -35,6 +35,14 @@ test('Linux relay bridge configuration survives host restarts and rejects drift'
       '172.17.0.1')
     assert.throws(()=>deployment({...env,WORKTHINK_RELAY_BRIDGE:'172.17.0.2'}),/与部署记录不符/)
   } finally {rmSync(created.state,{recursive:true,force:true})}
+})
+
+test('the managed editor defaults to native DOCX and can fall back to SuperDoc',t=>{
+  t.mock.property(process,'env',{...process.env})
+  delete process.env.WORKTHINK_OFFICE_EDITOR
+  assert(createArgs(spec,image).includes('WORKTHINK_OFFICE_EDITOR=native'))
+  process.env.WORKTHINK_OFFICE_EDITOR='superdoc'
+  assert(createArgs(spec,image).includes('WORKTHINK_OFFICE_EDITOR=superdoc'))
 })
 
 test('the employee launch template never publishes a port or mounts a host path',()=>{
@@ -133,6 +141,33 @@ test('gateway admits native RPC and sidebar paths without exposing internal acco
   assert(allowed('/sidebar/ws/changes',true))
   assert(!allowed('/api/session/list',true))
   assert(!allowed('/api/auth/me',true))
+})
+
+test('LAN workspaces expose only the native editor and its three assets',()=>{
+  const host='192.168.10.20:3090'
+  for (const asset of ['edit','view.js','surface.js','office.css']) {
+    const route='/workthink/office/'+asset
+    const req={headers:{host},url:'/w-'+row.id+route}
+    assert.deepEqual(lanRoute(req,host),{workspace:row.id})
+    assert.equal(req.url,route)
+    assert(allowedPath(parseURL(req.url)))
+    assert(!allowedPath(parseURL(req.url),true))
+  }
+  for (const path of ['/workthink-office/edit','/workthink/office/engine.js','/workthink/office/edit/',
+    '/workthink/office/edit%2Fother','/workthink%2foffice/edit']) assert(!allowedPath(parseURL(path)))
+})
+
+test('only rendered DOCX tiles carry the frame and position through the gateway',()=>{
+  const path='/workthink/office/edit'
+  const input={'content-type':'image/png','x-office-frame':'12','x-office-top':'30',
+    'x-office-grid':'unused','set-cookie':'private'}
+  const tile=responseHeaders(input,path)
+  assert.equal(tile['x-office-top'],'30')
+  assert.equal(tile['x-office-frame'],'12')
+  assert(!tile['set-cookie'] && !tile['x-office-grid'])
+  assert(!responseHeaders(input,'/sidebar/file')['x-office-top'])
+  assert(!responseHeaders({...input,'content-type':'application/json'},path)['x-office-top'])
+  assert(!responseHeaders({...input,'x-office-top':'invalid'},path)['x-office-top'])
 })
 
 test('upstream authority and credentials are server controlled for HTTP and WebSocket',()=>{

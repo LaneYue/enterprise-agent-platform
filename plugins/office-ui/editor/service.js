@@ -66,6 +66,7 @@ export class EditorService {
     this.records.set(id, record)
     const opening = async () => {
       try {
+        if (user.checkPlatform) permitted(await user.checkPlatform(signal))
         const { bytes, digest, version } = await file.read()
         file.digest = digest
         file.signature = version
@@ -119,7 +120,7 @@ export class EditorService {
     return this.queue(record, async () => {
       signal.throwIfAborted()
       entitled()
-      return this.operate(record, data, entitled)
+      return this.operate(record, data, entitled, user.checkPlatform)
     })
   }
 
@@ -158,6 +159,8 @@ export class EditorService {
       let backup
       try {
         authorize()
+        // A queued tool can outlive the browser's platform login.
+        if (grant.checkPlatform) permitted(await grant.checkPlatform(signal))
         const { before } = await current(record, reference)
         const text = validReplacement(replacement, file.format)
         check(typeof reason === 'string' && reason.trim() && reason.length <= 1200, 422, '需要简要说明修改内容。')
@@ -172,7 +175,7 @@ export class EditorService {
         const rects = await view.replaceSelection(text)
         const snapshot = await view.snapshot()
         authorize()
-        const previous = await file.save(snapshot.bytes, authorize)
+        const previous = await file.save(snapshot.bytes, authorize, grant.checkPlatform)
         check(previous, 409, '文件内容未改变。')
         view.saved = snapshot.revision
         record.change = { reference, part: view.info.part, rects, version: draft ?? previous }
@@ -198,7 +201,7 @@ export class EditorService {
     }))
   }
 
-  async undoRewrite(record, reference, authorize) {
+  async undoRewrite(record, reference, authorize, checkPlatform) {
     const { change, file, view } = record
     check(change && change.reference === reference && !view.dirty, 409, '文档已继续编辑，请从历史版本恢复。')
     check(this.records.size + this.replacing < 8, 429, busy)
@@ -210,7 +213,7 @@ export class EditorService {
         const next = await this.create(this.ctx.officeKit, file, bytes, this.stopped.signal)
         try {
           if (file.format !== 'docx' && change.part) await next.edit({ op: 'part', part: change.part })
-          await file.save(bytes, authorize)
+          await file.save(bytes, authorize, checkPlatform)
         } catch (error) {
           await next.close()
           throw error
@@ -228,7 +231,7 @@ export class EditorService {
     }
   }
 
-  async operate(record, data, authorize) {
+  async operate(record, data, authorize, checkPlatform) {
     const { view, file } = record
     switch (data.action) {
       case 'status':
@@ -243,7 +246,7 @@ export class EditorService {
       case 'selection': return { text: await view.selected(), sequence: view.sequence }
       case 'acknowledge': delete record.message; break
       case 'undo-rewrite':
-        await this.undoRewrite(record, data.reference, authorize)
+        await this.undoRewrite(record, data.reference, authorize, checkPlatform)
         break
       case 'edit':
         delete record.message
@@ -268,7 +271,7 @@ export class EditorService {
         const review = await current(record, data.reference)
         check(!record.grant, 409, stale)
         await file.verify()
-        record.grant = { entitled: authorize, expires: Date.now() + 300000, stop: new AbortController() }
+        record.grant = { entitled: authorize, checkPlatform, expires: Date.now() + 300000, stop: new AbortController() }
         review.shared = true
         break
       }
@@ -278,7 +281,7 @@ export class EditorService {
       case 'save': {
         await this.exclusive(file, async () => {
           const snapshot = await view.snapshot()
-          await file.save(snapshot.bytes, authorize)
+          await file.save(snapshot.bytes, authorize, checkPlatform)
           view.saved = snapshot.revision
           delete record.recovery
           record.external = false

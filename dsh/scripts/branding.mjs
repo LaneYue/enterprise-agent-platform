@@ -73,8 +73,11 @@ function loginInteractions(js) {
   js = replaceOnce(js, published, published + '\n' + [
     '  if (process.env.WORKTHINK_OFFICE_EDITOR === "native" || process.env.WORKTHINK_MANAGED === "1") ctx.provide("workthinkOfficeLogin", (' +
       createOfficeLogin.toString().replaceAll('\r\n', '\n') + ')(',
-    '    headers => sessionFromHeaders(headers, store)?.user, ownership,',
-    '    workspace.personalRoot',
+    '    headers => {',
+    '      const session = sessionFromHeaders(headers, store);',
+    '      if (!session || process.env.WORKTHINK_MANAGED !== "1") return session?.user;',
+    '      return { ...session.user, checkPlatform: signal => verifyWorkthinkConnectorToken(session.token, signal) };',
+    '    }, ownership, workspace.personalRoot',
     '  ));',
   ].join('\n'))
   const init = 'const ownership = new OwnershipIndex(join4(dataDir, "ownership.json"));'
@@ -196,6 +199,20 @@ function docxViewer(input) {
   return output
 }
 
+// SuperDoc 0.1.0 pins requests to the origin root. Keep the workspace prefix
+// even for the engine, whose dynamic import resolves against the CDN script.
+function superDocPaths(js) {
+  const anchor = 'const ASSET_BASE = '
+  js = replaceOnce(js, anchor, 'const SIDEBAR_BASE = new URL("./sidebar/", document.baseURI).pathname;\n\t\t' + anchor)
+  for (const route of ['superdoc/assets', 'superdoc/engine', 'superdoc/info', 'api/fs.read']) {
+    js = replaceOnce(js, '"/sidebar/' + route + '"', 'SIDEBAR_BASE + "' + route + '"')
+  }
+  for (const route of ['file', 'superdoc/save']) {
+    js = replaceOnce(js, 'return `/sidebar/' + route + '?', 'return `${SIDEBAR_BASE}' + route + '?')
+  }
+  return js
+}
+
 // With separate runtime and user directories the native editor already
 // writes context.patchPath, but reads from context.dir. Read the same layer
 // the loader uses so home-level edits keep the correct inherited prefix.
@@ -253,6 +270,7 @@ export async function prepareBrand(modules, { check = false } = {}) {
     '@deepseek-ai/dsh-client-ui-connectors/lib/client.js': js => employeeConnectors(js, replaceOnce),
     '@deepseek-ai/dsh-mcp-client/lib/index.js': js => oauthCallback(js, replaceOnce),
     'dsh-better-sidebar/lib/client.js': docxViewer,
+    'dsh-sidebar-superdoc-docx/lib/client.js': superDocPaths,
     [web + '/index.html']: html => replaceOnce(
       replaceOnce(html, '<title>DeepSeek Harness</title>', '<title>workthink</title>'),
       'name="apple-mobile-web-app-title" content="DSH"', 'name="apple-mobile-web-app-title" content="workthink"'),
@@ -261,6 +279,14 @@ export async function prepareBrand(modules, { check = false } = {}) {
     }, null, 2) + '\n',
     [web + '/favicon.svg']: () => logo,
     [web + '/favicon-dark.svg']: () => logo,
+  }
+  // Kit 0.2.5 / engine 0.2.4. Keep the upstream preview flag and all other callers unchanged.
+  if (process.platform === 'linux' && process.arch === 'x64') {
+    transforms['@deepseek-ai/libreoffice-kit/lib/editor.js'] = js => replaceOnce(js,
+      'if (platformTarget()?.startsWith("linux-")) throw new Error("Native editing is unavailable',
+      'if (platformTarget()?.startsWith("linux-") && !(process.env.WORKTHINK_MANAGED === "1" && ' +
+      'process.env.WORKTHINK_OFFICE_EDITOR === "native" && request.format === "docx" && renderBackend === "raster")) ' +
+      'throw new Error("Native editing is unavailable')
   }
   for (const [file, size] of [['apple-touch-icon.png', 180], ['icon-192.png', 192],
     ['icon-512.png', 512], ['icon-maskable-512.png', 512]]) {

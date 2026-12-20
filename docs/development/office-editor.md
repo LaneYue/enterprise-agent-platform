@@ -1,8 +1,18 @@
-# 在 workthink 侧栏试用官方 Office 引擎
+# 在 workthink 侧栏编辑 Office 文档
 
-适用于本机 Node.js 版。Windows x64 上已用合成材料验证。DeepSeek 的 [LibreOffice Kit](https://github.com/deepseek-ai/dsh-libreoffice-kit/blob/master/README.zh.md) 支持在具备原生预览能力的 Windows 和 macOS 主机上编辑，运行时以 `discoverRuntime().nativePreview` 为准。当前 Linux 引擎仅支持转换和渲染。浏览器所在系统不改变服务端的能力。
+## 3090 多用户版
 
-## 启用与回退
+Linux x64 托管工作区默认使用 LibreOffice Kit 编辑 DOCX。员工从文件树或对话交付卡打开文件后，可直接输入并按 Ctrl+S 保存。选中文字，在浮框写下要求，按回车让 Agent 改写并自动保存。此次保存也会写入已有的手动修改。改写需要当前会话有可用模型。对话里的「定位修改」可找回改动，继续编辑前能「撤销改写」。Excel 和 PowerPoint 仍由原有预览器处理。
+
+- 未检测到匹配的原生引擎时继续使用 SuperDoc。打开文件遇到原生编辑器的 20 MiB 大小限制或引擎错误时，可点「用 SuperDoc 打开」。文档已进入编辑状态、账号无权访问或保存冲突时不会出现切换按钮。SuperDoc 不提供这一套选区改写功能。
+- 每位员工的编辑进程、文件和版本历史均在自己的容器及个人卷内。关闭标签释放进程。平台在打开文件、执行选区工具及替换原件前核对登录和工作区代次。停用账号或授权失效会阻止新的写入。
+- [上游 SDK 0.2.5](https://github.com/deepseek-ai/dsh-libreoffice-kit/releases/tag/libreoffice-kit-v0.2.5) 仍将 Linux 标记为仅转换和渲染。[安装补丁](../../dsh/scripts/branding.mjs) 校验上游文件摘要，只在 Linux x64 托管原生模式允许 DOCX 使用 `raster` 打开，沿用 0.2.4 引擎。全局 `nativePreview` 保持原值。打开时预加载容器中的中文字体，支持将纯英文原稿改成中文。SuperDoc 0.1.0 的资源与读写请求沿用工作区路径前缀。
+- 已有部署按[原地升级和回退](platform.md#原地升级和回退)同步更新调度器、网关和个人镜像。需要全局退回 SuperDoc 时，在调度器启动环境设置 `WORKTHINK_OFFICE_EDITOR=superdoc`，按相同升级流程替换原有个人容器，保留个人卷。恢复原生模式时清除此设置后重新升级。仅重启已有容器不会改写其环境变量。
+- 升级 SDK 或引擎前先复测两种模式。构建镜像后直接运行 `npm run test:platform:web`，再设置 `WORKTHINK_OFFICE_EDITOR=superdoc` 运行同一命令。使用隔离测试账号和模拟模型核对真实文件、中文渲染、选区改写与撤销、草稿保留、账号切换和唤醒。上游正式支持 Linux 后再评估移除补丁。
+
+## 3080 本机版的启用与回退
+
+Windows 和 macOS 以 `discoverRuntime().nativePreview` 为准。Windows x64 上已用合成材料验证。独立 Linux 容器和未托管的 Linux 服务仍使用 SuperDoc。
 
 首次安装先执行 `npm ci`。升级后需重跑初始化，保留原来的 `WORKTHINK_HOME`。停止已在使用同一数据目录的实例后，在仓库根目录运行以下命令。
 
@@ -17,6 +27,8 @@ npm run start:office
 不支持原生编辑的主机保留 SuperDoc 及 DSH 表格、幻灯片预览。文件打开失败会显示原因，避免在一个文件上同时启动两个编辑器。只读会话、无授权工作区和无法核实归属的员工会话不能通过原生编辑接口写文件。
 
 ## 员工操作
+
+下表的 Excel 和 PowerPoint 编辑仅适用于启用原生模式的 3080 本机版。
 
 | 任务 | 操作 |
 |---|---|

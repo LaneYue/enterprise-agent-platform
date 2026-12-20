@@ -243,7 +243,9 @@ window.__ModuleLoader__.load({
       put('conversation.hero.brand.mark', Mark)
       put('conversation.input.dock', props => h(Suggestions, { ...props, context: ctx }),
         { id: 'workthink.starters', order: 100 })
-      if (document.querySelector('link[data-workthink-office]')) {
+      const office = document.querySelector('link[data-workthink-office]')
+      if (office) {
+        const formats = office.dataset.workthinkOffice
         const React = require('react')
         // Durable, turn-local comparisons are produced by the successful
         // edit tool only. Replaying chat history never triggers another edit.
@@ -325,15 +327,23 @@ window.__ModuleLoader__.load({
             key: change.reference, change, sessionId, openFile,
           })) ?? null, { id: changesKey, order: 40 })
         const Editor = React.lazy(async () => {
-          const { createEditor } = await import('/workthink/office/view.js')
+          const { createEditor } = await import(base + 'workthink/office/view.js')
           return { default: createEditor(React, ctx, bindChange) }
         })
         ctx.inject(['betterSidebar'], fork => {
+          function Viewer(props) {
+            const [Fallback, select] = React.useState()
+            if (Fallback) return h(Fallback, props)
+            const sidebar = fork.betterSidebar
+            const superdoc = formats === 'docx' && sidebar.isViewerEnabled('superdoc:docx') &&
+              sidebar.getFileViewers().find(viewer => viewer.id === 'superdoc:docx')?.component
+            return h(Editor, { ...props, fallback: superdoc && (() => select(() => superdoc)) })
+          }
           fork.effect(() => fork.betterSidebar.registerFileViewer({
             id: 'workthink:office', title: 'Office 原生编辑',
-            priority: 20, exts: ['docx', 'xlsx', 'pptx'], fetchStrategy: 'mediaUrl',
+            priority: 20, exts: formats.split(','), fetchStrategy: 'mediaUrl',
             component: props => h(React.Suspense, { fallback: '正在加载编辑器…' },
-              h(Editor, { key: props.scope.sessionId + ':' + props.path, ...props })),
+              h(Viewer, { key: props.scope.sessionId + ':' + props.path, ...props })),
           }), 'workthink: Office file viewer')
         })
       }

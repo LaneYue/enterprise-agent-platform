@@ -2,14 +2,16 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
-import { unzipSync, strFromU8 } from 'fflate'
 import { fixture, docText, pythonFixture } from './fixtures.mjs'
+import { xml } from '../office/fixtures.mjs'
 import { docker } from '../../apps/scheduler/src/deployment.mjs'
+import { onlyRuntime } from '../../apps/scheduler/src/idle.mjs'
 import { until } from './platform-lab.mjs'
 
 const doc = 'pilot-a-sales.docx'
 const docPath = '/home/workthink/.workthink/workspaces/default-workspace/' + doc
 const run = (id,...args) => docker(['exec',id,...args])
+const native = process.env.WORKTHINK_OFFICE_EDITOR !== 'superdoc'
 
 // The harness writes only into the synthetic pilot's private test container.
 // The model adapter is never present in a deployment image.
@@ -21,15 +23,61 @@ export async function prepareOffice(id) {
   await docker(['exec','-i',id,'/usr/local/bin/node','--input-type=module'],{input})
 }
 
-export async function checkSaved(id) {
+async function savedDoc(id) {
   const encoded = await run(id,'base64','-w','0',docPath)
-  return strFromU8(unzipSync(Buffer.from(encoded,'base64'))['word/document.xml']).includes('PILOT-A-EDIT')
+  return Buffer.from(encoded,'base64')
+}
+
+export async function checkSaved(id) {
+  return xml(await savedDoc(id)).includes('PILOT-A-EDIT')
 }
 
 export async function checkTools(id,other) {
   assert.equal(await run(id,'wt-sum'),'WT_TOTAL=100')
   assert.equal(await run(id,'cat','/home/workthink/result.txt'),'WT_TOTAL=100')
   await run(other,'sh','-ec','test ! -f "$HOME/result.txt" && ! command -v wt-sum && test ! -e "' + docPath + '"')
+}
+
+async function rewriteTitle(page,id,screenshot) {
+  const original=await savedDoc(id)
+  const editor=page.locator('.wo-editor:visible')
+  const sidebar=page.locator('[data-sidebar-toggle]')
+  await sidebar.click()
+  const input=editor.getByRole('textbox',{name:'文档输入'})
+  await input.press('Control+Home')
+  await input.press('Shift+End')
+  const prompt=editor.getByRole('textbox',{name:'改写要求'})
+  await prompt.fill('把标题翻译成中文')
+  const viewport=page.viewportSize()
+  await page.emulateMedia({colorScheme:'dark'})
+  await page.setViewportSize({width:375,height:760})
+  await prompt.click({trial:true})
+  await editor.getByRole('button',{name:'发送改写'}).click({trial:true})
+  assert(await editor.evaluate(el=>el.scrollWidth<=el.clientWidth))
+  await screenshot(page,'word-mobile-dark')
+  await page.setViewportSize(viewport)
+  await page.emulateMedia({colorScheme:'light'})
+  if (await sidebar.getAttribute('aria-label')==='打开侧边栏') await sidebar.click()
+  assert.equal(await prompt.inputValue(),'把标题翻译成中文')
+  await prompt.press('Enter')
+  const comparison=page.locator('.wo-comparison')
+  await comparison.getByText(docText,{exact:true}).waitFor()
+  await comparison.getByText('办公文档往返验证',{exact:true}).waitFor()
+  await editor.locator('.wo-mark').first().waitFor()
+  await page.getByText('已翻译标题并保存。',{exact:true}).first().waitFor()
+  const body=xml(await savedDoc(id))
+  assert.match(body,/办公文档往返验证/)
+  assert.match(body,/PILOT-A-EDIT/)
+  assert(!body.includes(docText))
+  await screenshot(page,'word-rewrite')
+  await editor.getByRole('button',{name:'撤销改写'}).click()
+  await editor.getByText('已撤销改写并保存。').waitFor()
+  assert.deepEqual(await savedDoc(id),original)
+  const closed=page.waitForResponse(r=>r.url().endsWith('/office/edit') && r.request().postDataJSON().action==='close')
+  await page.getByRole('tab').filter({hasText:doc}).locator('[data-dockkit-tab-close]').click()
+  assert((await closed).ok())
+  await until(async()=>onlyRuntime(await docker(['top',id,'-eo','pid,comm'])),'DOCX process remained after close',12000)
+  console.log('Selection rewrite, automatic save, exact rollback and editor process cleanup passed')
 }
 
 export async function exerciseOffice(a, b, id, other, screenshot) {
@@ -49,34 +97,85 @@ export async function exerciseOffice(a, b, id, other, screenshot) {
     await address.fill(site)
     await address.press('Enter')
     await page.frameLocator('iframe[src$="/terms"]').getByRole('heading',{name:'指标说明'}).waitFor()
-    await page.getByRole('button',{name:'新标签页',exact:true}).click()
-    const files = page.getByRole('button',{name:/^文件 浏览工作区文件树/})
-    const item = page.getByRole('button',{name:doc}).first()
-    await files.or(item).first().waitFor()
-    if (await files.isVisible()) await files.click()
-    await item.click()
-    await page.getByRole('textbox',{name:/SuperDoc body/}).waitFor({timeout:20000})
-    await page.getByText(docText,{exact:true}).first().click()
-    await page.keyboard.press('End')
-    await page.keyboard.type(' PILOT-A-EDIT',{delay:35})
+    async function openDoc() {
+      await page.getByRole('button',{name:'新标签页',exact:true}).click()
+      const files = page.getByRole('button',{name:/^文件 浏览工作区文件树/})
+      const item = page.getByRole('button',{name:doc}).first()
+      await files.or(item).first().waitFor()
+      if (await files.isVisible()) await files.click()
+      await item.click()
+    }
+    const superdoc=page.getByRole('textbox',{name:/SuperDoc body/})
+    const editor=native ? page.locator('.wo-paper[data-rendered="true"]:visible') : superdoc
+    const [frame]=await Promise.all([
+      native && page.waitForResponse(r=>r.url().endsWith('/office/edit') && r.request().postDataJSON().action==='render',{timeout:20000}),
+      openDoc(),
+      editor.waitFor({timeout:20000}),
+    ])
+    if (native) {
+      assert.equal(frame.headers()['x-office-frame'],'0')
+      assert.equal(frame.headers()['x-office-top'],'0')
+      const {id:editorId,sessionId}=frame.request().postDataJSON()
+      const denied=await b.page.evaluate(async data=>(await fetch('/workthink/office/edit',{
+        method:'POST',headers:{'Content-Type':'application/json','X-Workthink-Office':'1'},body:JSON.stringify(data),
+      })).status,{id:editorId,sessionId,action:'download'})
+      assert.equal(denied,410)
+      assert(!onlyRuntime(await docker(['top',id,'-eo','pid,comm'])))
+      const input=page.getByRole('textbox',{name:'文档输入'})
+      await input.press('Control+End')
+      await input.press('Enter')
+      await page.keyboard.insertText('PILOT-A-EDIT')
+      await page.getByRole('button',{name:'保存',exact:true}).waitFor()
+    } else {
+      await page.getByText(docText,{exact:true}).first().click()
+      await page.keyboard.press('End')
+      await page.keyboard.type(' PILOT-A-EDIT',{delay:35})
+    }
     // Switching the global main panel must not discard an unsaved editor.
     await page.getByRole('button',{name:'应用',exact:true}).click()
     await page.getByRole('button',{name:'添加 MCP 服务器',exact:true}).waitFor()
     await page.getByText('新会话',{exact:true}).last().click()
-    await page.getByRole('textbox',{name:/SuperDoc body/}).waitFor()
-    assert((await page.locator('body').innerText()).includes('PILOT-A-EDIT'))
+    await editor.waitFor()
+    if (!native) assert((await page.locator('body').innerText()).includes('PILOT-A-EDIT'))
     await page.getByRole('button',{name:'保存',exact:true}).click()
     await until(()=>checkSaved(id),'DOCX edits did not reach the personal volume',12000)
-    await screenshot(page,'word')
+    await screenshot(page,native?'word':'word-superdoc')
+    if (native) {
+      // The starter only appears before the first turn. Inline edits must keep its draft.
+      await page.getByRole('button',{name:'分析数据',exact:true}).click()
+      await rewriteTitle(page,id,screenshot)
+      // A permission failure must never suggest switching to another editor.
+      assert.deepEqual([...a.traffic.failures],[])
+      const fallback=page.getByRole('button',{name:'用 SuperDoc 打开'})
+      for (const status of [403,413,500]) {
+        const message='模拟打开失败 '+status
+        await page.route('**/workthink/office/edit',route=>route.fulfill({status,json:{message}}),{times:1})
+        if (status===403) await openDoc()
+        else await page.getByRole('button',{name:'重新打开',exact:true}).click()
+        await page.getByText(message,{exact:true}).waitFor()
+        assert.equal(await fallback.isVisible(),status!==403)
+        assert(a.traffic.failures.delete(status+' /workthink/office/edit'))
+      }
+      await fallback.click()
+      await superdoc.waitFor({timeout:20000})
+      await page.getByText(/PILOT-A-EDIT/).filter({visible:true}).first().click()
+      await page.keyboard.press('End')
+      await page.keyboard.type(' FALLBACK',{delay:35})
+      await page.getByRole('button',{name:'保存',exact:true}).click()
+      await until(async()=>xml(await savedDoc(id)).includes('FALLBACK'),'SuperDoc fallback did not save',12000)
+      assert(await checkSaved(id))
+      await screenshot(page,'word-fallback')
+    }
     await page.getByRole('button',{name:'收起右侧边栏',exact:true}).click()
-    console.log('Sidebar browser and native Word edits reached the correct employee volume')
+    console.log('Sidebar browser and',native?'LibreOffice Kit':'SuperDoc','edits reached the correct employee volume')
   } finally { web.close() }
 
   const draft = page.locator('[data-composer-input]:visible')
   await draft.drop({files:{name:'pilot-a-data.csv',mimeType:'text/csv',
     buffer:Buffer.from('月份,数量\n一月,25\n二月, 75 \n退款,-13\n')}})
   await page.locator('div[title="pilot-a-data.csv"]').getByText(/^CSV /).waitFor()
-  await page.getByRole('button',{name:'分析数据',exact:true}).click()
+  if (native) assert.match(await draft.innerText(),/请分析这份表格/)
+  else await page.getByRole('button',{name:'分析数据',exact:true}).click()
   await page.getByRole('button',{name:'发送消息',exact:true}).click()
   const finished = page.getByText('汇总已完成，合计为 87。',{exact:true}).first()
   const blocked = page.locator('[data-approval-key]:visible').or(page.getByText('工具测试未完成。',{exact:true}))

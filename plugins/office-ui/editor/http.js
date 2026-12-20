@@ -92,7 +92,8 @@ export function register(ctx) {
   }
   ctx.on('session/event', (session, event) => service.observe(session.id, event))
   ctx.tools.register(editSelectionTool(ctx, service))
+  const formats = process.env.WORKTHINK_MANAGED === '1' ? 'docx' : 'docx,xlsx,pptx'
   ctx.effect(() => ctx.webServer.tapIndex(html => html.replace('</head>',
-    '<link rel="stylesheet" data-workthink-office href="' + prefix + '/office.css"></head>')),
+    '<link rel="stylesheet" data-workthink-office="' + formats + '" href=".' + prefix + '/office.css"></head>')),
   'workthink: enable the Office viewer')
 }
