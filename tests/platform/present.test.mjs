@@ -106,6 +106,34 @@ workspaceTest('only ordinary final files in the exact session directory can form
   assert.equal(await drainSnapshots(outbox,unsafe,async()=>assert.fail('never enter a linked batch')),false)
 })
 
+test('only a direct foreground Bash nonzero exit adds a notice and preserves native output',async()=>{
+  let after
+  registerDelivery({
+    systemPrompt:{context(){},getContextOrder:()=>0},
+    on:(key,fn)=>{if(key==='tools/post-execute')after=fn}
+  })
+  const exec={agent:{},name:'bash',callId:'probe',signal:new AbortController().signal}
+  const output={kind:'foreground',exitCode:7}
+  const result={isError:false,value:output,content:[{type:'text',text:'[exit code: 99]'}]}
+  const decision={kind:'accept',content:result.content,additionalContexts:[{id:'prior'}]}
+  const accept=async()=>decision
+  const enriched=await after(exec,result,accept)
+  assert.equal(enriched.content,decision.content)
+  assert.equal(enriched.additionalContexts.length,2)
+  assert.equal(enriched.additionalContexts[0],decision.additionalContexts[0])
+  const notice=enriched.additionalContexts[1]
+  assert.deepEqual(notice.source,{kind:'workthink-bash-exit',form:'notice',summary:'命令退出码为 7',callId:'probe',exitCode:7})
+  assert(!JSON.stringify(notice).includes('99'))
+  for(const change of [{exitCode:0},{exitCode:null},{kind:'background'},{kind:'promoted'},
+    {timedOut:true},{signal:'SIGTERM'},{aborted:true},{stopped:'user'},{sandbox:{denied:true}}])
+    assert.equal(await after(exec,{...result,value:{...output,...change}},accept),decision)
+  for(const change of [{agent:undefined},{parent:{}},{host:{}},{signal:AbortSignal.abort()}])
+    assert.equal(await after({...exec,...change},result,accept),decision)
+  assert.equal(await after(exec,{...result,isError:true},accept),decision)
+  for(const prior of [{kind:'block'},{kind:'accept',value:{}}])
+    assert.equal(await after(exec,result,async()=>prior),prior)
+})
+
 workspaceTest('model gets session-specific instructions and can retry without changing native failures',async({home,cwd,outbox,env})=>{
   let guide
   const hooks={}

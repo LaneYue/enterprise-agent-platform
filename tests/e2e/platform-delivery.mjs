@@ -35,7 +35,7 @@ for(const [location,cwd] of [
     await page.locator('[data-composer-input]:visible').click()
     await page.keyboard.insertText('请在'+location+'交付两份合成成果。')
     await page.getByRole('button',{name:'发送消息',exact:true}).click()
-    const response=page.getByText(/^(两份成果已重新提交|未拦截错误路径|未成功重试|缺少全局路径提示)$/).first()
+    const response=page.getByText(/^(两份成果已重新提交|未拦截错误路径|未成功重试|缺少全局路径提示|命令退出状态异常)$/).first()
     await response.waitFor({timeout:40000}).catch(async err=>{
       console.log('Synthetic delivery state',(await page.locator('body').innerText()).slice(-430))
       throw err

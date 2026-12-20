@@ -47,10 +47,33 @@ async function scenario() {
   const primary = project('test-a-' + suffix)
   const other = project('test-b-' + suffix)
   primary.init(pythonFixture())
-  other.init("import {writeFileSync} from 'node:fs'; writeFileSync(process.env.HOME + " +
-    "'/wt_probe-2.0-py3-none-any.whl',Buffer.from('" + wheel('2.0') + "','base64'))")
+  // Simulate an existing personal environment with an employee-provided module.
+  other.init(`
+    import { execFileSync } from 'node:child_process'
+    import { writeFileSync } from 'node:fs'
+    const env = process.env.VIRTUAL_ENV
+    execFileSync('/usr/local/bin/python3', ['-m','venv',env])
+    writeFileSync(env + '/lib/python3.12/site-packages/pypdf.py','employee = True')
+    writeFileSync(process.env.HOME + '/wt_probe-2.0-py3-none-any.whl',Buffer.from('${wheel('2.0')}','base64'))
+  `)
   const baseURL = primary.up()
   const secondURL = other.up()
+  other.check('python', '-c', 'import pypdf, pdfplumber, fitz; assert pypdf.employee')
+  primary.check('python','-c',`
+from io import BytesIO
+from subprocess import check_output
+import fitz, pdfplumber, pypdf, openpyxl, docx
+doc = fitz.open()
+doc.new_page().insert_text((72, 72), 'workthink 42')
+pdf = doc.tobytes()
+assert len(pypdf.PdfReader(BytesIO(pdf)).pages) == 1
+with pdfplumber.open(BytesIO(pdf)) as parsed:
+    assert 'workthink 42' in parsed.pages[0].extract_text()
+assert check_output(['file','-b','--mime-type','-'],input=pdf).strip() == b'application/pdf'
+assert b'workthink 42' in check_output(['pdftotext','-','-'],input=pdf)
+assert check_output(['fc-list',':lang=zh-cn'])
+assert 'Noto Serif CJK SC' in check_output(['fc-match','-f','%{family}','宋体'],text=True)
+`)
   assert.notEqual(baseURL, secondURL)
   browser = await chromium.launch({ channel:process.env.WORKTHINK_BROWSER || 'chrome', headless:true })
   const admin = await browser.newContext({ baseURL, locale:'zh-CN' })

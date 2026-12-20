@@ -132,6 +132,8 @@ Get-Content -LiteralPath '.local/platform/dev/relay-diagnostics.ndjson' -Tail 20
 
 ## 运维命令
 
+Docker 重启后，即使网关容器健康，本机回环入口也可能无法访问。`up` 等待 15 秒仍失败时，仅在取得调度器锁、无维护、活跃传输、待结算请求、待归档或归档故障、无运行中员工容器的情况下，检查残留的员工网络。确认网络归属且仅网关占用时，断开这些闲置接口，重启原网关一次，再从宿主核对入口。正常唤醒会重新连接相应员工的网络。检查不通过或入口仍不可达时保留失败状态，避免反复重启。
+
 | 命令 | 效果 |
 |---|---|
 | `npm run platform -- build` | 构建[部署定义](../../apps/scheduler/src/deployment.mjs)指定的个人镜像 `workthink-managed` 和网关镜像 `workthink-control`，不替换正在使用的个人容器 |

@@ -106,9 +106,9 @@ async function checkDocker(cfg,rows) {
   for(const row of active) await inspectLive(cfg,row)
 }
 
-async function checkGateway(cfg,id) {
+async function checkGateway(cfg,id,lookup=inspect) {
   requireQuiet(/^[a-f0-9]{64}$/.test(id),'gateway')
-  const gateway=await inspect('container',id)
+  const gateway=await lookup('container',id)
   const labels=gateway?.Config.Labels
   requireQuiet(labels?.['com.docker.compose.project']===cfg.project&&labels['com.docker.compose.service']==='gateway'&&
     gateway.Id===id,'gateway')
@@ -118,22 +118,43 @@ async function checkGateway(cfg,id) {
 // With idle personal interfaces attached, a Docker Desktop restart can
 // leave the gateway healthy inside Docker but unreachable on loopback.
 // A normal workspace wake reconnects exactly its own private network.
-async function disconnectIdle(cfg,gateway,rows) {
+async function disconnectIdle(cfg,gateway,rows,lookup=inspect,run=docker) {
   const networks=gateway.NetworkSettings.Networks
+  const idle=[]
   for(const row of rows) {
     const spec=resources(cfg.project,row,cfg.relayBridge)
     if(!networks[spec.network]) continue
-    const net=await inspect('network',spec.network)
+    const net=await lookup('network',spec.network)
     requireLabels(net?.Labels,spec)
     requireQuiet(net.Id===networks[spec.network].NetworkID&&net.Containers?.[gateway.Id]&&
       Object.keys(net.Containers).length===1,'gateway')
-    await docker(['network','disconnect',net.Id,gateway.Id])
+    idle.push(net.Id)
   }
+  for(const id of idle) await run(['network','disconnect',id,gateway.Id])
+  return idle.length
+}
+
+// The startup transaction must hold the scheduler lock until the restart
+// finishes. A stale 'ready' row alone cannot tell us a container is alive.
+export async function repairColdGateway(cfg,db,id,lookup=inspect,run=docker) {
+  const {rows:[guard]}=await db.query(`SELECT pg_try_advisory_xact_lock(803105) AS owned,
+    EXISTS(SELECT 1 FROM maintenance_runs WHERE finished_at IS NULL) OR
+    EXISTS(SELECT 1 FROM transfers WHERE expires_at>now()) OR
+    EXISTS(SELECT 1 FROM model_usage WHERE outcome='pending') AS busy`)
+  if(!guard.owned||guard.busy) return false
+  const {rows}=await db.query('SELECT id,owner_id,volume_id,archive_pending,archive_error FROM workspaces')
+  if(rows.some(row=>row.archive_pending||row.archive_error)) return false
+  if(await run(['ps','-q','--filter','label=io.workthink.project='+cfg.project])) return false
+  const gateway=await checkGateway(cfg,id,lookup)
+  if(!gateway.State.Running||gateway.State.Health?.Status!=='healthy') return false
+  if(!await disconnectIdle(cfg,gateway,rows,lookup,run)) return false
+  await run(['restart','--time','10',gateway.Id])
+  return true
 }
 
 const readHealth=cfg=>fetch((cfg.localOrigin ?? cfg.origin)+'/healthz',{redirect:'error',signal:AbortSignal.timeout(2000)})
   .then(async reply=>reply.ok?await reply.json():null).catch(()=>null)
-const reachable=async cfg=>(await readHealth(cfg))?.ok===true
+export const reachable=async cfg=>(await readHealth(cfg))?.ok===true
 
 export async function confirmDrain(cfg,read=readHealth) {
   const until=Date.now()+8000
