@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { pythonFixture, wheel } from './fixtures.mjs'
 import { chromium } from 'playwright-core'
@@ -46,7 +47,11 @@ let browser
 async function scenario() {
   const primary = project('test-a-' + suffix)
   const other = project('test-b-' + suffix)
-  primary.init(pythonFixture())
+  const legacy = ['sample.xls', 'sample.xlsb'].map(name => {
+    const data = readFileSync(new URL('./fixtures/office-legacy/' + name, import.meta.url))
+    return `writeFileSync(join(process.env.HOME, '${name}'), Buffer.from('${data.toString('base64')}', 'base64'))`
+  })
+  primary.init([pythonFixture(), ...legacy].join('\n'))
   // Simulate an existing personal environment with an employee-provided module.
   other.init(`
     import { execFileSync } from 'node:child_process'
@@ -59,29 +64,55 @@ async function scenario() {
   const baseURL = primary.up()
   const secondURL = other.up()
   other.check('python', '-c', 'import pypdf, pdfplumber, pymupdf, pandas, matplotlib, xlrd, pyxlsb, reportlab; assert pypdf.employee')
+  const fonts = [
+    ['Aptos', 'Office 123', 'Carlito'], ['Aptos Display', 'Title 456', 'Carlito'], ['Segoe UI', 'Total 789', 'Carlito'],
+    ['等线 Light', '图表标题', 'NotoSansCJKsc'], ['DengXian Light', '年度数据', 'NotoSansCJKsc'],
+    ['微软雅黑 UI', '数量汇总', 'NotoSansCJKsc'], ['Microsoft YaHei UI', '销售额', 'NotoSansCJKsc'],
+    ['Arial Unicode MS', '合计', 'NotoSansCJKsc'], ['Wingdings', '✓', 'OpenSymbol'], ['Symbol', '±', 'OpenSymbol'],
+    ['Calibri', 'Report', 'Carlito'], ['Times New Roman', 'Summary', 'LiberationSerif'],
+    ['宋体', '明细', 'NotoSerifCJKsc'], ['楷体', '备注', 'NotoSerifCJKsc'],
+  ]
   primary.check('python','-c',`
 from io import BytesIO
+from pathlib import Path
 from subprocess import check_output
 import warnings
+from docx.oxml.ns import qn
+from matplotlib import rc_context
 from matplotlib.figure import Figure
 from reportlab.pdfgen.canvas import Canvas
 import pymupdf, pdfplumber, pypdf, pandas, docx
 sheet = BytesIO()
 pandas.DataFrame({'amount':[12, 30]}).to_excel(sheet, index=False)
 assert pandas.read_excel(sheet)['amount'].sum() == 42
-fig = Figure()
-ax = fig.subplots()
-ax.bar(['上海', '北京'], [12, 30])
-ax.set_title('月度汇总（元）')
-with warnings.catch_warnings():
-    warnings.filterwarnings('error', message='Glyph .* missing')
-    fig.savefig('/tmp/chart.png')
+for name in ['sample.xls', 'sample.xlsb']:
+    data = pandas.read_excel(Path.home() / name)
+    assert data.columns.tolist() == ['地区', '数量'] and data['数量'].sum() == 42, name
+for config, family in [({}, 'DejaVu Sans'), ({'font.sans-serif':['Liberation Sans']}, 'Liberation Sans')]:
+    with rc_context(config), warnings.catch_warnings():
+        warnings.filterwarnings('error', message='Glyph .* missing')
+        fig = Figure()
+        ax = fig.subplots()
+        ax.bar(['上海', '北京'], [12, 30])
+        title = ax.set_title('月度汇总（元）')
+        assert title.get_fontproperties().get_name() == family
+        fig.savefig(BytesIO() if config else '/tmp/chart.png', format='png')
 canvas = Canvas('/tmp/chart.pdf')
 canvas.drawImage('/tmp/chart.png', 0, 0, width=480, height=360)
 canvas.save()
-assert pypdf.PdfReader('/tmp/chart.pdf').pages[0].images
+with pymupdf.open('/tmp/chart.pdf') as chart:
+    page = chart[0]
+    image, = page.get_image_info()
+    box = pymupdf.Rect(image['bbox'])
+    assert not box.is_empty and page.rect.contains(box), box
+    pixels = page.get_pixmap(clip=box, dpi=24, colorspace=pymupdf.csGRAY).samples
+    assert min(pixels) < 180 and max(pixels) > 240
 report = docx.Document()
 report.add_paragraph('workthink 42')
+for family, text, _ in ${JSON.stringify(fonts)}:
+    run = report.add_paragraph().add_run(text)
+    run.font.name = family
+    run._element.rPr.rFonts.set(qn('w:eastAsia'), family)
 report.save('/tmp/test.docx')
 assert b'workthink 42' in check_output(['unzip', '-p', '/tmp/test.docx', 'word/document.xml'])
 doc = pymupdf.open()
@@ -141,6 +172,14 @@ for family, names in [('Carlito', ['Aptos','Aptos Display','Segoe UI']), ('OpenS
   const blocked = page.locator('[data-approval-key]:visible').or(page.getByText('工具测试未完成。', {exact:true}))
   await completion.or(blocked).first().waitFor({timeout:30000})
   assert(await completion.isVisible(), 'Expected a real Bash tool result without a per-command approval')
+  primary.check('python','-c',`
+import pymupdf
+with pymupdf.open('/tmp/test.pdf') as pdf:
+    spans = {s['text']:s['font'] for page in pdf for block in page.get_text('dict')['blocks']
+             for line in block.get('lines', []) for s in line['spans']}
+    for family, text, expected in ${JSON.stringify(fonts)}:
+        assert spans.get(text, '').startswith(expected), (family, text, spans)
+`)
   await user.close()
   console.log('Employee chat installed and executed a Python module and CLI through native Bash')
   assert.equal(primary.check('wt-sum'), 'WT_TOTAL=100')

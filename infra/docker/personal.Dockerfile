@@ -33,7 +33,7 @@ RUN --mount=type=cache,target=/root/.cache/pip python3 -m pip install --disable-
         --target /opt/workthink/pdf-packages PyMuPDF==1.28.2 pdfplumber==0.11.11 pypdf==7.4.2
 COPY infra/docker/office-fonts.conf /etc/fonts/conf.d/60-workthink.conf
 # Keep the employee's matplotlibrc and per-project settings ahead of image defaults.
-RUN fc-cache -f && sed -i 's/^#font.family:.*/font.family: DejaVu Sans, WenQuanYi Micro Hei/' \
+RUN fc-cache -f && sed -i 's/^#font.family:.*/font.family: sans-serif, WenQuanYi Micro Hei/' \
     /opt/workthink/office-env/lib/python3.12/site-packages/matplotlib/mpl-data/matplotlibrc
 ENV HOME=/home/workthink \
     WORKTHINK_HOME=/home/workthink/.workthink \
