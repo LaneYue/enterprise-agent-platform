@@ -39,6 +39,7 @@ export function apply(ctx) {
       }
       const notices=messages.filter(m=>m.source?.kind==='workthink-bash-exit')
       const checked=notices.length===1&&notices[0].source.callId==='probe'&&notices[0].source.exitCode===7&&
+        notices[0].content.some(b=>b.text?.includes('「probe」'))&&
         !result('probe')?.isError&&result('probe')?.content.some(b=>b.text?.includes('QA_PROBE'))
       const text=purpose?'合成交付':!guided?'缺少全局路径提示':!checked?'命令退出状态异常':
         !result('bad')?.isError?'未拦截错误路径':!result('good')||result('good').isError?'未成功重试':'两份成果已重新提交'

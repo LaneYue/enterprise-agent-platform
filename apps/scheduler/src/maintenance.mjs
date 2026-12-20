@@ -145,10 +145,15 @@ export async function repairColdGateway(cfg,db,id,lookup=inspect,run=docker) {
   const {rows}=await db.query('SELECT id,owner_id,volume_id,archive_pending,archive_error FROM workspaces')
   if(rows.some(row=>row.archive_pending||row.archive_error)) return false
   if(await run(['ps','-q','--filter','label=io.workthink.project='+cfg.project])) return false
-  const gateway=await checkGateway(cfg,id,lookup)
-  if(!gateway.State.Running||gateway.State.Health?.Status!=='healthy') return false
-  if(!await disconnectIdle(cfg,gateway,rows,lookup,run)) return false
-  await run(['restart','--time','10',gateway.Id])
+  try {
+    const gateway=await checkGateway(cfg,id,lookup)
+    if(!gateway.State.Running||gateway.State.Health?.Status!=='healthy') return false
+    if(!await disconnectIdle(cfg,gateway,rows,lookup,run)) return false
+  } catch(error) {
+    if((error instanceof Postpone&&error.message==='gateway')||error?.code==='identity_mismatch') return false
+    throw error
+  }
+  await run(['restart','--time','10',id])
   return true
 }
 

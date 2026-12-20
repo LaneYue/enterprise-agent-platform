@@ -1,5 +1,6 @@
 // Managed personal containers only. The prompt and present guard use the same
 // session root as the archive. Temporary files and shell commands are unaffected.
+import { hash } from 'node:crypto'
 import { accessSync, constants, lstatSync, realpathSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -92,11 +93,14 @@ export function registerDelivery(ctx,env=process.env) {
       const value=result.value
       if(decision.kind!=='accept'||Object.hasOwn(decision,'value')||exec.signal?.aborted||
           value?.kind!=='foreground'||!Number.isInteger(value.exitCode)||value.exitCode===0||
-          value.aborted||value.stopped!==undefined||value.timedOut||value.signal||value.sandbox?.denied) return decision
+          value.aborted||value.stopped!==undefined||value.timedOut||value.signal||
+          value.sandbox?.denied||value.sandbox?.runnerFailed) return decision
+      // Provider IDs are opaque. Never interpolate arbitrary upstream text into the notice.
+      const label=/^[\w.-]{1,128}$/.test(exec.callId)?exec.callId:'sha256-'+hash('sha256',exec.callId).slice(0,16)
       const summary='命令退出码为 '+value.exitCode
       const notice=createUserMessage({
         source:{kind:'workthink-bash-exit',form:'notice',summary,callId:exec.callId,exitCode:value.exitCode},
-        content:[{type:'text',text:summary+'。请判断是否符合预期。若命令失败，先查明原因并核验修复结果，勿沿用旧文件。'}]
+        content:[{type:'text',text:'Bash 调用「'+label+'」的'+summary+'。请判断是否符合预期。若命令失败，先查明原因并核验修复结果，勿沿用旧文件。'}]
       })
       return {...decision,additionalContexts:[...decision.additionalContexts??[],notice]}
     }

@@ -126,7 +126,9 @@ Get-Content -LiteralPath '.local/platform/dev/relay-diagnostics.ndjson' -Tail 20
 | `usage_missing`、`usage_invalid` | 用量缺失或格式错误。即使传输完整也可能出现，不据此推定断流。 |
 | `output_limit`、`complete` | 正常触及输出上限或完成。用 `stop` 核对原因，`usage` 和 `settled` 分别表示用量可用性与结算操作状态。 |
 
-出现 `held_limit` 时，中继正等待后续内容来排除跨帧凭据回显。例如工具名称末尾的字符与受保护地址的开头相同，后续大量参数属于另一个字段，无法立即解除暂存。已校验的连续帧分块压缩，仅在内存中暂存，按原顺序释放。每次暂存的压缩块与未压缩尾部合计上限为 2 MiB，展开后累计上限为 16 MiB。超限仍拒绝转发。可用 `node --test tests/platform/providers.test.mjs tests/platform/relay-diagnostics.test.mjs` 验证长参数、跨帧保护、结束标记及用量。
+出现 `held_limit` 时，中继尚未排除跨帧凭据回显。工具名末尾命中受保护前缀时，收到同一工具的非空参数且没有追加名称后，中继结束该名称的检查，继续逐帧转发安全内容。之后若再追加该名称，按 `unsafe_response` 拒绝。其他调用、文本和参数的检查独立保留。
+
+已校验的连续帧分块压缩，仅在内存中暂存，按原顺序释放。每次暂存的压缩块与尾部合计上限为 2 MiB，接近上限时先压缩尾部。展开后累计上限为 16 MiB。超限仍拒绝转发。可用 `node --test tests/platform/providers.test.mjs tests/platform/relay-diagnostics.test.mjs` 验证长参数、跨帧保护、结束标记及用量。
 
 单测使用合成长输出，无需真实账号与供应商。运行 `node --test tests/platform/relay-diagnostics.test.mjs`。需要复现约 25 秒后上游断开时，在该测试进程设置 `WORKTHINK_SLOW_STREAM=1`。使用 `npm run test:platform:providers` 在临时部署核对原生 DSH、两种协议、脱敏和台账关联。人工注入的故障不能替代真实上游的历史证据。
 

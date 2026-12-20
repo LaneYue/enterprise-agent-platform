@@ -79,7 +79,14 @@ with pdfplumber.open(BytesIO(pdf)) as parsed:
 assert check_output(['file','-b','--mime-type','-'],input=pdf).strip() == b'application/pdf'
 assert b'workthink 42' in check_output(['pdftotext','-','-'],input=pdf)
 assert check_output(['fc-list',':lang=zh-cn'])
-assert 'Noto Serif CJK SC' in check_output(['fc-match','-f','%{family}','宋体'],text=True)
+for family, names in [
+    ('Noto Serif CJK SC', ['宋体','SimSun','新宋体','NSimSun','仿宋','FangSong','仿宋_GB2312','楷体','KaiTi','楷体_GB2312']),
+    ('Noto Sans CJK SC', ['黑体','SimHei','微软雅黑','Microsoft YaHei','等线','DengXian']),
+]:
+    for name in names:
+        for lang in ('', ':lang=zh-cn'):
+            found = check_output(['fc-match','-f','%{family}',name + lang],text=True)
+            assert family in found, (name, lang, found)
 `)
   assert.notEqual(baseURL, secondURL)
   browser = await chromium.launch({ channel:process.env.WORKTHINK_BROWSER || 'chrome', headless:true })
@@ -126,6 +133,14 @@ assert 'Noto Serif CJK SC' in check_output(['fc-match','-f','%{family}','宋体'
   assert.equal(version(primary), '1.0')
   assert.equal(version(other), '2.0')
   console.log('Separate files and independent versions of the same Python package verified')
+  other.check('python', '-c', `
+from pathlib import Path
+from sysconfig import get_path
+site = Path(get_path('purelib'))
+site.rename(site.with_name('saved'))
+`)
+  other.up(true)
+  other.check('python', '-c', 'import sysconfig; from pathlib import Path; assert not Path(sysconfig.get_path("purelib")).exists()')
   const restored = primary.up(true)
   assert.equal(primary.check('wt-sum'), 'WT_TOTAL=100')
   assert.equal(primary.check('cat','/home/workthink/result.txt'), 'WT_TOTAL=100')

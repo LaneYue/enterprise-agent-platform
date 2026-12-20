@@ -54,6 +54,7 @@ function deltaGuard(key) {
   }
   for(let i=1;i<key.length;i++)prefixes[i]=advance(prefixes[i-1],key[i])
   const active=new Map()
+  const closedNames=new Set()
   function append(channel,value) {
     if(typeof value!=='string')return
     let matched=active.get(channel)??0
@@ -85,8 +86,17 @@ function deltaGuard(key) {
       append(id+'args',delta?.function_call?.arguments)
       if(Array.isArray(delta?.tool_calls))for(const tool of delta.tool_calls) {
         const channel=id+'tool/'+(tool?.index??0)
-        append(channel+'/args',tool?.function?.arguments??tool?.custom?.input)
-        append(channel+'/name',tool?.function?.name??tool?.custom?.name)
+        const args=tool?.function?.arguments??tool?.custom?.input
+        const name=tool?.function?.name??tool?.custom?.name
+        append(channel+'/args',args)
+        // An argument-only delta seals a pending name (e.g. the h in bash).
+        // Never accept a name continuation after releasing its prefix.
+        if(name) {
+          if(closedNames.has(channel))invalid('unsafe_response')
+          append(channel+'/name',name)
+        } else if(typeof args==='string'&&args&&active.delete(channel+'/name')) {
+          closedNames.add(channel)
+        }
       }
     }
     return active.size>0
@@ -122,13 +132,12 @@ function* frame(raw,state) {
   let hold=false
   if(message)for(const check of state.checks)if(check(message))hold=true
   if(hold&&!state.complete) {
-    // A suspended tool name (e.g. the h in bash) can hold thousands of
-    // repetitive argument frames. Bound both stored and expanded bytes.
+    // A suspended channel can hold thousands of repetitive frames.
     state.expanded+=result.length
     if(state.expanded>16777216)invalid('held_limit')
     state.heldBytes+=result.length
     state.held.push(result)
-    if(state.heldBytes>=256*1024) {
+    if(state.heldBytes>=256*1024||state.packed+state.heldBytes>2097152) {
       const block=deflateRawSync(Buffer.concat(state.held),{level:1})
       state.blocks.push(block)
       state.packed+=block.length

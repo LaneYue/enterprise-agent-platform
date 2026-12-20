@@ -152,10 +152,26 @@ test('provider JSON and SSE errors, split secrets and auxiliary headers stay out
     'data: {"text":"市区合计"}\n\ndata: [DONE]\n\n')
 })
 
-test('long tool arguments keep their order without releasing a pending credential prefix',async()=>{
-  const tool=fn=>Buffer.from('data: '+JSON.stringify({choices:[{delta:{tool_calls:[{index:0,function:fn}]}}]})+'\n\n')
+const tool=(fn,index=0)=>Buffer.from('data: '+JSON.stringify({choices:[{delta:{tool_calls:[{index,function:fn}]}}]})+'\n\n')
+
+test('tool arguments stream before DONE and a closed name cannot receive later fragments',async()=>{
+  const first=tool({name:'bash',arguments:''})
+  const args=tool({arguments:'{"command":'})
+  const late=tool({name:profile.endpoint.slice(1)})
+  let sent=0
+  function* stream(){
+    for(const part of [first,args,late]){sent++;yield part}
+  }
+  const reply=checkedReply(stream(),true,['test-key',profile.endpoint])
+  assert.deepEqual((await reply.next()).value,first)
+  assert.equal(sent,2)
+  assert.deepEqual((await reply.next()).value,args)
+  await assert.rejects(reply.next(),{kind:'unsafe_response'})
+})
+
+test('long arguments on a different tool cannot release a pending credential prefix',async()=>{
   const first=tool({name:'bash'}) // trailing h starts the protected endpoint
-  const args=Array.from({length:6000},(_,i)=>tool({arguments:i+'文'.repeat(100)}))
+  const args=Array.from({length:6000},(_,i)=>tool({arguments:i+'文'.repeat(100)},1))
   const end=Buffer.from('data: [DONE]\n\n')
   const read=async(parts,received)=>{
     for await(const chunk of checkedReply(parts,true,['test-key',profile.endpoint]))received.push(chunk)
@@ -166,10 +182,15 @@ test('long tool arguments keep their order without releasing a pending credentia
   const blocked=[]
   await assert.rejects(read([first,...args,tool({name:profile.endpoint.slice(1)}),end],blocked),{kind:'unsafe_response'})
   assert.equal(blocked.length,0)
-  const large=tool({arguments:'x'.repeat(65536)})
+  const large=tool({arguments:'x'.repeat(65536)},1)
   await assert.rejects(read([first,...Array(256).fill(large),end],blocked),{kind:'held_limit'})
-  const dense=tool({arguments:randomBytes(750000).toString('base64')})
-  await assert.rejects(read([first,dense,dense,dense,end],blocked),{kind:'held_limit'})
+  const dense=tool({arguments:randomBytes(630000).toString('base64')},1)
+  const smallTail=tool({arguments:'x'.repeat(230*1024)},1)
+  const parts=[first,dense,dense,dense,smallTail,end]
+  const packed=[]
+  await read(parts,packed)
+  assert(Buffer.concat(packed).equals(Buffer.concat(parts)))
+  await assert.rejects(read([first,dense,dense,dense,dense,end],blocked),{kind:'held_limit'})
   assert.equal(blocked.length,0)
 })
 
