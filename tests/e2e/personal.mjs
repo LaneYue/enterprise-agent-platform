@@ -58,14 +58,28 @@ async function scenario() {
   `)
   const baseURL = primary.up()
   const secondURL = other.up()
-  other.check('python', '-c', 'import pypdf, pdfplumber, pymupdf, pandas; assert pypdf.employee')
+  other.check('python', '-c', 'import pypdf, pdfplumber, pymupdf, pandas, matplotlib, xlrd, pyxlsb, reportlab; assert pypdf.employee')
   primary.check('python','-c',`
 from io import BytesIO
 from subprocess import check_output
+import warnings
+from matplotlib.figure import Figure
+from reportlab.pdfgen.canvas import Canvas
 import pymupdf, pdfplumber, pypdf, pandas, docx
 sheet = BytesIO()
 pandas.DataFrame({'amount':[12, 30]}).to_excel(sheet, index=False)
 assert pandas.read_excel(sheet)['amount'].sum() == 42
+fig = Figure()
+ax = fig.subplots()
+ax.bar(['上海', '北京'], [12, 30])
+ax.set_title('月度汇总（元）')
+with warnings.catch_warnings():
+    warnings.filterwarnings('error', message='Glyph .* missing')
+    fig.savefig('/tmp/chart.png')
+canvas = Canvas('/tmp/chart.pdf')
+canvas.drawImage('/tmp/chart.png', 0, 0, width=480, height=360)
+canvas.save()
+assert pypdf.PdfReader('/tmp/chart.pdf').pages[0].images
 report = docx.Document()
 report.add_paragraph('workthink 42')
 report.save('/tmp/test.docx')
@@ -81,12 +95,16 @@ assert b'workthink 42' in check_output(['pdftotext','-','-'],input=pdf)
 assert check_output(['fc-list',':lang=zh-cn'])
 for family, names in [
     ('Noto Serif CJK SC', ['宋体','SimSun','新宋体','NSimSun','仿宋','FangSong','仿宋_GB2312','楷体','KaiTi','楷体_GB2312']),
-    ('Noto Sans CJK SC', ['黑体','SimHei','微软雅黑','Microsoft YaHei','等线','DengXian']),
+    ('Noto Sans CJK SC', ['黑体','SimHei','微软雅黑','Microsoft YaHei','等线','DengXian',
+        '等线 Light','DengXian Light','微软雅黑 UI','Microsoft YaHei UI','Arial Unicode MS']),
 ]:
     for name in names:
         for lang in ('', ':lang=zh-cn'):
             found = check_output(['fc-match','-f','%{family}',name + lang],text=True)
             assert family in found, (name, lang, found)
+for family, names in [('Carlito', ['Aptos','Aptos Display','Segoe UI']), ('OpenSymbol', ['Symbol','Wingdings'])]:
+    for name in names:
+        assert family in check_output(['fc-match','-f','%{family}',name],text=True)
 `)
   assert.notEqual(baseURL, secondURL)
   browser = await chromium.launch({ channel:process.env.WORKTHINK_BROWSER || 'chrome', headless:true })
