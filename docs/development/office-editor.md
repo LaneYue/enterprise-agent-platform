@@ -2,11 +2,15 @@
 
 ## 3090 多用户版
 
-Linux x64 托管工作区默认使用 LibreOffice Kit 编辑 DOCX。员工从文件树或对话交付卡打开文件后，可直接输入并按 Ctrl+S 保存。选中文字，在浮框写下要求，按回车让 Agent 改写并自动保存。此次保存也会写入已有的手动修改。改写需要当前会话有可用模型。对话里的「定位修改」可找回改动，继续编辑前能「撤销改写」。Excel 和 PowerPoint 仍由原有预览器处理。
+Linux x64 托管工作区默认使用 LibreOffice Kit 编辑 DOCX 和 XLSX。员工从文件树或对话交付卡打开文件后，可手动编辑并按 Ctrl+S 保存。PowerPoint 沿用原有预览。
 
-- 未检测到匹配的原生引擎时继续使用 SuperDoc。打开文件遇到原生编辑器的 20 MiB 大小限制或引擎错误时，可点「用 SuperDoc 打开」。文档已进入编辑状态、账号无权访问或保存冲突时不会出现切换按钮。SuperDoc 不提供这一套选区改写功能。
+**Excel**　单击单元格，或在左上角输入 B4 并回车。在 fx 栏输入数值、文字或公式，如 `=SUM(B2:B3)`。回车写入，Esc 取消当前输入。表格显示计算结果，选中该格后 fx 栏显示公式。点击「保存」后，关闭标签并重开文件即可复核。旧版 XLS 和含宏的 XLSM 不在本次原生编辑范围内。
+
+**Word**　选中文字，在浮框写下要求，按回车让 Agent 改写并自动保存。此次保存也会写入已有的手动修改。改写需要当前会话有可用模型。对话里的「定位修改」可找回改动，继续编辑前能「撤销改写」。
+
+- 原生编辑关闭或没有匹配的引擎时，Word 使用 SuperDoc，Excel 使用原有预览。Word 打开时遇到 20 MiB 大小限制或引擎错误，可点「用 SuperDoc 打开」。这个按钮仅适用于 DOCX。文档已进入编辑状态、账号无权访问或保存冲突时不会出现切换按钮。SuperDoc 不提供这一套选区改写功能。
 - 每位员工的编辑进程、文件和版本历史均在自己的容器及个人卷内。关闭标签释放进程。平台在打开文件、执行选区工具及替换原件前核对登录和工作区代次。停用账号或授权失效会阻止新的写入。
-- [上游 SDK 0.2.5](https://github.com/deepseek-ai/dsh-libreoffice-kit/releases/tag/libreoffice-kit-v0.2.5) 仍将 Linux 标记为仅转换和渲染。[安装补丁](../../dsh/scripts/branding.mjs) 校验上游文件摘要，只在 Linux x64 托管原生模式允许 DOCX 使用 `raster` 打开，沿用 0.2.4 引擎。全局 `nativePreview` 保持原值。打开时预加载容器中的中文字体，支持将纯英文原稿改成中文。SuperDoc 0.1.0 的资源与读写请求沿用工作区路径前缀。
+- [上游 SDK 0.2.5](https://github.com/deepseek-ai/dsh-libreoffice-kit/releases/tag/libreoffice-kit-v0.2.5) 仍将 Linux 标记为仅转换和渲染。[安装补丁](../../dsh/scripts/branding.mjs) 校验上游文件摘要，只在 Linux x64 托管原生模式允许 DOCX 和 XLSX 使用 `raster` 打开，沿用 0.2.4 引擎。全局 `nativePreview` 保持原值。打开时预加载容器中的中文字体，支持将纯英文原稿改成中文。SuperDoc 0.1.0 的资源与读写请求沿用工作区路径前缀。
 - 已有部署按[原地升级和回退](platform.md#原地升级和回退)同步更新调度器、网关和个人镜像。需要全局退回 SuperDoc 时，在调度器启动环境设置 `WORKTHINK_OFFICE_EDITOR=superdoc`，按相同升级流程替换原有个人容器，保留个人卷。恢复原生模式时清除此设置后重新升级。仅重启已有容器不会改写其环境变量。
 - 升级 SDK 或引擎前先复测两种模式。构建镜像后直接运行 `npm run test:platform:web`，再设置 `WORKTHINK_OFFICE_EDITOR=superdoc` 运行同一命令。使用隔离测试账号和模拟模型核对真实文件、中文渲染、选区改写与撤销、草稿保留、账号切换和唤醒。上游正式支持 Linux 后再评估移除补丁。
 
@@ -28,7 +32,7 @@ npm run start:office
 
 ## 员工操作
 
-下表的 Excel 和 PowerPoint 编辑仅适用于启用原生模式的 3080 本机版。
+下表的 PowerPoint 编辑仅适用于启用原生模式的 3080 本机版。
 
 | 任务 | 操作 |
 |---|---|

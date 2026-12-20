@@ -198,7 +198,7 @@ npm start
 - 通过 `ui-sidebar-browser` 启用 DSH 内置的网页标签。员工配置将 `ui-chat.linkOpening` 设为 `sidebar`。网页在客户端内嵌框架中打开，沿用上游默认沙箱。切回标签时可能重新加载网页，页内表单和滚动位置可能丢失。需登录或限制嵌入的页面可转到系统浏览器访问。
 - `plugins/office-ui/cordis.patch.yml` 关闭原品牌插件，使用官方 `sidebar.brand.mark`、`sidebar.brand.name` 和 `conversation.hero.brand.mark` 插槽。空白会话的 `conversation.input.dock` 提供三个办公示例。输入框已有文字时不展示建议。点击只插入草稿，用户可撤销或继续修改。
 - 网页标题、登录模板、首次使用提示和 PWA 资源有部分内容由上游构建时写入。`dsh/scripts/branding.mjs` 只处理当前安装目录中已核对的文件。保留原有登录表单、接口和模型提供商名称。
-- `dsh/patches/dsh-better-sidebar-0.34.1-docx.patch` 让同一会话的文件树和交付卡以相同地址打开 Office 文档。3090 的 Linux x64 托管容器优先用 `workthink:office` 编辑 DOCX，保留 SuperDoc 回退。3080 默认使用 SuperDoc，可在支持的主机上[启用原生编辑](office-editor.md)处理 DOCX、XLSX 和 PPTX。保存会写回当前文件，正式文件须独立备份。
+- `dsh/patches/dsh-better-sidebar-0.34.1-docx.patch` 让同一会话的文件树和交付卡以相同地址打开 Office 文档。3090 的 Linux x64 托管容器优先用 `workthink:office` 编辑 DOCX 和 XLSX，Word 保留 SuperDoc 回退。3080 默认使用 SuperDoc，可在支持的主机上[启用原生编辑](office-editor.md)处理 DOCX、XLSX 和 PPTX。保存会写回当前文件，正式文件须独立备份。
 - 如需只读预览，在 Better Sidebar 的 `viewersEnabled` 中将 `workthink:office` 和 `superdoc:docx` 均设为 `false`。这只改变界面，写权限仍由服务端策略决定。保留 SuperDoc 插件以满足组件检查。
 - [提问与审批](../../dsh/patches/office-interactions.mjs) 兼容代码随 `dsh-login` 安装，在两种界面模式均生效。只处理 DSH 的提问和审批，按登录插件记录的会话归属投递并核对答复。未登记归属的旧会话不分配给普通员工。DSH 网关文件只校验原始哈希，登录表单及密码验证沿用上游。升级前需复核这两类事件、会话归属、网关接口和插件卸载行为。
 - `dsh/patches/upstream.json` 保存原文件 SHA-256。任何未识别的文件内容都会中止准备。清洁安装后依次运行 `npm run setup` 两次，第二次应报告更新数为 0。

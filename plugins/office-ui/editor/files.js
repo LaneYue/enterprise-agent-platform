@@ -57,6 +57,10 @@ export function workspace(ctx, user, sessionId) {
   return resolve(root)
 }
 
+export function officeFormats() {
+  return process.env.WORKTHINK_MANAGED === '1' ? ['docx', 'xlsx'] : ['docx', 'xlsx', 'pptx']
+}
+
 export function officePath(root, supplied) {
   permitted(typeof supplied === 'string' && supplied.length > 0 && supplied.length <= 4096 && !supplied.includes('\0'))
   const path = resolve(root, supplied)
@@ -65,9 +69,8 @@ export function officePath(root, supplied) {
   const format = extname(path).slice(1).toLowerCase()
   if (process.env.WORKTHINK_MANAGED === '1') {
     permitted(root !== process.env.HOME || !relative(root, path).startsWith('.'))
-    check(format === 'docx', 415, '当前仅支持原生编辑 DOCX。')
   }
-  check(['docx', 'xlsx', 'pptx'].includes(format), 415, '仅支持 DOCX、XLSX 和 PPTX。')
+  check(officeFormats().includes(format), 415, '当前工作区不支持原生编辑此文件格式。')
   return { path, format }
 }
 

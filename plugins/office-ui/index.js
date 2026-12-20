@@ -108,7 +108,7 @@ export function apply(ctx) {
   ctx.inject(['webServer', 'workthinkOfficeLogin', 'dshLoginOwnership', 'sessions',
     'officeKit', 'sandboxPolicy', 'agents', 'tools'], async fork => {
     const runtime = await fork.officeKit.discoverRuntime().catch(() => undefined)
-    // The pinned Linux editor patch supports only the managed DOCX raster viewer.
+    // The pinned Linux patch enables CPU editing only for managed DOCX and XLSX.
     const supported = managed
       ? process.arch === 'x64' && runtime?.version === '0.2.5' && runtime.backend === 'native'
       : runtime?.nativePreview
