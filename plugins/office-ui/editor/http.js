@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { OfficeError, check, permitted } from './files.js'
+import { OfficeError, check, officeFormats, permitted } from './files.js'
 import { EditorService } from './service.js'
 import { editSelectionTool } from './ai.js'
 
@@ -92,7 +92,7 @@ export function register(ctx) {
   }
   ctx.on('session/event', (session, event) => service.observe(session.id, event))
   ctx.tools.register(editSelectionTool(ctx, service))
-  const formats = process.env.WORKTHINK_MANAGED === '1' ? 'docx' : 'docx,xlsx,pptx'
+  const formats = officeFormats().join(',')
   ctx.effect(() => ctx.webServer.tapIndex(html => html.replace('</head>',
     '<link rel="stylesheet" data-workthink-office="' + formats + '" href=".' + prefix + '/office.css"></head>')),
   'workthink: enable the Office viewer')

@@ -251,7 +251,8 @@ window.__ModuleLoader__.load({
       put('sidebar.brand.mark', Mark)
       put('sidebar.brand.name', Name)
       // This controls visibility only. Session authority stays in the gateway.
-      if (workspacePath || /^w-[0-9a-f-]{36}\.localhost$/.test(location.hostname)) {
+      const managed = workspacePath || /^w-[0-9a-f-]{36}\.localhost$/.test(location.hostname)
+      if (managed) {
         put('sidebar.footer.action', PlatformAccount, { id:'workthink.account',order:100 })
         put('deliverables.file.actions', Download, { id:'workthink.download',order:10 })
         // Keep the forms and their staged drafts in DSH. Each card uses
@@ -358,7 +359,7 @@ window.__ModuleLoader__.load({
             const [Fallback, select] = React.useState()
             if (Fallback) return h(Fallback, props)
             const sidebar = fork.betterSidebar
-            const superdoc = formats === 'docx' && sidebar.isViewerEnabled('superdoc:docx') &&
+            const superdoc = managed && /\.docx$/i.test(props.path) && sidebar.isViewerEnabled('superdoc:docx') &&
               sidebar.getFileViewers().find(viewer => viewer.id === 'superdoc:docx')?.component
             return h(Editor, { ...props, fallback: superdoc && (() => select(() => superdoc)) })
           }

@@ -80,6 +80,16 @@ export function responseHeaders(headers, path) {
     for (const name of ['x-office-frame','x-office-top']) {
       if (/^\d+$/.test(headers[name])) result[name] = headers[name]
     }
+    if (headers['x-office-grid']) {
+      try {
+        const {rows,columns} = JSON.parse(headers['x-office-grid'])
+        if ([rows,columns].every(axis => Array.isArray(axis) && axis.length <= 256 &&
+          axis.every(item => Array.isArray(item) && item.length === 2 && Number.isSafeInteger(item[0]) &&
+            typeof item[1] === 'string' && /^[A-Z0-9]{0,8}$/.test(item[1])))) {
+          result['x-office-grid'] = JSON.stringify({rows,columns})
+        }
+      } catch { /* Discard invalid labels without dropping the rendered sheet. */ }
+    }
   }
   return result
 }

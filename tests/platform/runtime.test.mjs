@@ -37,7 +37,7 @@ test('Linux relay bridge configuration survives host restarts and rejects drift'
   } finally {rmSync(created.state,{recursive:true,force:true})}
 })
 
-test('the managed editor defaults to native DOCX and can fall back to SuperDoc',t=>{
+test('managed editing defaults to native Office and can be disabled with superdoc',t=>{
   t.mock.property(process,'env',{...process.env})
   delete process.env.WORKTHINK_OFFICE_EDITOR
   assert(createArgs(spec,image).includes('WORKTHINK_OFFICE_EDITOR=native'))
@@ -157,7 +157,7 @@ test('LAN workspaces expose only the native editor and its three assets',()=>{
     '/workthink/office/edit%2Fother','/workthink%2foffice/edit']) assert(!allowedPath(parseURL(path)))
 })
 
-test('only rendered DOCX tiles carry the frame and position through the gateway',()=>{
+test('only rendered Office tiles carry the frame, position and validated spreadsheet headers',()=>{
   const path='/workthink/office/edit'
   const input={'content-type':'image/png','x-office-frame':'12','x-office-top':'30',
     'x-office-grid':'unused','set-cookie':'private'}
@@ -168,6 +168,14 @@ test('only rendered DOCX tiles carry the frame and position through the gateway'
   assert(!responseHeaders(input,'/sidebar/file')['x-office-top'])
   assert(!responseHeaders({...input,'content-type':'application/json'},path)['x-office-top'])
   assert(!responseHeaders({...input,'x-office-top':'invalid'},path)['x-office-top'])
+  const grid={rows:[[0,'0'],[17,'1']],columns:[[0,''],[136,'A']]}
+  const sheet={...input,'x-office-grid':JSON.stringify({...grid,extra:'private'})}
+  assert.deepEqual(JSON.parse(responseHeaders(sheet,path)['x-office-grid']),grid)
+  assert(!responseHeaders(sheet,'/sidebar/file')['x-office-grid'])
+  assert(!responseHeaders({...sheet,'content-type':'application/json'},path)['x-office-grid'])
+  for(const rows of [null,[[0,'bad label']],[[1.5,'1']],Array(257).fill([0,'1'])]) {
+    assert(!responseHeaders({...input,'x-office-grid':JSON.stringify({...grid,rows})},path)['x-office-grid'])
+  }
 })
 
 test('upstream authority and credentials are server controlled for HTTP and WebSocket',()=>{

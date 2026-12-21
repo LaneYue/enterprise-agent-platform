@@ -218,6 +218,8 @@ export function createEditor(React, ctx, bindChange) {
     }, [])
     useEffect(() => {
       setAddress(doc.address || 'A1')
+    }, [doc.address, doc.part])
+    useEffect(() => {
       if (!draft.current) setValue(doc.formula ?? '')
     }, [doc.address, doc.formula, doc.part])
     return h('div', { className: 'wo-row wo-sheet' },

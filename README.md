@@ -73,9 +73,9 @@ npm start
 
 访问 [workthink](http://127.0.0.1:3080/)。首次使用独立目录时，按页面引导创建管理员账号。已有数据的环境如果意外出现初始化页，请停止操作并检查数据目录。首次使用真实模型前，由管理员在受信环境中配好模型服务。只测试界面、登录和 Word 编辑无需模型密钥。
 
-### 在线编辑 Word
+### 在线编辑 Word 和 Excel
 
-3090 多用户版在 Linux x64 个人容器中默认用 LibreOffice Kit 编辑 DOCX。首次加载遇到引擎错误时，可选「用 SuperDoc 打开」。表格和幻灯片沿用原有预览。Linux 编辑依赖 workthink 的版本兼容补丁，升级和回退见[编辑指南](docs/development/office-editor.md)。
+3090 多用户版在 Linux x64 个人容器中默认用 LibreOffice Kit 编辑 DOCX 和 XLSX。打开 Excel 后，单击单元格或在地址栏输入位置，在 fx 栏输入数值或公式，按回车写入，再按 Ctrl+S 保存。Word 首次加载遇到引擎错误时可选「用 SuperDoc 打开」。幻灯片沿用原有预览。Linux 编辑依赖 workthink 的版本兼容补丁，升级和回退见[编辑指南](docs/development/office-editor.md)。
 
 3080 本机版默认使用 SuperDoc。在支持原生编辑的 Windows 或 macOS 主机上，先保存工作并停止已有实例，再使用 `npm run start:office` 启动。
 

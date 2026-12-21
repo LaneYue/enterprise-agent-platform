@@ -3,28 +3,31 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { fixture, docText, pythonFixture } from './fixtures.mjs'
-import { xml } from '../office/fixtures.mjs'
+import { workbook, xml } from '../office/fixtures.mjs'
 import { docker } from '../../apps/scheduler/src/deployment.mjs'
 import { onlyRuntime } from '../../apps/scheduler/src/idle.mjs'
 import { until } from './platform-lab.mjs'
 
 const doc = 'pilot-a-sales.docx'
-const docPath = '/home/workthink/.workthink/workspaces/default-workspace/' + doc
+const sheet = 'pilot-a-totals.xlsx'
+const workspace = '/home/workthink/.workthink/workspaces/default-workspace/'
 const run = (id,...args) => docker(['exec',id,...args])
 const native = process.env.WORKTHINK_OFFICE_EDITOR !== 'superdoc'
 
 // The harness writes only into the synthetic pilot's private test container.
 // The model adapter is never present in a deployment image.
 export async function prepareOffice(id) {
+  const book = workbook([['部门','本月业绩'],['渠道一组',210],['渠道二组',182],['合计',0]])
   const input = [pythonFixture({sales:true}),
     "const path = join(options.home,'workspaces','default-workspace')",
     "writeFileSync(join(path,'" + doc + "'),Buffer.from('" + Buffer.from(fixture()).toString('base64') + "','base64'))",
+    "writeFileSync(join(path,'" + sheet + "'),Buffer.from('" + Buffer.from(book).toString('base64') + "','base64'))",
   ].join('\n')
   await docker(['exec','-i',id,'/usr/local/bin/node','--input-type=module'],{input})
 }
 
-async function savedDoc(id) {
-  const encoded = await run(id,'base64','-w','0',docPath)
+async function savedDoc(id,name=doc) {
+  const encoded = await run(id,'base64','-w','0',workspace+name)
   return Buffer.from(encoded,'base64')
 }
 
@@ -35,7 +38,8 @@ export async function checkSaved(id) {
 export async function checkTools(id,other) {
   assert.equal(await run(id,'wt-sum'),'WT_TOTAL=100')
   assert.equal(await run(id,'cat','/home/workthink/result.txt'),'WT_TOTAL=100')
-  await run(other,'sh','-ec','test ! -f "$HOME/result.txt" && ! command -v wt-sum && test ! -e "' + docPath + '"')
+  await run(other,'sh','-ec','test ! -f "$HOME/result.txt" && ! command -v wt-sum')
+  for (const name of [doc,sheet]) await run(other,'test','!','-e',workspace+name)
 }
 
 async function rewriteTitle(page,id,screenshot) {
@@ -73,11 +77,50 @@ async function rewriteTitle(page,id,screenshot) {
   await editor.getByRole('button',{name:'撤销改写'}).click()
   await editor.getByText('已撤销改写并保存。').waitFor()
   assert.deepEqual(await savedDoc(id),original)
-  const closed=page.waitForResponse(r=>r.url().endsWith('/office/edit') && r.request().postDataJSON().action==='close')
-  await page.getByRole('tab').filter({hasText:doc}).locator('[data-dockkit-tab-close]').click()
-  assert((await closed).ok())
-  await until(async()=>onlyRuntime(await docker(['top',id,'-eo','pid,comm'])),'DOCX process remained after close',12000)
+  await closeOffice(page,id,doc)
   console.log('Selection rewrite, automatic save, exact rollback and editor process cleanup passed')
+}
+
+async function closeOffice(page,id,name) {
+  const closed=page.waitForResponse(r=>r.url().endsWith('/office/edit') && r.request().postDataJSON().action==='close')
+  await page.getByRole('tab').filter({hasText:name}).locator('[data-dockkit-tab-close]').click()
+  assert((await closed).ok())
+  await until(async()=>onlyRuntime(await docker(['top',id,'-eo','pid,comm'])),'Office process remained after close',12000)
+}
+
+async function editWorkbook(page,id,openFile,screenshot) {
+  const editor=page.locator('.wo-editor[data-format="xlsx"]:visible')
+  const address=editor.getByLabel('定位单元格')
+  const cell=editor.getByLabel('单元格内容')
+  const formula='=SUM(B2:B3)'
+  async function select(target,expected) {
+    await address.fill(target)
+    await address.press('Enter')
+    await until(async()=>await cell.inputValue()===expected,'Unexpected content in '+target,8000)
+    assert.equal(await editor.locator('.wo-columns [data-active="true"]').innerText(),target[0])
+    assert.equal(await editor.locator('.wo-rows [data-active="true"]').innerText(),target.slice(1))
+  }
+  await openFile(sheet)
+  await editor.locator('.wo-paper[data-rendered="true"]').waitFor()
+  await select('B2','210')
+  await cell.fill('338')
+  await cell.press('Enter')
+  await select('B4','0')
+  await cell.fill(formula)
+  await cell.press('Enter')
+  await editor.getByRole('button',{name:'保存',exact:true}).click()
+  await editor.getByText('已保存',{exact:true}).waitFor()
+  const body=xml(await savedDoc(id,sheet),'xl/worksheets/sheet1.xml')
+  assert.match(body,/<c r="B2"[^>]*><v>338<\/v><\/c>/)
+  assert.match(body,/<c r="B4"[^>]*><f[^>]*>SUM\(B2:B3\)<\/f><v>520<\/v><\/c>/)
+  await closeOffice(page,id,sheet)
+  await openFile(sheet)
+  await editor.locator('.wo-paper[data-rendered="true"]').waitFor()
+  await select('B2','338')
+  await select('B4',formula)
+  await screenshot(page,'excel-reopened')
+  await closeOffice(page,id,sheet)
+  console.log('XLSX cell, formula, cached total, headers and reopen passed')
 }
 
 export async function exerciseOffice(a, b, id, other, screenshot) {
@@ -97,19 +140,20 @@ export async function exerciseOffice(a, b, id, other, screenshot) {
     await address.fill(site)
     await address.press('Enter')
     await page.frameLocator('iframe[src$="/terms"]').getByRole('heading',{name:'指标说明'}).waitFor()
-    async function openDoc() {
+    async function openFile(name) {
       await page.getByRole('button',{name:'新标签页',exact:true}).click()
       const files = page.getByRole('button',{name:/^文件 浏览工作区文件树/})
-      const item = page.getByRole('button',{name:doc}).first()
+      const item = page.getByRole('button',{name}).first()
       await files.or(item).first().waitFor()
       if (await files.isVisible()) await files.click()
       await item.click()
     }
+    if (native) await editWorkbook(page,id,openFile,screenshot)
     const superdoc=page.getByRole('textbox',{name:/SuperDoc body/})
     const editor=native ? page.locator('.wo-paper[data-rendered="true"]:visible') : superdoc
     const [frame]=await Promise.all([
       native && page.waitForResponse(r=>r.url().endsWith('/office/edit') && r.request().postDataJSON().action==='render',{timeout:20000}),
-      openDoc(),
+      openFile(doc),
       editor.waitFor({timeout:20000}),
     ])
     if (native) {
@@ -150,7 +194,7 @@ export async function exerciseOffice(a, b, id, other, screenshot) {
       for (const status of [403,413,500]) {
         const message='模拟打开失败 '+status
         await page.route('**/workthink/office/edit',route=>route.fulfill({status,json:{message}}),{times:1})
-        if (status===403) await openDoc()
+        if (status===403) await openFile(doc)
         else await page.getByRole('button',{name:'重新打开',exact:true}).click()
         await page.getByText(message,{exact:true}).waitFor()
         assert.equal(await fallback.isVisible(),status!==403)
