@@ -85,7 +85,7 @@ test('OAuth landing page is static and submits only through a current same-origi
   const script = /<script>([\s\S]*?)<\/script>/.exec(landing.body)[1]
   const hash = createHash('sha256').update(script).digest('base64')
   assert(landing.headers['content-security-policy'].includes("'sha256-"+hash+"'"))
-  for (const [search,message] of [[query,/已返回 workthink/],[deniedQuery,/授权未完成。.*重试/]]) {
+  for (const [search,message] of [[query,/已返回 WorkThink/],[deniedQuery,/授权未完成。.*重试/]]) {
     const history = {replaceState:t.mock.fn()}
     const fetch = t.mock.fn(async (url,options)=>{
       assert.equal(history.replaceState.mock.callCount(),1)

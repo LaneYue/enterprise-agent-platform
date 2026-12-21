@@ -27,7 +27,7 @@
 
 ## 当前工程
 
-产品名使用小写 `workthink`。仓库名为 `enterprise-agent-platform`。员工在 DSH 原生 Web 会话中工作，侧栏、搜索、附件、文件与审批仍由上游提供。[统一入口](platform.md) 在本机 3090 提供员工账号、自动创建与唤醒、HTTP 和 WebSocket 转发。管理后台使用独立回环端口和管理员会话。单人 Compose 与原 3080 启动方式仍然保留。
+网页可见产品名统一使用 `WorkThink`（命令、环境变量、容器与目录等技术标识仍使用小写 `workthink`）。仓库名为 `enterprise-agent-platform`。员工在 DSH 原生 Web 会话中工作，侧栏、搜索、附件、文件与审批仍由上游提供。[统一入口](platform.md) 在本机 3090 提供员工账号、自动创建与唤醒、HTTP 和 WebSocket 转发。管理后台使用独立回环端口和管理员会话。单人 Compose 与原 3080 启动方式仍然保留。
 
 ```text
 enterprise-agent-platform/

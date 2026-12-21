@@ -636,7 +636,7 @@ function renderTable(){
 function render(personLogin) {
   if(!data)return
   const [title,desc,list,action]=pages[view]
-  document.title=title+' · workthink'
+  document.title=title+' · WorkThink'
   for(const item of document.querySelectorAll('nav button')) {
     if((view==='ledger'?'models':view)===item.id)item.setAttribute('aria-current','page')
     else item.removeAttribute('aria-current')

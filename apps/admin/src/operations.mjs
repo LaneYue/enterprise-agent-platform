@@ -18,8 +18,8 @@ export async function issueAdminFile(cfg,pool) {
   await pool.query("INSERT INTO admin_tickets(hash) VALUES($1)",[digest(ticket)])
   const file=join(cfg.state,'admin.html')
   const url=adminOrigin(cfg,port)+'/#ticket='+ticket
-  await writeFile(file,'<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>workthink · 管理登录</title>'+
-    '<body style="margin:10%;font:16px/1.7 system-ui;color:#172137"><h1>workthink 管理后台</h1>'+
+  await writeFile(file,'<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>WorkThink · 管理登录</title>'+
+    '<body style="margin:10%;font:16px/1.7 system-ui;color:#172137"><h1>WorkThink 管理后台</h1>'+
     '<p>此链接仅供本机管理员使用，15 分钟内有效，仅可使用一次。</p>'+
     '<a style="color:#365ec1" href="'+url+'">进入管理后台</a></body></html>',{mode:0o600})
   return file

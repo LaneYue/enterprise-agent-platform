@@ -46,12 +46,12 @@ function loginView(js, logo) {
   // Only adjust visible copy. Preserve the upstream form and request handlers.
   js = replaceSection(js, 'function renderLoginPage() {\n  return renderPage({', '    fields:', [
     'function renderLoginPage() {', '  return renderPage({',
-    '    title: "登录 · workthink",', '    heading: "登录 workthink",',
+    '    title: "登录 · WorkThink",', '    heading: "登录 WorkThink",',
     '    subtitle: "使用工作账号继续。",', '',
   ].join('\n'))
   return replaceSection(js, 'function renderSetupPage() {\n  return renderPage({', '    fields:', [
     'function renderSetupPage() {', '  return renderPage({',
-    '    title: "初始化 · workthink",', '    heading: "初始化 workthink",',
+    '    title: "初始化 · WorkThink",', '    heading: "初始化 WorkThink",',
     '    subtitle: "创建第一个管理员账号。",', '',
   ].join('\n'))
 }
@@ -208,7 +208,7 @@ function configEditor(input) {
 function heroCopy(js) {
   // The distributed web client embeds its locale dictionary at build time.
   for (const [from, to] of [
-    ['探索未至之境', 'workthink'], ['Into the Unknown', 'workthink'],
+    ['探索未至之境', 'WorkThink'], ['Into the Unknown', 'WorkThink'],
     ['描述你想要构建的内容, / 调用指令, @ 文件或对话', '描述要完成的工作，或拖入文件开始'],
     ['Describe what you want to build, / commands, @ files or sessions', 'Describe your task or drop files here'],
   ]) js = replaceOnce(js, '\x60' + from + '\x60', '\x60' + to + '\x60')
@@ -246,8 +246,8 @@ function uiIcons(js) {
 // Retain the preview warning and credit. Provider and account names stay intact.
 function welcomeCopy(js) {
   const notices = {
-    '预览版说明': 'workthink 基于 DeepSeek Harness，当前处于试用阶段。你可以在对话中添加文件，点击示例填入需求，再修改和发送。\n\n请使用示例数据，核对生成的数字和文档后再使用。',
-    'Preview Notice': 'workthink is a preview built on DeepSeek Harness. Attach a file, choose a starter and edit the draft before sending.\n\nUse sample data and verify calculations and documents before relying on them.',
+    '预览版说明': 'WorkThink 基于 DeepSeek Harness，当前处于试用阶段。你可以在对话中添加文件，点击示例填入需求，再修改和发送。\n\n请使用示例数据，核对生成的数字和文档后再使用。',
+    'Preview Notice': 'WorkThink is a preview built on DeepSeek Harness. Attach a file, choose a starter and edit the draft before sending.\n\nUse sample data and verify calculations and documents before relying on them.',
   }
   for (const [title, copy] of Object.entries(notices)) {
     const marker = 'welcomeTitle:\x60' + title + '\x60,welcomeBody:\x60'
@@ -270,7 +270,7 @@ export async function prepareBrand(modules, { check = false } = {}) {
     '@islibaodong/dsh-login/dist/index.js': js => loginConnectors(loginInteractions(loginView(js, logo))),
     '@deepseek-ai/dsh-api-gateway/lib/index.js': js => js,
     '@deepseek-ai/dsh-client-ui-layout/lib/client.js': js =>
-      replaceOnce(js, 'const productTitle=\x60DeepSeek Harness\x60', 'const productTitle=\x60workthink\x60'),
+      replaceOnce(js, 'const productTitle=\x60DeepSeek Harness\x60', 'const productTitle=\x60WorkThink\x60'),
     '@deepseek-ai/dsh-client-ui-conversation/lib/client.js': heroCopy,
     '@deepseek-ai/dsh-client-ui-chat/lib/client.js': js => runningStatus(js, logo),
     '@deepseek-ai/dsh-client-ui-primitives/lib/client.js': uiIcons,
@@ -283,10 +283,10 @@ export async function prepareBrand(modules, { check = false } = {}) {
     '@deepseek-ai/dsh-mcp-client/lib/index.js': js => oauthCallback(js, replaceOnce),
     'dsh-better-sidebar/lib/client.js': docxViewer,
     [web + '/index.html']: html => replaceOnce(
-      replaceOnce(html, '<title>DeepSeek Harness</title>', '<title>workthink</title>'),
-      'name="apple-mobile-web-app-title" content="DSH"', 'name="apple-mobile-web-app-title" content="workthink"'),
+      replaceOnce(html, '<title>DeepSeek Harness</title>', '<title>WorkThink</title>'),
+      'name="apple-mobile-web-app-title" content="DSH"', 'name="apple-mobile-web-app-title" content="WorkThink"'),
     [web + '/manifest.webmanifest']: data => JSON.stringify({
-      ...JSON.parse(data), name: 'workthink', short_name: 'workthink',
+      ...JSON.parse(data), name: 'WorkThink', short_name: 'WorkThink',
     }, null, 2) + '\n',
     [web + '/favicon.svg']: () => logo,
     [web + '/favicon-dark.svg']: () => logo,

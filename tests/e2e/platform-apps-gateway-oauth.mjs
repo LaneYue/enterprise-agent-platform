@@ -164,7 +164,7 @@ await withLab(async lab => {
     await replay.close()
 
     deny = false
-    await authorize('已返回 workthink。请回到应用页面查看连接状态。')
+    await authorize('已返回 WorkThink。请回到应用页面查看连接状态。')
     await page.locator('[data-connector-account="connected"][data-connector-account-key="mcp:'+name+'"]').waitFor()
     assert.equal(await exchanges(),'1')
     await click('测试连接')

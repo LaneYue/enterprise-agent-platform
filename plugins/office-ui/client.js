@@ -49,6 +49,8 @@ window.__ModuleLoader__.load({
             d: 'M60.2 25.0 C75.0 23.2 95.5 23.1 113.8 24.8 C95.5 24.4 75.0 24.5 60.2 25.0 Z',
             fill: '#ff8621', opacity: 0.92,
           })),
+        // SidebarRoot marks brandIdentity aria-hidden (the outer button owns
+        // aria-label), so this visually-hidden span preserves innerText for DOM/E2E checks.
         h('span', { 'data-workthink-sr': '' }, 'WorkThink'))
     }
     function Download({actionUrl}) {
