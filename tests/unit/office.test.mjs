@@ -259,6 +259,53 @@ test('opening slots are reserved before async work; expiry backs up unsaved data
   await service.dispose()
 })
 
+test('failed helpers keep the reopen action even if a render is already in flight', async t => {
+  const { call, path, service } = await fixture(t, async () => ({
+    state: () => ({}), close: async () => {},
+    async render() { this.failed = true; throw Error('helper exited') },
+  }))
+  const { id } = await call({ action: 'open', path })
+  for (const action of ['render', 'status', 'render', 'save', 'edit']) {
+    await assert.rejects(call({ id, action }), err => err.status === 410 && /重新打开/.test(err.message))
+  }
+  await call({ id, action: 'close' })
+  assert.equal(service.records.size, 0)
+})
+
+test('draft checkpoints are private to each editor and never replace an external edit', async t => {
+  let snapshots = 0
+  const { call, path, file, service, user } = await fixture(t, async () => ({
+    dirty: false, frame: 1, state: () => ({}), close: async () => {},
+    async snapshot() { snapshots++; return { bytes: Buffer.from(this.content) } },
+  }))
+  const a = await call({ action: 'open', path })
+  const b = await call({ action: 'open', path })
+  const first = service.records.get(a.id).view
+  const second = service.records.get(b.id).view
+  first.dirty = second.dirty = true
+  first.content = 'first draft'
+  second.content = 'other tab'
+  await writeFile(path, 'external')
+  user.checkPlatform = async () => false
+  await assert.rejects(call({ id: a.id, action: 'status' }), code(403))
+  assert.equal(snapshots, 0)
+  user.checkPlatform = async () => true
+  for (const id of [a.id, a.id, b.id]) await call({ id, action: 'status' })
+  assert.equal(snapshots, 2)
+  first.content = 'new draft'
+  first.frame++
+  await call({ id: a.id, action: 'status' })
+  first.failed = second.failed = true
+  for (const id of [a.id, b.id]) await call({ id, action: 'close' })
+  const versions = await file.history()
+  assert.equal(versions.length, 2)
+  assert.equal((await file.version(versions[1].id)).toString(), 'other tab')
+  const reopened = await call({ action: 'open', path })
+  assert.equal((await file.version(reopened.recovery)).toString(), 'new draft')
+  assert.equal(await readFile(path, 'utf8'), 'external')
+  await call({ id: reopened.id, action: 'close' })
+})
+
 test('failed imports do not consume the per-user engine allowance', async t => {
   const { call, service, path } = await fixture(t, async () => { throw new Error('import failed') })
   for (let i = 0; i < 4; i++) await assert.rejects(call({ action: 'open', path }), /import failed/)

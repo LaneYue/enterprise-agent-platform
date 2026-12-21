@@ -273,8 +273,9 @@ export function createEditor(React, ctx, bindChange) {
     const client = useRef()
     const title = path.split(/[\\/]/).at(-1)
     const focus = () => editor.current?.focus({ preventScroll: true })
-    const warn = e => setError(e)
-    const locked = Boolean(doc?.review || history)
+    const warn = e => setError(current => current?.status === 410 ? current : e)
+    const interrupted = error?.status === 410
+    const locked = Boolean(interrupted || doc?.review || history)
     const disabled = locked || saving
     const dirty = doc?.dirty || cellDraft
     const changed = dirty || count > 0
@@ -443,7 +444,7 @@ export function createEditor(React, ctx, bindChange) {
       !error && doc?.message && h('div', { className: 'wo-row wo-recovery', role: 'status' },
         h('span', { className: 'wo-space' }, doc.message), icon('close', '关闭提示', () => send('acknowledge'))),
       loading && h('div', { className: 'wo-loading', role: 'status' }, '正在打开 ' + title + '…'),
-      doc && h(React.Fragment, null,
+      doc && !interrupted && h(React.Fragment, null,
         h('div', { className: 'wo-row wo-tools', role: 'group', 'aria-label': '编辑工具' },
           canUndoRewrite && h('button', { className: 'wo-revert', type: 'button', disabled: disabled || changed || doc.external,
             onClick: undoChange }, glyph('undo'), '撤销改写'),
