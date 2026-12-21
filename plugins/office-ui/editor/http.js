@@ -92,7 +92,7 @@ export function register(ctx) {
   }
   ctx.on('session/event', (session, event) => service.observe(session.id, event))
   ctx.tools.register(editSelectionTool(ctx, service))
-  const formats = officeFormats().join(',')
+  const formats = officeFormats.join(',')
   ctx.effect(() => ctx.webServer.tapIndex(html => html.replace('</head>',
     '<link rel="stylesheet" data-workthink-office="' + formats + '" href=".' + prefix + '/office.css"></head>')),
   'workthink: enable the Office viewer')

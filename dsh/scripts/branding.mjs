@@ -314,7 +314,7 @@ export async function prepareBrand(modules, { check = false } = {}) {
     transforms['@deepseek-ai/libreoffice-kit/lib/editor.js'] = js => replaceOnce(js,
       'if (platformTarget()?.startsWith("linux-")) throw new Error("Native editing is unavailable',
       'if (platformTarget()?.startsWith("linux-") && !(process.env.WORKTHINK_MANAGED === "1" && ' +
-      'process.env.WORKTHINK_OFFICE_EDITOR === "native" && ["docx", "xlsx"].includes(request.format) && renderBackend === "raster")) ' +
+      'process.env.WORKTHINK_OFFICE_EDITOR === "native" && ["docx", "xlsx", "pptx"].includes(request.format) && renderBackend === "raster")) ' +
       'throw new Error("Native editing is unavailable')
   }
   for (const [file, size] of [['apple-touch-icon.png', 180], ['icon-192.png', 192],

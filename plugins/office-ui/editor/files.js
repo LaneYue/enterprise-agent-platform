@@ -57,9 +57,7 @@ export function workspace(ctx, user, sessionId) {
   return resolve(root)
 }
 
-export function officeFormats() {
-  return process.env.WORKTHINK_MANAGED === '1' ? ['docx', 'xlsx'] : ['docx', 'xlsx', 'pptx']
-}
+export const officeFormats = Object.freeze(['docx', 'xlsx', 'pptx'])
 
 export function officePath(root, supplied) {
   permitted(typeof supplied === 'string' && supplied.length > 0 && supplied.length <= 4096 && !supplied.includes('\0'))
@@ -70,7 +68,7 @@ export function officePath(root, supplied) {
   if (process.env.WORKTHINK_MANAGED === '1') {
     permitted(root !== process.env.HOME || !relative(root, path).startsWith('.'))
   }
-  check(officeFormats().includes(format), 415, '当前工作区不支持原生编辑此文件格式。')
+  check(officeFormats.includes(format), 415, '当前工作区不支持原生编辑此文件格式。')
   return { path, format }
 }
 
