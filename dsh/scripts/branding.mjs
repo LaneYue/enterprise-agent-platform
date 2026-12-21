@@ -46,12 +46,12 @@ function loginView(js, logo) {
   // Only adjust visible copy. Preserve the upstream form and request handlers.
   js = replaceSection(js, 'function renderLoginPage() {\n  return renderPage({', '    fields:', [
     'function renderLoginPage() {', '  return renderPage({',
-    '    title: "登录 · workthink",', '    heading: "登录 workthink",',
+    '    title: "登录 · WorkThink",', '    heading: "登录 WorkThink",',
     '    subtitle: "使用工作账号继续。",', '',
   ].join('\n'))
   return replaceSection(js, 'function renderSetupPage() {\n  return renderPage({', '    fields:', [
     'function renderSetupPage() {', '  return renderPage({',
-    '    title: "初始化 · workthink",', '    heading: "初始化 workthink",',
+    '    title: "初始化 · WorkThink",', '    heading: "初始化 WorkThink",',
     '    subtitle: "创建第一个管理员账号。",', '',
   ].join('\n'))
 }
@@ -208,19 +208,46 @@ function configEditor(input) {
 function heroCopy(js) {
   // The distributed web client embeds its locale dictionary at build time.
   for (const [from, to] of [
-    ['探索未至之境', 'workthink'], ['Into the Unknown', 'workthink'],
+    ['探索未至之境', 'WorkThink'], ['Into the Unknown', 'WorkThink'],
     ['描述你想要构建的内容, / 调用指令, @ 文件或对话', '描述要完成的工作，或拖入文件开始'],
     ['Describe what you want to build, / commands, @ files or sessions', 'Describe your task or drop files here'],
   ]) js = replaceOnce(js, '\x60' + from + '\x60', '\x60' + to + '\x60')
   return js
 }
 
+function runningStatus(js, logo) {
+  for (const [from, to] of [
+    ['深度求索中', '正在处理中'],
+    ['深度求索中，用时 {duration} ···', '正在处理中，用时 {duration} ···'],
+    ['Deep diving', 'Working'],
+    ['Deep diving for {duration} ···', 'Working for {duration} ···'],
+  ]) js = replaceOnce(js, '\x60' + from + '\x60', '\x60' + to + '\x60')
+  const paths = [...logo.toString('utf8').matchAll(/<path d="([^"]+)" fill="(#[0-9a-f]{6})"\/>/g)]
+  if (paths.length !== 2 || paths.some(([, d]) => /[\x60\\]|\$\{/.test(d))) {
+    throw new Error('品牌矢量图标结构无效。')
+  }
+  const [[, crownD, crownFill], [, arcD, arcFill]] = paths
+  const whale = 'function RunningWhaleTail(){return(0,react_jsx_runtime.jsxs)(\x60span\x60,{className:ChatView_module_css_default.runningIcon,"aria-hidden":\x60true\x60,children:[(0,react_jsx_runtime.jsx)(\x60span\x60,{className:ChatView_module_css_default.runningWhaleAnimated}),(0,react_jsx_runtime.jsx)(\x60svg\x60,{className:ChatView_module_css_default.runningWhaleStill,width:\x60100%\x60,height:\x60100%\x60,viewBox:\x600 0 16 16\x60,fill:\x60none\x60,children:(0,react_jsx_runtime.jsx)(\x60path\x60,{d:REST_PATH,stroke:\x60currentColor\x60,strokeWidth:1})})]})}'
+  const mark = 'function RunningWhaleTail(){return(0,react_jsx_runtime.jsx)(\x60span\x60,{className:ChatView_module_css_default.runningIcon,"data-workthink-running-mark":\x60\x60,"aria-hidden":\x60true\x60,children:(0,react_jsx_runtime.jsxs)(\x60svg\x60,{width:\x60100%\x60,height:\x60100%\x60,viewBox:\x600 0 192 192\x60,fill:\x60none\x60,children:[(0,react_jsx_runtime.jsx)(\x60path\x60,{"data-workthink-crown":\x60\x60,d:\x60' +
+    crownD + '\x60,fill:\x60' + crownFill + '\x60}),(0,react_jsx_runtime.jsx)(\x60path\x60,{"data-workthink-arc":\x60\x60,d:\x60' +
+    arcD + '\x60,fill:\x60' + arcFill + '\x60})]})})}'
+  return replaceOnce(js, whale, mark)
+}
+
+function uiIcons(js) {
+  const atom = '"think-outline":{size:16,svg:strokeWidth=>`<svg xmlns="http://www.w3.org/2000/svg" viewBox=".75 .75 14.5 14.5" fill="none" stroke-width="${strokeWidth}"><path vector-effect="non-scaling-stroke" d="M10.2854 5.71481C12.9673 8.39663 14.1182 11.5938 12.8562 12.8559C11.5942 14.1179 8.39706 12.9669 5.71518 10.2851C3.03333 7.60323 1.88236 4.40608 3.14441 3.14403C4.40644 1.882 7.6036 3.03297 10.2854 5.71481Z" stroke="currentColor"></path><path vector-effect="non-scaling-stroke" d="M10.2854 10.2851C7.6036 12.9669 4.40644 14.1179 3.14441 12.8559C1.88236 11.5938 3.03333 8.39663 5.71518 5.71481C8.39706 3.03297 11.5942 1.882 12.8562 3.14403C14.1182 4.40608 12.9673 7.60323 10.2854 10.2851Z" stroke="currentColor"></path><path d="M8.86291 8.0002C8.86291 8.47549 8.47762 8.86087 8.00224 8.86087C7.52694 8.86087 7.1416 8.47549 7.1416 8.0002C7.1416 7.52485 7.52694 7.13953 8.00224 7.13953C8.47762 7.13953 8.86291 7.52485 8.86291 8.0002Z" fill="currentColor"></path></svg>`}'
+  const bulb = '"think-outline":{size:16,svg:strokeWidth=>`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round"><path vector-effect="non-scaling-stroke" d="M5.75 10.75C5.75 9.6 4.8 8.95 4.25 7.95C3.65 6.85 3.85 5.3 4.65 4.3C5.5 3.25 6.7 2.75 8 2.75C9.3 2.75 10.5 3.25 11.35 4.3C12.15 5.3 12.35 6.85 11.75 7.95C11.2 8.95 10.25 9.6 10.25 10.75" stroke="currentColor"></path><path vector-effect="non-scaling-stroke" d="M6 12.25H10" stroke="currentColor"></path><path vector-effect="non-scaling-stroke" d="M6.75 13.85H9.25" stroke="currentColor"></path></svg>`}'
+  const oldChat = '"new-chat-outline":{size:16,svg:strokeWidth=>`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke-width="${strokeWidth}"><path vector-effect="non-scaling-stroke" d="M2.37091 11.2501C1.58745 9.89288 1.32067 8.29835 1.61969 6.76006C1.91872 5.22177 2.76342 3.8433 3.99826 2.87846C5.2331 1.91362 6.77494 1.42737 8.33988 1.50925C9.90482 1.59113 11.3875 2.23562 12.5149 3.32406C13.6425 4.41269 14.3387 5.87206 14.4754 7.4334C14.612 8.99474 14.18 10.5529 13.2587 11.8209C12.3375 13.0888 10.9891 13.9813 9.46194 14.3337C8.18691 14.628 6.85895 14.5294 5.64989 14.0605C5.1712 13.8748 4.76962 13.4932 4.26534 13.3967C3.67413 13.2835 2.95257 13.5598 2.03794 14.3337" stroke="currentColor"></path><path vector-effect="non-scaling-stroke" d="M8 5V11" stroke="currentColor"></path><path vector-effect="non-scaling-stroke" d="M5 8H11" stroke="currentColor"></path></svg>`}'
+  const sparkleChat = '"new-chat-outline":{size:16,svg:strokeWidth=>`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round"><path vector-effect="non-scaling-stroke" d="M8.1 2.45C4.7 2.4 2.15 4.75 2.15 7.9C2.15 9.35 2.7 10.65 3.6 11.6L2.5 13.6L4.95 12.9C5.9 13.35 6.95 13.6 8.05 13.6C11.35 13.6 13.85 11.25 13.85 8.15" stroke="currentColor"></path><path d="M12.25 1.4L12.9 3.1L14.6 3.75L12.9 4.4L12.25 6.1L11.6 4.4L9.9 3.75L11.6 3.1L12.25 1.4Z" fill="#ff8621"></path></svg>`}'
+  return replaceOnce(replaceOnce(js, atom, bulb), oldChat, sparkleChat)
+}
+
 // This build still advertises an older release in the one-time notice.
 // Retain the preview warning and credit. Provider and account names stay intact.
 function welcomeCopy(js) {
   const notices = {
-    '预览版说明': 'workthink 基于 DeepSeek Harness，当前处于试用阶段。你可以在对话中添加文件，点击示例填入需求，再修改和发送。\n\n请使用示例数据，核对生成的数字和文档后再使用。',
-    'Preview Notice': 'workthink is a preview built on DeepSeek Harness. Attach a file, choose a starter and edit the draft before sending.\n\nUse sample data and verify calculations and documents before relying on them.',
+    '预览版说明': 'WorkThink 基于 DeepSeek Harness，当前处于试用阶段。你可以在对话中添加文件，点击示例填入需求，再修改和发送。\n\n请使用示例数据，核对生成的数字和文档后再使用。',
+    'Preview Notice': 'WorkThink is a preview built on DeepSeek Harness. Attach a file, choose a starter and edit the draft before sending.\n\nUse sample data and verify calculations and documents before relying on them.',
   }
   for (const [title, copy] of Object.entries(notices)) {
     const marker = 'welcomeTitle:\x60' + title + '\x60,welcomeBody:\x60'
@@ -243,8 +270,10 @@ export async function prepareBrand(modules, { check = false } = {}) {
     '@islibaodong/dsh-login/dist/index.js': js => loginConnectors(loginInteractions(loginView(js, logo))),
     '@deepseek-ai/dsh-api-gateway/lib/index.js': js => js,
     '@deepseek-ai/dsh-client-ui-layout/lib/client.js': js =>
-      replaceOnce(js, 'const productTitle=\x60DeepSeek Harness\x60', 'const productTitle=\x60workthink\x60'),
+      replaceOnce(js, 'const productTitle=\x60DeepSeek Harness\x60', 'const productTitle=\x60WorkThink\x60'),
     '@deepseek-ai/dsh-client-ui-conversation/lib/client.js': heroCopy,
+    '@deepseek-ai/dsh-client-ui-chat/lib/client.js': js => runningStatus(js, logo),
+    '@deepseek-ai/dsh-client-ui-primitives/lib/client.js': uiIcons,
     '@deepseek-ai/dsh-client-ui-settings-models/lib/client.js': welcomeCopy,
     '@deepseek-ai/dsh-config-editor/lib/index.js': configEditor,
     '@deepseek-ai/dsh-compaction-basic/lib/index.js': js => managedCompaction(js, replaceOnce),
@@ -254,10 +283,10 @@ export async function prepareBrand(modules, { check = false } = {}) {
     '@deepseek-ai/dsh-mcp-client/lib/index.js': js => oauthCallback(js, replaceOnce),
     'dsh-better-sidebar/lib/client.js': docxViewer,
     [web + '/index.html']: html => replaceOnce(
-      replaceOnce(html, '<title>DeepSeek Harness</title>', '<title>workthink</title>'),
-      'name="apple-mobile-web-app-title" content="DSH"', 'name="apple-mobile-web-app-title" content="workthink"'),
+      replaceOnce(html, '<title>DeepSeek Harness</title>', '<title>WorkThink</title>'),
+      'name="apple-mobile-web-app-title" content="DSH"', 'name="apple-mobile-web-app-title" content="WorkThink"'),
     [web + '/manifest.webmanifest']: data => JSON.stringify({
-      ...JSON.parse(data), name: 'workthink', short_name: 'workthink',
+      ...JSON.parse(data), name: 'WorkThink', short_name: 'WorkThink',
     }, null, 2) + '\n',
     [web + '/favicon.svg']: () => logo,
     [web + '/favicon-dark.svg']: () => logo,

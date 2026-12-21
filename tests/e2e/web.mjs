@@ -70,7 +70,7 @@ async function launch(instance = options) {
     const res = await fetch(baseURL + '/login', { signal: AbortSignal.timeout(2000) }).catch(() => null)
     if (res?.status === 200) {
       const html = await res.text()
-      assert(html.includes(instance.existing ? '登录 workthink' : '初始化 workthink'),
+      assert(html.includes(instance.existing ? '登录 WorkThink' : '初始化 WorkThink'),
         'The instance did not serve the expected branded login or setup view')
       return
     }
@@ -197,7 +197,7 @@ async function exercise() {
   page = await openPage(admin)
   await page.goto('/')
   assert.equal(new URL(page.url()).pathname, '/login')
-  assert.equal(await page.title(), '初始化 · workthink')
+  assert.equal(await page.title(), '初始化 · WorkThink')
   await snap('setup')
   const password = pw()
   await page.fill('#username', 'admin-' + randomBytes(5).toString('hex'))
@@ -219,7 +219,7 @@ async function exercise() {
   const user = await browser.newContext(settings)
   page = await openPage(user)
   await page.goto('/')
-  assert.equal(await page.title(), '登录 · workthink')
+  assert.equal(await page.title(), '登录 · WorkThink')
   await snap('login')
   await page.setViewportSize({ width: 390, height: 844 })
   await snap('login-mobile')
@@ -243,12 +243,12 @@ async function exercise() {
   await delay(350)
   await snap('dark')
   await page.emulateMedia({ colorScheme: 'light' })
-  assert.match(await page.title(), /workthink$/)
-  assert.equal(await page.locator('[data-workthink-name]').first().innerText(), 'workthink')
+  assert.match(await page.title(), /WorkThink$/)
+  assert.equal(await page.locator('[data-workthink-name]').first().innerText(), 'WorkThink')
   assert.equal(await page.getByRole('button', { name:'插件', exact:true }).count(), 0)
   assert.equal(await page.getByRole('button', { name:'用户管理', exact:true }).count(), 0)
   const manifest = await user.request.get('/manifest.webmanifest')
-  assert.equal((await manifest.json()).name, 'workthink')
+  assert.equal((await manifest.json()).name, 'WorkThink')
   console.log('Ordinary account and workthink branding passed')
   const draft = page.locator('[data-composer-input]:visible')
   const starters = page.getByRole('group', { name: '办公示例' })
@@ -436,7 +436,7 @@ async function exercise() {
   const reconnected = await browser.newContext(settings)
   page = await openPage(reconnected)
   await signIn(page, employee)
-  assert.equal(await page.locator('[data-workthink-name]').first().innerText(), 'workthink')
+  assert.equal(await page.locator('[data-workthink-name]').first().innerText(), 'WorkThink')
   await page.getByText('模拟月度指标', { exact:true }).first().click()
   await page.getByText('已恢复正常对话。', { exact:true }).first().waitFor()
   await preview().click()

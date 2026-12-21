@@ -31,7 +31,7 @@ export function destination(host, port) {
   if (host === '127.0.0.1:' + port) return {portal:true}
   const match = /^w-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\.localhost:(\d+)$/.exec(host)
   if (match && match[2] === String(port)) return {workspace:match[1]}
-  throw new HttpError(421,'请从 workthink 入口访问。')
+  throw new HttpError(421,'请从 WorkThink 入口访问。')
 }
 
 export function parseURL(raw) {
@@ -55,17 +55,17 @@ fetch(path,{method:'POST',mode:'same-origin',credentials:'same-origin',
   headers:{'content-type':'application/json'},body:JSON.stringify({query})})
   .then(response => {
     status.textContent = response.ok && !denied
-      ? '已返回 workthink。请回到应用页面查看连接状态。'
+      ? '已返回 WorkThink。请回到应用页面查看连接状态。'
       : '授权未完成。请回到本人工作区的应用页面重试。'
   })
   .catch(() => { status.textContent = '授权未完成。请回到本人工作区的应用页面重试。' })
 `
 const oauthLandingHash = createHash('sha256').update(oauthLandingScript).digest('base64')
 const oauthLanding = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
-  '<meta name="viewport" content="width=device-width, initial-scale=1"><title>workthink 应用授权</title>' +
+  '<meta name="viewport" content="width=device-width, initial-scale=1"><title>WorkThink 应用授权</title>' +
   '<main><p role="status">正在完成应用授权…</p></main><script>' + oauthLandingScript + '</script></html>'
 const oauthReturn = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
-  '<meta name="viewport" content="width=device-width, initial-scale=1"><title>workthink 应用授权</title>' +
+  '<meta name="viewport" content="width=device-width, initial-scale=1"><title>WorkThink 应用授权</title>' +
   '<main><p>请回到本人工作区的应用页面查看连接状态。</p></main></html>'
 
 function sameOrigin(req, origin) {
@@ -148,7 +148,7 @@ function throttle() {
 // Only the dedicated TLS listener accepts the configured LAN authority.
 // Keep the workspace ID in the URL so a stale tab can never address a new login.
 export function lanRoute(req, authority) {
-  if (req.headers.host !== authority) throw new HttpError(421,'请从 workthink 入口访问。')
+  if (req.headers.host !== authority) throw new HttpError(421,'请从 WorkThink 入口访问。')
   const prefix = /^\/w-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\//
   // dsh-login 0.3.26 addresses auth endpoints at the origin root. Its referring
   // document supplies the path only. The workspace cookie still has to match.
@@ -219,7 +219,7 @@ export function platform(pool, {port,key,gateway = new Gateway(pool,key),lan}) {
       const token = await redeem(pool,form.get('ticket'),workspace,key)
       setCookie(res,name,token)
       res.setHeader('content-security-policy',"default-src 'none'; script-src 'self'; frame-ancestors 'none'")
-      return send(res,200,'<!doctype html><meta charset="utf-8"><title>workthink</title>' +
+      return send(res,200,'<!doctype html><meta charset="utf-8"><title>WorkThink</title>' +
         '<script src="./entered.js"></script>', 'text/html')
     }
     if (workspace && method === 'GET' && path === '/platform/entered.js') {

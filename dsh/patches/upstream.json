@@ -8,6 +8,8 @@
   "@deepseek-ai/dsh-api-gateway/lib/index.js": "9040b94bf15da33ff8a0756e7cd408b269c149657d5ca3a1b1692892a22bf1b0",
   "@deepseek-ai/dsh-client-ui-layout/lib/client.js": "d6648aaaf9cca96387c3b835c7fbd1d9eddcfe4751336b50b59597756023b9ec",
   "@deepseek-ai/dsh-client-ui-conversation/lib/client.js": "6bc8a50d7032c42eca5ba2b16b73777a5cf3624fb1586ee1b98f0df95b623d53",
+  "@deepseek-ai/dsh-client-ui-chat/lib/client.js": "e5d7810390247698b94119560f46708b095d2c3901925c7118b583634f322e7a",
+  "@deepseek-ai/dsh-client-ui-primitives/lib/client.js": "61ee51dd5af12681961a3c2f7ad7d98596b721c663afb6682c0c3cb281213d2b",
   "@deepseek-ai/dsh-client-ui-settings-models/lib/client.js": "2ce084454c66530ad564bade4c693019b9d42c0e9d54fe8f0941a22189518644",
   "@deepseek-ai/dsh-config-editor/lib/index.js": "344dc25df017178e8ee6be56d0b96ef93deefc9531ea87da5dd3b044e37b0d3c",
   "dsh-better-sidebar/lib/client.js": "47683ab0893b186c881dd4ff4a772f1975b4e220141bba536dbd670e61cd9ae8",
