@@ -95,7 +95,7 @@ export async function reconcile(pool, host) {
         if(row.state==='ready') continue
         state='ready'
         address=ip
-      }
+      } else await host.detachIdle(spec)
     } catch (error) {
       console.error('Workspace check failed', row.id, error.code)
       if(row.state==='failed') continue

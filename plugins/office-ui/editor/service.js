@@ -6,6 +6,7 @@ import { OfficeFile, check, permitted, workspace } from './files.js'
 import { validReplacement } from './ai.js'
 
 const expired = '编辑会话已结束，请重新打开文档。'
+const interrupted = '编辑进程已退出。请重新打开文件，查看最新内容和可恢复的草稿。'
 const stale = '选区或内容已变化，请重新选择文字。'
 const busy = '同时打开的文档过多，请先关闭一个编辑标签。'
 const idleMs = 15 * 60 * 1000
@@ -120,7 +121,14 @@ export class EditorService {
     return this.queue(record, async () => {
       signal.throwIfAborted()
       entitled()
-      return this.operate(record, data, entitled, user.checkPlatform)
+      // Rendering and saving can race the helper exit just like the status poll.
+      check(!record.view.failed, 410, interrupted)
+      try {
+        return await this.operate(record, data, entitled, user.checkPlatform)
+      } catch (error) {
+        check(!record.view.failed, 410, interrupted)
+        throw error
+      }
     })
   }
 
@@ -239,8 +247,12 @@ export class EditorService {
           invalidate(record)
           record.message = '本次选区已过期，请重新选择。'
         }
-        check(!view.failed, 410, expired)
         record.external = await file.changed()
+        if (view.dirty && !record.review && view.checkpoint?.frame !== view.frame) {
+          if (checkPlatform) permitted(await checkPlatform())
+          authorize()
+          await this.backup(record)
+        }
         break
       case 'render': return view.render(data)
       case 'selection': return { text: await view.selected(), sequence: view.sequence }
@@ -329,8 +341,10 @@ export class EditorService {
 
   async backup(record) {
     const { file, view } = record
+    if (view.checkpoint && view.checkpoint.frame === view.frame) return
     const { bytes } = await view.snapshot()
-    await this.exclusive(file, () => file.remember(bytes, 'recovery'))
+    const id = await this.exclusive(file, () => file.remember(bytes, 'recovery', view.checkpoint?.id))
+    view.checkpoint = { id, frame: view.frame }
   }
 
   async close(id) {

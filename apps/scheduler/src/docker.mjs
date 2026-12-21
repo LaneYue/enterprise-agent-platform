@@ -254,12 +254,18 @@ export class RuntimeHost {
       verifyContainer(container, spec)
       if (container.State.Running) await docker(['stop','--time','15',container.Id])
     }
-    // A paused workspace needs no control attachment. Do not carry idle
-    // data-plane interfaces across an orderly gateway restart.
+    await this.detachIdle(spec)
+  }
+
+  // An unexpected exit can also leave a stale interface on the gateway.
+  // Wake reconnects this workspace before starting the employee container.
+  async detachIdle(spec) {
     const net = await inspect('network',spec.network)
     if (!net) return
     requireLabels(net.Labels,spec)
     const gateway = await compose(this.cfg,['ps','-q','gateway'])
-    if (gateway && net.Containers?.[gateway]) await docker(['network','disconnect',net.Id,gateway])
+    if (!gateway || !net.Containers?.[gateway]) return
+    if (Object.keys(net.Containers).length !== 1) throw problem('network_mismatch')
+    await docker(['network','disconnect',net.Id,gateway])
   }
 }

@@ -173,7 +173,7 @@ export class OfficeFile {
     return (await readFileVersion(join(this.versions, id))).bytes
   }
 
-  async remember(bytes, kind) {
+  async remember(bytes, kind, previousRecovery) {
     check(bytes.length && bytes.length <= maxBytes, 413, '文档超出编辑大小限制。')
     for (const path of [dirname(dirname(this.versions)), dirname(this.versions), this.versions]) {
       try { await mkdir(path, { mode: 0o700 }) } catch (error) {
@@ -190,7 +190,13 @@ export class OfficeFile {
     } finally {
       await unlink(tmp).catch(() => {})
     }
-    for (const old of versions.slice(4)) await unlink(join(this.versions, old.id)).catch(() => {})
+    // Coalesce only this view's recovery copies. Other tabs keep their own drafts.
+    let kept = 0
+    for (const old of versions) {
+      if ((old.kind === 'recovery' && old.id === previousRecovery) || ++kept > 4) {
+        await unlink(join(this.versions, old.id)).catch(() => {})
+      }
+    }
     return id
   }
 

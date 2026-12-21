@@ -3,7 +3,9 @@ import { readFile,writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import { archive } from '../../apps/platform/src/files.mjs'
 import { digest } from '../../apps/platform/src/shared.mjs'
-import { docker } from '../../apps/scheduler/src/deployment.mjs'
+import { compose,docker } from '../../apps/scheduler/src/deployment.mjs'
+import { inspect,resources } from '../../apps/scheduler/src/docker.mjs'
+import { reachable } from '../../apps/scheduler/src/maintenance.mjs'
 import { restartConfiguredWorkspace } from '../../apps/scheduler/src/model-access.mjs'
 import { withLab,until } from './platform-lab.mjs'
 import { addWorkspace,employee } from './employee.mjs'
@@ -64,6 +66,10 @@ for(const [location,cwd] of [
     await assert.rejects(restartConfiguredWorkspace(cfg,pool,active),{status:409})
     await docker(['stop','--time','15',active.container_id])
     await until(async()=>(await row(name)).state==='stopped','Interrupted container was not reconciled')
+    const network=await inspect('network',resources(cfg.project,active,cfg.relayBridge).network)
+    assert.deepEqual(Object.keys(network.Containers??{}),[])
+    await compose(cfg,['restart','gateway'])
+    await until(()=>reachable(cfg),'Gateway unreachable with an interrupted archive')
     await user.wake()
     await pool.query('UPDATE runtime_policy SET archive_mib=DEFAULT')
     const {rows}=await until(async()=>{
