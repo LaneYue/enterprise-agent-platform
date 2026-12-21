@@ -55,11 +55,13 @@ export async function office({ home, employee, colleague, browser, settings, pag
       assert.ok(Math.abs(percent - expected) < .01, 'Expected ' + expected + '%, got ' + percent + '%')
     }
     assert.equal(await zoom.evaluate(el => el.selectedOptions[0].textContent), Math.round(percent) + '%')
+    // Calc can extend the sheet during the first edit without changing the zoom.
+    const ratio = previous > 0 ? percent / previous : after.width / before.width
     if (after.width > viewport.width && deltaY < 0) {
-      assert.ok(Math.abs(after.x + (x - before.x) * after.width / before.width - x) < 2)
+      assert.ok(Math.abs(after.x + (x - before.x) * ratio - x) < 2)
     }
     if (after.height > viewport.height && deltaY < 0) {
-      assert.ok(Math.abs(after.y + (y - before.y) * after.height / before.height - y) < 2)
+      assert.ok(Math.abs(after.y + (y - before.y) * ratio - y) < 2)
     }
     assert.deepEqual(await editor.locator('.wo-scroll').boundingBox(), viewport)
   }
@@ -300,8 +302,13 @@ export async function office({ home, employee, colleague, browser, settings, pag
   await wheelZoom(100)
   assert.equal(await editor.locator('.wo-columns [data-active=true]').innerText(), 'B')
   assert.equal(await editor.locator('.wo-rows [data-active=true]').innerText(), '2')
+  await wheelZoom(900)
+  const column = await editor.locator('.wo-columns [data-active=true]').boundingBox()
+  const selected = await editor.locator('.wo-cell').boundingBox()
+  assert.ok(Math.abs(column.x - selected.x) < 2, 'B2 should line up with column B at 10%')
   await cell.press('Enter')
   await dirty()
+  await zoom.selectOption('100')
   await screen('sheet')
   assert.equal(await cell.inputValue(), '338')
   await tab(wordName).click()
