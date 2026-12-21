@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { constants, realpathSync } from 'node:fs'
 import { access, lstat, mkdir, open, readdir, realpath, rename, unlink } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { isAllowedSessionDirectory } from '../delivery.js'
 
 export const maxBytes = 20 * 1024 * 1024
 const hash = value => createHash('sha256').update(value).digest('hex')
@@ -37,7 +38,16 @@ export function workspace(ctx, user, sessionId) {
   const policy = ctx.sandboxPolicy.resolve({ session })
   check(['workspace-write', 'danger-full-access'].includes(policy.mode), 403, '当前会话没有文件写入权限。')
   const root = policy.workspaceRoot
-  permitted(root && isAbsolute(root) && contains(session.header.cwd, root))
+  permitted(root && isAbsolute(root))
+  if (process.env.WORKTHINK_MANAGED === '1') {
+    permitted(user.isAdmin === false && user.username === process.env.WORKTHINK_CONNECTOR_OWNER &&
+      typeof user.checkPlatform === 'function')
+    // The policy follows workspace switches. The session header keeps the initial directory.
+    permitted(isAllowedSessionDirectory(process.env, root))
+    if (contains(process.env.WORKTHINK_HOME, root)) permitted(contains(user.personalRoot, root))
+    return resolve(root)
+  }
+  permitted(contains(session.header.cwd, root))
   if (!user.isAdmin) {
     // Windows env paths can use 8.3 names while DSH stores long paths.
     // Canonicalize the provisioner's parent, never follow an employee link.
@@ -53,6 +63,10 @@ export function officePath(root, supplied) {
   permitted(contains(root, path) && path !== root)
   if (process.platform === 'win32') permitted(!path.slice(2).includes(':'))
   const format = extname(path).slice(1).toLowerCase()
+  if (process.env.WORKTHINK_MANAGED === '1') {
+    permitted(root !== process.env.HOME || !relative(root, path).startsWith('.'))
+    check(format === 'docx', 415, '当前仅支持原生编辑 DOCX。')
+  }
   check(['docx', 'xlsx', 'pptx'].includes(format), 415, '仅支持 DOCX、XLSX 和 PPTX。')
   return { path, format }
 }
@@ -181,7 +195,7 @@ export class OfficeFile {
 
   // Serialized per file in this server. Recheck content after preparing the
   // replacement, including when an external writer kept the same file size.
-  async save(bytes, authorize) {
+  async save(bytes, authorize, checkPlatform) {
     check(bytes.length > 0 && bytes.length <= maxBytes, 413, '文档超出编辑大小限制。')
     const original = await this.verify()
     await access(this.path, constants.W_OK)
@@ -194,6 +208,7 @@ export class OfficeFile {
     const tmp = await stage(this.path, bytes, original.mode)
     try {
       const previous = await this.remember(original.bytes, 'original')
+      if (checkPlatform) permitted(await checkPlatform())
       await this.verify()
       authorize()
       await rename(tmp, this.path)

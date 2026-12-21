@@ -4,7 +4,7 @@ import { surfaceComponent } from './surface.js'
 function connect(sessionId) {
   let id, tail = Promise.resolve(), closed = false
   async function request(action, data = {}, signal) {
-    const response = await fetch('/workthink/office/edit', {
+    const response = await fetch(new URL('./edit', import.meta.url), {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Workthink-Office': '1' },
       body: JSON.stringify({ ...data, id, sessionId, action }), signal, keepalive: action === 'close',
     })
@@ -251,7 +251,7 @@ export function createEditor(React, ctx, bindChange) {
         } }))
   }
 
-  return function OfficeEditor({ scope: { sessionId }, path, visible }) {
+  return function OfficeEditor({ scope: { sessionId }, path, visible, fallback }) {
     const [doc, setDoc] = useState()
     const [error, setError] = useState()
     const [saving, setSaving] = useState(false)
@@ -265,6 +265,7 @@ export function createEditor(React, ctx, bindChange) {
     const [count, pending] = useState(0)
     const [cellDraft, changeCellDraft] = useState(false)
     const cellInput = useRef()
+    const opened = useRef(false)
     const box = useRef()
     const editor = useRef()
     const client = useRef()
@@ -294,7 +295,10 @@ export function createEditor(React, ctx, bindChange) {
       changeCellDraft(false)
       setDoc(null)
       connection.send('open', { path }).then(state => {
-        if (connection === client.current) setDoc(state)
+        if (connection === client.current) {
+          opened.current = true
+          setDoc(state)
+        }
       }).catch(e => { if (connection === client.current) warn(e) })
         .finally(() => { if (connection === client.current) setLoading(false) })
       const hide = e => { if (!e.persisted) connection.close() }
@@ -425,6 +429,7 @@ export function createEditor(React, ctx, bindChange) {
       error && h('div', { className: 'wo-error', role: 'alert' },
         h('span', null, error.message),
         doc && error.status === 409 && action('重新载入', () => reload()),
+        !opened.current && [413, 500].includes(error.status) && fallback && action('用 SuperDoc 打开', fallback),
         (!doc || error.status === 410) ? action('重新打开', () => restart(n => n + 1))
           : icon('close', '关闭提示', () => setError(null))),
       !error && doc?.external && h('div', { className: 'wo-error', role: 'alert' },

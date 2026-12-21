@@ -59,7 +59,11 @@ export class NativeView {
   static async create(kit, file, bytes, signal) {
     const doc = await kit.openDocument({
       bytes, format: file.format, writable: true, renderBackend: 'raster', signal,
-      options: { timeoutMs: 60000, maxInputBytes: maxBytes, maxOutputBytes: maxBytes, maxUncompressedBytes: 128 * 1024 * 1024 },
+      options: {
+        timeoutMs: 60000, maxInputBytes: maxBytes, maxOutputBytes: maxBytes, maxUncompressedBytes: 128 * 1024 * 1024,
+        // Kit selects fonts at open time, before an English document may receive its first Chinese edit.
+        ...(process.env.WORKTHINK_MANAGED === '1' && { initialFontFamilies: ['Noto Sans CJK SC', 'Noto Serif CJK SC'] }),
+      },
     })
     return new NativeView(doc, file.format)
   }

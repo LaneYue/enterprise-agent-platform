@@ -44,7 +44,8 @@ export function allowedPath(url, upgrade = false) {
   if (/^\/api\/auth(?:\/|$)/i.test(path)) return ['/api/auth/me','/api/auth/capabilities'].includes(path)
   if (/^\/api\/(?:pair|connect|remote-ui|token)(\/|$)/i.test(path)) return false
   return path === '/' || path === '/open-in-app/apps' ||
-    /^\/(?:api|sidebar|assets|plugins|client|office|workthink-office)\//.test(path) ||
+    /^\/(?:api|sidebar|assets|plugins|client|office)\//.test(path) ||
+    /^\/workthink\/office\/(?:edit|view\.js|surface\.js|office\.css)$/.test(url.pathname) ||
     /^\/(?:manifest\.webmanifest|favicon(?:-dark)?\.svg|favicon\.ico|apple-touch-icon\.png|icon-[\w-]+\.png)$/.test(path)
 }
 
@@ -67,13 +68,18 @@ export function forwardedHeaders(headers, address, cookie, upgrade = false) {
   return result
 }
 
-function responseHeaders(headers) {
+export function responseHeaders(headers, path) {
   const result = { 'cache-control':'private, no-store', 'referrer-policy':'same-origin',
     'x-content-type-options':'nosniff', 'x-frame-options':'SAMEORIGIN' }
   for (const name of ['content-type','content-length','content-encoding','content-language',
     'content-disposition','accept-ranges','content-range','etag','last-modified','content-security-policy',
     'cross-origin-resource-policy','cross-origin-opener-policy','cross-origin-embedder-policy']) {
     if (headers[name] !== undefined) result[name] = headers[name]
+  }
+  if (path === '/workthink/office/edit' && headers['content-type'] === 'image/png') {
+    for (const name of ['x-office-frame','x-office-top']) {
+      if (/^\d+$/.test(headers[name])) result[name] = headers[name]
+    }
   }
   return result
 }
@@ -226,7 +232,7 @@ export class Gateway {
         res.end()
         return
       }
-      res.writeHead(incoming.statusCode, responseHeaders(incoming.headers))
+      res.writeHead(incoming.statusCode, responseHeaders(incoming.headers,req.url))
       pipeline(incoming,res,() => {})
     })
     if (upgrade) {

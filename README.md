@@ -73,9 +73,11 @@ npm start
 
 访问 [workthink](http://127.0.0.1:3080/)。首次使用独立目录时，按页面引导创建管理员账号。已有数据的环境如果意外出现初始化页，请停止操作并检查数据目录。首次使用真实模型前，由管理员在受信环境中配好模型服务。只测试界面、登录和 Word 编辑无需模型密钥。
 
-### 试用官方 Office 引擎
+### 在线编辑 Word
 
-在支持原生编辑的 Windows 或 macOS 主机上完成上述安装后，使用 `npm run start:office` 启动。已在运行的实例应先保存工作并停止。默认的 `npm start` 仍保留 SuperDoc。Linux 个人容器沿用原有 Word 编辑和表格、幻灯片预览。
+3090 多用户版在 Linux x64 个人容器中默认用 LibreOffice Kit 编辑 DOCX。首次加载遇到引擎错误时，可选「用 SuperDoc 打开」。表格和幻灯片沿用原有预览。Linux 编辑依赖 workthink 的版本兼容补丁，升级和回退见[编辑指南](docs/development/office-editor.md)。
+
+3080 本机版默认使用 SuperDoc。在支持原生编辑的 Windows 或 macOS 主机上，先保存工作并停止已有实例，再使用 `npm run start:office` 启动。
 
 在文件树或对话交付卡中打开 `.docx`、`.xlsx`、`.pptx`。在 Word 里选中文字，在浮框写下要求，按回车或点圆形勾选键发送。Ctrl+Enter 可把选区带入对话草稿。Agent 改完自动保存，包括当前文档已有的手动编辑。对话列出原文、修改后内容和修改说明，右侧临时高亮改写范围。点击其他区域可收起高亮，点「定位修改」可再次查看。继续编辑前可点工具栏的「撤销改写」恢复并保存。建议先用副本试用。详见[原生编辑试用指南](docs/development/office-editor.md)。
 

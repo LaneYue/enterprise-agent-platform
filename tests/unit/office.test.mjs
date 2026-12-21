@@ -124,6 +124,67 @@ test('access requires both durable session ownership and the provisioned workspa
   assert.throws(() => workspace(ctx, user, 'mine'), code(403))
 })
 
+test('managed editing follows the current workspace, restricts private paths and accepts DOCX only', async t => {
+  const { ctx, user, home, session, policy } = await fixture(t)
+  const config = join(home, '.workthink')
+  t.mock.property(process, 'env', { ...process.env, WORKTHINK_MANAGED: '1', WORKTHINK_CONNECTOR_OWNER: user.username,
+    HOME: home, WORKTHINK_HOME: config })
+  user.isAdmin = false
+  user.personalRoot = join(config, 'workspaces', 'default-workspace')
+  const other = join(config, 'workspaces', 'other'), project = join(home, 'reports')
+  for (const dir of [user.personalRoot, other, project]) await mkdir(dir, { recursive: true })
+  policy.mode = 'danger-full-access'
+  session.header.cwd = policy.workspaceRoot = user.personalRoot
+  const current = () => workspace(ctx, user, 'mine')
+  assert.throws(current, code(403))
+  user.checkPlatform = async () => true
+  assert.equal(current(), user.personalRoot)
+  policy.workspaceRoot = other
+  assert.throws(current, code(403))
+  policy.workspaceRoot = project
+  assert.equal(current(), project)
+  assert.equal(officePath(project, 'report.DOCX').format, 'docx')
+  for (const ext of ['xlsx', 'pptx']) assert.throws(() => officePath(project, 'report.' + ext), code(415))
+  policy.workspaceRoot = home
+  assert.equal(current(), home)
+  assert.throws(() => officePath(home, join(user.personalRoot, 'private.docx')), code(403))
+  assert.throws(() => officePath(home, '.ssh/private.docx'), code(403))
+  process.env.WORKTHINK_CONNECTOR_OWNER = 'other'
+  assert.throws(current, code(403))
+})
+
+test('a revoked platform login blocks opening, manual save and delayed selection writes', async t => {
+  let active = false, replaced = 0
+  const { call, user, path, service } = await fixture(t, async () => ({
+    doc: { revision: 1 }, state: () => ({}), close: async () => {},
+    selected: async () => 'original', snapshot: async () => ({ bytes: Buffer.from('edited') }),
+    async replaceSelection() { replaced++; active = false },
+  }))
+  user.checkPlatform = async () => active
+  await assert.rejects(call({ action: 'open', path }), code(403))
+  active = true
+  const { id } = await call({ action: 'open', path })
+  const share = async () => {
+    const { review: { reference } } = await call({ id, action: 'capture' })
+    await call({ id, action: 'share', reference })
+    service.observe('mine', { type: 'user/message', data: { source: { kind: 'user' },
+      content: [{ type: 'text', text: 'reference=' + reference }] } })
+    return () => service.rewrite('mine', reference, 'edited', '精简', signal)
+  }
+  const beforeTool = await share()
+  active = false
+  await assert.rejects(beforeTool(), code(403))
+  assert.equal(replaced, 0)
+  await assert.rejects(call({ id, action: 'save' }), code(403))
+  active = true
+  const beforeCommit = await share()
+  await assert.rejects(beforeCommit(), code(403))
+  assert.equal(replaced, 1)
+  assert.equal((await call({ id, action: 'status' })).epoch, 1)
+  assert.equal(await readFile(path, 'utf8'), 'original')
+  await service.dispose()
+})
+
 test('save rejects stale same-length contents and lost authority; no partial target or extra draft', async t => {
   const { path, personalRoot, file } = await fixture(t)
   file.digest = (await file.read()).digest

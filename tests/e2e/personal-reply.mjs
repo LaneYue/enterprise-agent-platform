@@ -26,6 +26,13 @@ function* call(tools,name,id,params) {
   yield { type:'finish', reason:{kind:'tool-calls'} }
 }
 
+function* reply(text) {
+  yield { type:'block-start', index:0, blockType:'text' }
+  yield { type:'text-delta', index:0, text }
+  yield { type:'block-end', index:0, block:{type:'text', text} }
+  yield { type:'finish', reason:{kind:'stop'} }
+}
+
 export const inject = sales ? ['llm'] : ['llm', 'officeKit']
 export function apply(ctx) {
   ctx.llm.registerAdapter(['test-plan'], new class extends LlmAdapter {
@@ -35,6 +42,16 @@ export function apply(ctx) {
     async *stream({ purpose, tools, messages }) {
       // Bash exit notices also use the user role.
       const prompt=messages.findLast(m=>m.role==='user' && m.source.kind==='user')
+      const selection=prompt?.content.find(b=>b.type==='text' && b.text.includes('文档选区'))?.text
+      if (!purpose && sales && selection) {
+        const reference=selection.match(/reference=([a-f0-9-]{36})/)?.[1]
+        if (!reference || !selection.includes('把标题翻译成中文')) throw Error('Missing DOCX selection or instruction')
+        const result=messages.findLast(m=>m.role==='tool' && m.toolCallId==='pilot_rewrite')
+        if (!result) return yield* call(tools,'office_edit_selection','pilot_rewrite',{
+          reference,text:'办公文档往返验证',reason:'将英文标题译为中文。',
+        })
+        return yield* reply(result.isError ? '选区未写入。' : '已翻译标题并保存。')
+      }
       const replay=sales && prompt?.content.some(b=>b.type==='text' && b.text.includes('验证超时恢复'))
       if (!purpose && replay) {
         const output=name=>messages.findLast(m=>m.role==='tool' && m.toolCallId===name)
@@ -75,10 +92,7 @@ export function apply(ctx) {
       }
       const text = purpose ? '个人 Python 工具' : replay ? '超时后已恢复并发布第二版。' :
         (ok ? '汇总已完成，合计为 ' + match[1] + '。' : '工具测试未完成。')
-      yield { type:'block-start', index:0, blockType:'text' }
-      yield { type:'text-delta', index:0, text }
-      yield { type:'block-end', index:0, block:{type:'text', text} }
-      yield { type:'finish', reason:{kind:'stop'} }
+      yield* reply(text)
     }
   })
 }
