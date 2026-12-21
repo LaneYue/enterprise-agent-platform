@@ -32,6 +32,37 @@ export async function office({ home, employee, colleague, browser, settings, pag
   const tab = name => page.getByRole('tab').filter({ hasText: name }).first()
   const paper = editor.locator('.wo-paper[data-rendered="true"]')
   const input = editor.getByRole('textbox', { name: '文档输入' })
+  const zoom = editor.getByLabel('缩放', { exact: true })
+  async function wheelZoom(deltaY, count = 1) {
+    const before = await paper.boundingBox()
+    const viewport = await editor.locator('.wo-scroll').boundingBox()
+    const x = Math.round(viewport.x + viewport.width * .35)
+    const y = Math.round(viewport.y + viewport.height * .45)
+    const previous = Number(await zoom.inputValue())
+    const repaint = page.waitForResponse(r => r.url().endsWith('/office/edit') && r.request().postDataJSON().action === 'render')
+    await page.mouse.move(x, y)
+    await page.keyboard.down('Control')
+    try {
+      for (let i = 0; i < count; i++) await page.mouse.wheel(0, deltaY)
+    } finally { await page.keyboard.up('Control') }
+    assert.ok((await repaint).ok())
+    await painted()
+    const after = await paper.boundingBox()
+    const percent = Number(await zoom.inputValue())
+    assert.ok(percent > 0 && (before.width - after.width) * deltaY > 0)
+    if (previous > 0) {
+      const expected = Math.max(10, Math.min(300, previous - count * deltaY / 10))
+      assert.ok(Math.abs(percent - expected) < .01, 'Expected ' + expected + '%, got ' + percent + '%')
+    }
+    assert.equal(await zoom.evaluate(el => el.selectedOptions[0].textContent), Math.round(percent) + '%')
+    if (after.width > viewport.width && deltaY < 0) {
+      assert.ok(Math.abs(after.x + (x - before.x) * after.width / before.width - x) < 2)
+    }
+    if (after.height > viewport.height && deltaY < 0) {
+      assert.ok(Math.abs(after.y + (y - before.y) * after.height / before.height - y) < 2)
+    }
+    assert.deepEqual(await editor.locator('.wo-scroll').boundingBox(), viewport)
+  }
   const saved = () => editor.getByText('已保存', { exact: true }).waitFor()
   const dirty = () => btn('保存').waitFor()
   const request = editor.getByRole('textbox', { name: '改写要求' })
@@ -54,12 +85,15 @@ export async function office({ home, employee, colleague, browser, settings, pag
       return style.borderRadius === '50%' && (!style.cornerShape || ['round', 'superellipse(1)'].includes(style.cornerShape))
     }))
   }
-  const screen = async name => {
+  const painted = async () => {
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
     await page.waitForFunction(() => {
       const surface = [...document.querySelectorAll('.wo-stage')].find(e => e.clientWidth)
       return surface && surface.dataset.frame === surface.querySelector('canvas').dataset.frame
     }, undefined, { timeout: 15000 })
+  }
+  const screen = async name => {
+    await painted()
     await snap(name)
   }
   const files = page.getByRole('button', { name: /^文件 浏览工作区文件树/ })
@@ -81,6 +115,11 @@ export async function office({ home, employee, colleague, browser, settings, pag
   const { sessionId } = source.request().postDataJSON()
   const { id } = await source.json()
   await screen('word')
+  assert.ok(await editor.evaluate(el => {
+    const passes = (selector, ctrlKey) => el.querySelector(selector).dispatchEvent(
+      new WheelEvent('wheel', { deltaY: 100, ctrlKey, bubbles: true, cancelable: true }))
+    return passes('.wo-paper', false) && passes('.wo-tools', true)
+  }))
   assert.equal(await btn('保存').count(), 0)
   assert.equal(await btn('历史版本').count(), 0)
   assert.equal(await btn('AI 修改').count(), 0)
@@ -145,6 +184,10 @@ export async function office({ home, employee, colleague, browser, settings, pag
   await page.keyboard.insertText('保留未发的草稿')
   await selectLine(1)
   await request.fill('润色')
+  await wheelZoom(-100)
+  assert.equal(await request.inputValue(), '润色')
+  assert.ok(await request.evaluate(el => document.activeElement === el))
+  assert.ok(await editor.locator('.wo-highlight').first().isVisible())
   await checkPrompt(false)
   await screen('prompt')
   await request.press('Enter')
@@ -160,6 +203,8 @@ export async function office({ home, employee, colleague, browser, settings, pag
   assert.equal(await btn('定位修改').count(), 0)
   assert.equal(await btn('撤销').count(), 0)
   await screen('review')
+  await wheelZoom(100)
+  assert.ok(await marks.first().isVisible())
   const committed = readFileSync(docPath)
   const range = await marks.first().boundingBox()
   await page.mouse.click(range.x + range.width / 2, range.y + range.height / 2)
@@ -231,6 +276,8 @@ export async function office({ home, employee, colleague, browser, settings, pag
   await selectLine(1)
   await request.fill('精简')
   await checkPrompt(false)
+  await wheelZoom(-17, 12)
+  assert.equal(await request.inputValue(), '精简')
   const boxOnPhone = await editor.locator('.wo-floating').boundingBox()
   assert.ok(boxOnPhone.x >= 0 && boxOnPhone.x + boxOnPhone.width <= 375)
   await screen('selection-mobile')
@@ -240,11 +287,19 @@ export async function office({ home, employee, colleague, browser, settings, pag
   await page.emulateMedia({ colorScheme: 'light' })
   await page.getByRole('button', { name:'新标签页', exact:true }).click()
   await open('业绩.xlsx')
+  await zoom.selectOption('100')
+  await painted()
   await paper.click({ position: { x: 196, y: 25 } })
   const cell = editor.getByLabel('单元格内容')
   await editor.locator('input[aria-label="定位单元格"][value="B2"]').waitFor()
   assert.equal(await cell.inputValue(), '210')
   await cell.fill('338')
+  await wheelZoom(-100)
+  assert.equal(await cell.inputValue(), '338')
+  assert.ok(await cell.evaluate(el => document.activeElement === el))
+  await wheelZoom(100)
+  assert.equal(await editor.locator('.wo-columns [data-active=true]').innerText(), 'B')
+  assert.equal(await editor.locator('.wo-rows [data-active=true]').innerText(), '2')
   await cell.press('Enter')
   await dirty()
   await screen('sheet')
@@ -283,6 +338,8 @@ export async function office({ home, employee, colleague, browser, settings, pag
   await paper.dblclick({ position: { x: box.width * .112, y: box.height * .18 } })
   await page.keyboard.insertText('一季度')
   await dirty()
+  await wheelZoom(-100)
+  assert.ok(await editor.getByLabel('幻灯片输入').evaluate(el => document.activeElement === el))
   await btn('保存').click()
   await saved()
   await screen('slides')
@@ -358,8 +415,14 @@ export async function office({ home, employee, colleague, browser, settings, pag
   await open(longName)
   await input.press('Control+End')
   await page.waitForFunction(() => [...document.querySelectorAll('.wo-scroll')].some(e => e.scrollTop > e.clientHeight && e.clientHeight > 0))
-  await editor.getByLabel('缩放', { exact: true }).selectOption('125')
-  await paper.waitFor()
+  await zoom.selectOption('125')
+  await painted()
+  await wheelZoom(-17, 12)
+  await wheelZoom(-2400)
+  await wheelZoom(3400)
+  await zoom.selectOption('125')
+  await painted()
+  console.log('Ctrl+wheel zoom, limits, anchor, focus and drafts passed for DOCX, XLSX and PPTX')
   await input.press('Control+End')
   await input.press('Home')
   await input.press('Shift+End')

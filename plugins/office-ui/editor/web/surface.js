@@ -5,6 +5,11 @@ const navigation = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', '
   'PageUp', 'PageDown', 'Enter', 'Tab', 'Backspace', 'Delete', 'Escape'])
 const shortcuts = { a: 'SelectAll', b: 'Bold', i: 'Italic', u: 'Underline', z: 'Undo', y: 'Redo' }
 
+function placeTile(canvas, { x, y, w, h }, scale) {
+  Object.assign(canvas.style, { left: x * scale + 'px', top: y * scale + 'px',
+    width: w * scale + 'px', height: h * scale + 'px' })
+}
+
 export function surfaceComponent(React) {
   const { createElement: h, useEffect, useLayoutEffect, useRef, useState } = React
   function labels(entries, row, ratio, active) {
@@ -18,7 +23,7 @@ export function surfaceComponent(React) {
       }, label)
     })
   }
-  return function Surface({ doc, client, zoom, locked, editor, edit, save, ask, warn, cellInput, prompt, reveal }) {
+  return function Surface({ doc, client, zoom, setZoom, locked, editor, edit, save, ask, warn, cellInput, prompt, reveal }) {
     const scroller = useRef()
     const surface = useRef()
     const canvas = useRef()
@@ -72,17 +77,75 @@ export function surfaceComponent(React) {
       setGrid({})
     }, [doc.part, client, doc.epoch])
 
-    // Retain the document point under the center when resizing or zooming.
-    // Keep the top anchored when the user has not scrolled yet.
     const previousScale = useRef(0)
+    const wheel = useRef()
+    useLayoutEffect(() => {
+      const stage = scroller.current.parentElement
+      const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+      let animation, anchor
+      function step() {
+        animation = null
+        const p = wheel.current
+        if (!p) return
+        const remaining = p.target - p.zoom
+        if (Math.abs(remaining) < 0.25 || reduced.matches) {
+          p.zoom = p.target
+        } else {
+          p.zoom += remaining * 0.45
+          animation = requestAnimationFrame(step)
+        }
+        setZoom(p.zoom)
+      }
+      function onWheel(e) {
+        if (!e.ctrlKey || !e.deltaY) return
+        e.preventDefault()
+        const scale = previousScale.current
+        if (!scale) return
+        // One notch is typically 100 CSS pixels or three lines. Keep fractional deltas.
+        const delta = e.deltaY * (e.deltaMode === 1 ? 10 / 3 : e.deltaMode === 2 ? 30 : 0.1)
+        const start = scale * 1500
+        const pending = wheel.current?.target ?? start
+        const from = (pending - start) * delta > 0 ? start : pending
+        const target = Math.max(10, Math.min(300, from - delta))
+        if (target === start) {
+          wheel.current = null
+          return
+        }
+        const rect = surface.current.getBoundingClientRect()
+        const { clientX, clientY } = e
+        // Keep subpixel precision across a burst. Scroll offsets round to CSS pixels.
+        const at = (offset, previous) => Math.abs(offset - previous * scale) < 1 ? previous : offset / scale
+        anchor = wheel.current = {
+          x: at(clientX - rect.left, anchor?.x), y: at(clientY - rect.top, anchor?.y),
+          clientX, clientY, zoom: start, target }
+        if (!animation) animation = requestAnimationFrame(step)
+      }
+      stage.addEventListener('wheel', onWheel, { passive: false })
+      return () => {
+        stage.removeEventListener('wheel', onWheel)
+        cancelAnimationFrame(animation)
+        wheel.current = null
+      }
+    }, [client, doc.part, doc.epoch, setZoom])
+
     useLayoutEffect(() => {
       if (!width || !height) return
       const frame = scroller.current
       const ratio = scale / previousScale.current
       if (previousScale.current && ratio !== 1) {
-        if (frame.scrollTop > 0) frame.scrollTop = (frame.scrollTop + height / 2) * ratio - height / 2
-        if (frame.scrollLeft > 0) frame.scrollLeft = (frame.scrollLeft + width / 2) * ratio - width / 2
-        paintedOnce(false)
+        const p = wheel.current
+        if (p && p.zoom === zoom) {
+          // Measure after layout to include centered slides and sheet headers.
+          const rect = surface.current.getBoundingClientRect()
+          frame.scrollBy(rect.left + p.x * scale - p.clientX, rect.top + p.y * scale - p.clientY)
+          if (p.zoom === p.target) wheel.current = null
+        } else {
+          wheel.current = null
+          if (frame.scrollTop > 0) frame.scrollTop = (frame.scrollTop + height / 2) * ratio - height / 2
+          if (frame.scrollLeft > 0) frame.scrollLeft = (frame.scrollLeft + width / 2) * ratio - width / 2
+        }
+        // Keep the last tile visible until the sharp native repaint arrives.
+        if (picture.current) placeTile(canvas.current, picture.current, scale)
       }
       previousScale.current = scale
       delete canvas.current.dataset.frame
@@ -121,11 +184,10 @@ export function surfaceComponent(React) {
             if (target.width !== pixelsX) target.width = pixelsX
             if (target.height !== pixelsY) target.height = pixelsY
             target.getContext('2d').drawImage(image, 0, top)
-            picture.current = { key, frame: version }
+            picture.current = { key, frame: version, x, y, w, h }
             target.dataset.frame = String(version)
-            if (grid) setGrid({ ...grid, ratio: pixelsX / (w * scale) })
-            Object.assign(target.style, { left: x * scale + 'px', top: y * scale + 'px',
-              width: w * scale + 'px', height: h * scale + 'px' })
+            if (grid) setGrid({ ...grid, scale: pixelsX / w })
+            placeTile(target, picture.current, scale)
             paintedOnce(true)
             paintError(false)
           }
@@ -147,7 +209,7 @@ export function surfaceComponent(React) {
         if (columns.current) columns.current.style.transform = 'translateX(' + (-frame.scrollLeft) + 'px)'
         pending = true
         clearTimeout(timer)
-        timer = setTimeout(draw, 25)
+        timer = setTimeout(draw, wheel.current ? 100 : 25)
       }
       update()
       frame.addEventListener('scroll', update, { passive: true })
@@ -325,9 +387,9 @@ export function surfaceComponent(React) {
     const anchor = doc.selection[0]
     return h('div', { className: 'wo-stage', 'data-frame': doc.frame },
       sheet && h('div', { className: 'wo-columns', 'aria-hidden': true },
-        h('div', { ref: columns }, labels(grid.columns, false, grid.ratio, doc.address?.replace(/\d+/g, '')))),
+        h('div', { ref: columns }, labels(grid.columns, false, grid.scale / scale, doc.address?.replace(/\d+/g, '')))),
       sheet && h('div', { className: 'wo-rows', 'aria-hidden': true },
-        h('div', { ref: rows }, labels(grid.rows, true, grid.ratio, doc.address?.replace(/\D+/g, '')))),
+        h('div', { ref: rows }, labels(grid.rows, true, grid.scale / scale, doc.address?.replace(/\D+/g, '')))),
       h('div', { ref: scroller, className: 'wo-scroll' },
         h('div', {
           ref: surface, className: 'wo-paper', style: { width: doc.width * scale, height: doc.height * scale,
