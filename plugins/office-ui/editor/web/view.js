@@ -1,6 +1,8 @@
 // Better Sidebar owns the title and path. Keep one formatting row here.
 import { surfaceComponent } from './surface.js'
 
+const zoomLevels = [10, 25, 50, 75, 100, 125, 150, 200, 250, 300]
+
 function connect(sessionId) {
   let id, tail = Promise.resolve(), closed = false
   async function request(action, data = {}, signal) {
@@ -464,7 +466,7 @@ export function createEditor(React, ctx, bindChange) {
           h(More, { loadVersions, download, reload: () => reload(), disabled })),
         sheet && !locked && h(SheetBar, { doc, edit, cellInput, focus, save, onDraft: changeCellDraft }),
         panel,
-        h(Surface, { key: generation, doc, client: client.current, zoom, locked, editor, edit, save, ask, warn, cellInput,
+        h(Surface, { key: generation, doc, client: client.current, zoom, setZoom, locked, editor, edit, save, ask, warn, cellInput,
           prompt, reveal }),
         h('div', { className: 'wo-row wo-footer' },
           word ? h('span', null, '共 ' + doc.parts.length + ' 页') :
@@ -472,9 +474,10 @@ export function createEditor(React, ctx, bindChange) {
               onChange: e => edit({ op: 'part', part: Number(e.target.value) }) },
             ...doc.parts.map((label, i) => h('option', { key: i, value: i }, sheet ? label : '第 ' + (i + 1) + ' 张，共 ' + doc.parts.length + ' 张'))),
           h('span', { className: 'wo-space wo-hint' }, sheet ? '单击单元格后编辑' : word ? null : '双击文本框编辑'),
-          h('select', { 'aria-label': '缩放', value: zoom, onChange: e => setZoom(Number(e.target.value)) },
+          h('select', { 'aria-label': '缩放', title: '按住 Ctrl 滚动鼠标滚轮缩放', value: zoom, onChange: e => setZoom(Number(e.target.value)) },
             h('option', { value: 0 }, sheet ? '默认' : '自动缩放'),
             !sheet && h('option', { value: -1 }, '适应宽度'),
-            ...[50, 75, 100, 125, 150, 200].map(n => h('option', { key: n, value: n }, n + '%'))))))
+            zoom > 0 && !zoomLevels.includes(zoom) && h('option', { value: zoom, hidden: true }, Math.round(zoom) + '%'),
+            ...zoomLevels.map(n => h('option', { key: n, value: n }, n + '%'))))))
   }
 }
