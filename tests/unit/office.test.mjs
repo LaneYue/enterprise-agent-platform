@@ -7,7 +7,7 @@ import * as fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { parseRequest } from '../../plugins/office-ui/editor/http.js'
 import { EditorService } from '../../plugins/office-ui/editor/service.js'
-import { changedBand } from '../../plugins/office-ui/editor/engine.js'
+import { changedBand, NativeView } from '../../plugins/office-ui/editor/engine.js'
 import { OfficeFile, officePath, workspace } from '../../plugins/office-ui/editor/files.js'
 import { editSelectionTool, validReplacement } from '../../plugins/office-ui/editor/ai.js'
 import { apply } from '../../plugins/office-ui/index.js'
@@ -311,6 +311,21 @@ test('failed imports do not consume the per-user engine allowance', async t => {
   for (let i = 0; i < 4; i++) await assert.rejects(call({ action: 'open', path }), /import failed/)
   assert.equal(service.records.size, 0)
   await service.dispose()
+})
+
+test('Writer uses individual page bounds and invalidates the whole tile after repagination', async () => {
+  const initialInfo = { width: 9600, height: 16000, parts: [{}, {}],
+    rectangles: '1700, 280, 6200, 8900; 0, 0, 0, 0; 350, 9460, 8900, 6200;' }
+  const doc = {
+    initialInfo, onEvent(callback) { this.notify = callback },
+    input() { this.notify({ kind: 'callback', type: 0, payload: '2000, 500, 50, 180' }) },
+    getInfo() { return { ...initialInfo, rectangles: '350, 280, 8900, 6200; 1700, 6760, 6200, 8900' } },
+  }
+  const view = new NativeView(doc, 'docx')
+  assert.deepEqual(view.state().pages, [[1700, 280, 6200, 8900], [350, 9460, 8900, 6200]])
+  await view.edit({ op: 'text', text: 'x' })
+  assert.deepEqual(view.state().pages, [[350, 280, 8900, 6200], [1700, 6760, 6200, 8900]])
+  assert.equal(changedBand(view.changes, 0, { y: 0, height: 16000 }, 800).height, 800)
 })
 
 test('incremental paint covers every change since the last displayed frame, falling back for unknown damage', () => {

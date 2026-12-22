@@ -10,6 +10,26 @@ function placeTile(canvas, { x, y, w, h }, scale) {
     width: w * scale + 'px', height: h * scale + 'px' })
 }
 
+// Writer returns transparent gaps on Linux and white gaps on Windows.
+// Clear only the incoming band, then clip it to the actual sheets of paper.
+function paintTile(canvas, image, top, pages, { x, y, w, h }) {
+  const ctx = canvas.getContext('2d')
+  ctx.clearRect(0, top, image.width, image.height)
+  if (pages?.length) {
+    const sx = canvas.width / w, sy = canvas.height / h
+    ctx.save()
+    ctx.beginPath()
+    for (const [left, start, width, height] of pages) {
+      if (start < y + h && start + height > y) {
+        ctx.rect((left - x) * sx, (start - y) * sy, width * sx, height * sy)
+      }
+    }
+    ctx.clip()
+  }
+  ctx.drawImage(image, 0, top)
+  if (pages?.length) ctx.restore()
+}
+
 export function surfaceComponent(React) {
   const { createElement: h, useEffect, useLayoutEffect, useRef, useState } = React
   function labels(entries, row, ratio, active) {
@@ -183,8 +203,9 @@ export function surfaceComponent(React) {
             const target = canvas.current
             if (target.width !== pixelsX) target.width = pixelsX
             if (target.height !== pixelsY) target.height = pixelsY
-            target.getContext('2d').drawImage(image, 0, top)
-            picture.current = { key, frame: version, x, y, w, h }
+            const tile = { key, frame: version, x, y, w, h }
+            paintTile(target, image, top, doc.pages, tile)
+            picture.current = tile
             target.dataset.frame = String(version)
             if (grid) setGrid({ ...grid, scale: pixelsX / w })
             placeTile(target, picture.current, scale)
@@ -392,11 +413,13 @@ export function surfaceComponent(React) {
         h('div', { ref: rows }, labels(grid.rows, true, grid.scale / scale, doc.address?.replace(/\D+/g, '')))),
       h('div', { ref: scroller, className: 'wo-scroll' },
         h('div', {
-          ref: surface, className: 'wo-paper', style: { width: doc.width * scale, height: doc.height * scale,
+          ref: surface, className: doc.pages?.length ? 'wo-paper wo-paged' : 'wo-paper',
+          style: { width: doc.width * scale, height: doc.height * scale,
             marginTop: slides ? Math.max(0, (height - doc.height * scale) / 2) : 0 },
           onPointerDown: down, onPointerMove: move, onPointerUp: up, onPointerCancel: up,
           'data-rendered': painted && !failed ? 'true' : 'false',
         },
+        doc.pages?.map((page, i) => h('span', { key: 'page-' + i, className: 'wo-page', 'aria-hidden': true, style: bounds(page) })),
         h('canvas', { ref: canvas, 'aria-label': 'Office 页面', role: 'img', hidden: !painted }),
         ...marked.map((item, i) => h('span', { key: 'change-' + i, 'aria-hidden': true,
           className: 'wo-mark', style: bounds(item) })),

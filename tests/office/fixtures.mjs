@@ -35,6 +35,36 @@ export function word(lines = ['月度经营简报', '本月营收 200 万元。'
   })
 }
 
+export function pagedTable() {
+  const main = 'word/document.xml'
+  const w = ns + '/wordprocessingml/2006/main'
+  const columns = ['Record', 'Site', 'Sample', 'Day', 'Result', 'Unit', 'Limit', 'Status']
+  const borders = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(side =>
+    `<w:${side} w:val="single" w:sz="6" w:color="444444"/>`).join('')
+  // Roughly 37 landscape pages, including repeated column headings.
+  const rows = Array.from({ length: 621 }, (_, i) => {
+    const cells = i ? ['ROW-' + String(i).padStart(3, '0'), 'Site ' + Math.ceil(i / 10), 'S' + i, i,
+      100 + i, 'mg/L', 150, i > 50 ? 'High' : 'Normal'] : columns
+    return `<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="480"/>${i ? '' : '<w:tblHeader/>'}</w:trPr>
+      ${cells.map(value => `<w:tc><w:p><w:r><w:t>${value}</w:t></w:r></w:p></w:tc>`).join('')}</w:tr>`
+  })
+  return Buffer.from(pack(main, {
+    [main]: ['wordprocessingml.document.main', `<w:document xmlns:w="${w}" xmlns:r="${rel}"><w:body>
+      <w:tbl><w:tblPr><w:tblW w:w="14400" w:type="dxa"/><w:tblBorders>${borders}</w:tblBorders>
+      <w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>${'<w:gridCol w:w="1800"/>'.repeat(columns.length)}</w:tblGrid>
+      ${rows.join('')}</w:tbl><w:p/><w:sectPr>
+      <w:headerReference w:type="default" r:id="rId1"/><w:footerReference w:type="default" r:id="rId2"/>
+      <w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/>
+      <w:pgMar w:top="1440" w:right="720" w:bottom="1440" w:left="720" w:header="720" w:footer="720" w:gutter="0"/>
+      </w:sectPr></w:body></w:document>`],
+    'word/header1.xml': ['wordprocessingml.header', `<w:hdr xmlns:w="${w}"><w:p><w:r><w:t>Sample report</w:t></w:r></w:p></w:hdr>`],
+    'word/footer1.xml': ['wordprocessingml.footer', `<w:ftr xmlns:w="${w}"><w:p><w:r><w:t xml:space="preserve">Page </w:t></w:r>
+      <w:fldSimple w:instr="PAGE"><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p></w:ftr>`],
+  }, {
+    'word/_rels/document.xml.rels': relationships([['header', 'header1.xml'], ['footer', 'footer1.xml']]),
+  }))
+}
+
 export function workbook(rows = [['部门', '本月业绩', '达成率'], ['渠道一组', 210, '105%'], ['渠道二组', 182, '91%']]) {
   const main = 'xl/workbook.xml'
   const sheet = ns + '/spreadsheetml/2006/main'

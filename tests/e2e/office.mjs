@@ -2,7 +2,73 @@ import assert from 'node:assert/strict'
 import { writeFileSync, readFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { word, workbook, slides, xml } from '../office/fixtures.mjs'
+import { word, workbook, slides, xml, pagedTable } from '../office/fixtures.mjs'
+
+export async function checkPagedTable(page, name, snap) {
+  const editor = page.locator('.wo-editor[data-format="docx"]:visible')
+  const paper = editor.locator('.wo-paper[data-rendered="true"]')
+  const pages = paper.locator('.wo-page')
+  await pages.nth(30).waitFor({ timeout: 20000 })
+  const viewport = page.viewportSize()
+  await page.setViewportSize({ width: 1920, height: 950 })
+  const zoom = editor.getByLabel('缩放', { exact: true })
+  await zoom.selectOption('75')
+  await paper.dispatchEvent('wheel', { ctrlKey: true, deltaY: -30, clientX: 100, clientY: 100 })
+  await zoom.locator('option[value="78"]:checked').waitFor({ state: 'attached' })
+
+  async function gap(index, position = .5) {
+    await pages.nth(index).evaluate((el, position) => {
+      const scroll = el.closest('.wo-scroll')
+      scroll.scrollTop = el.offsetTop - scroll.clientHeight * position
+    }, position)
+    // A reused canvas must be transparent between the footer and next header,
+    // even when the previous viewport had table rows at the same pixel offset.
+    await page.waitForFunction(() => {
+      const canvas = [...document.querySelectorAll('.wo-paged canvas')].find(el => el.clientWidth)
+      return canvas && canvas.dataset.frame === canvas.closest('.wo-stage').dataset.frame &&
+        canvas.getBoundingClientRect().top <= canvas.closest('.wo-scroll').getBoundingClientRect().top &&
+        canvas.getBoundingClientRect().bottom >= canvas.closest('.wo-scroll').getBoundingClientRect().bottom
+    })
+    assert(await pages.nth(index).evaluate(el => {
+      const canvas = el.parentElement.querySelector('canvas')
+      const box = canvas.getBoundingClientRect()
+      const top = el.getBoundingClientRect().top
+      const bottom = el.previousElementSibling.getBoundingClientRect().bottom
+      const mid = Math.floor(((top + bottom) / 2 - box.top) * canvas.height / box.height)
+      return top > bottom && mid > 0 && mid < canvas.height &&
+        !canvas.getContext('2d').getImageData(0, mid, canvas.width, 1).data.some(Boolean)
+    }), 'Old pixels in the gap between Word pages')
+  }
+  await gap(1, .25)
+  await gap(30)
+  await snap('word-table-78')
+  await gap(1)
+  const box = await pages.nth(1).boundingBox()
+  await page.mouse.click(box.x + box.width * .08, box.y + box.height * .17)
+  const input = editor.getByRole('textbox', { name: '文档输入' })
+  await input.press('Home')
+  await input.press('Shift+End')
+  const selection = await editor.locator('.wo-highlight').first().boundingBox()
+  assert(selection.y > box.y && selection.y < box.y + box.height * .21)
+  await page.keyboard.insertText('CHECKED')
+  const save = editor.getByRole('button', { name: '保存', exact: true })
+  await save.waitFor()
+  await page.getByRole('tab').filter({ hasText: '文件' }).first().click()
+  await page.getByRole('tab').filter({ hasText: name }).first().click()
+  await save.waitFor()
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.setViewportSize({ width: 390, height: 760 })
+  await zoom.selectOption('100')
+  await gap(1)
+  await snap('word-table-narrow-dark')
+  await page.setViewportSize(viewport)
+  await page.emulateMedia({ colorScheme: 'light' })
+  await zoom.selectOption('75')
+  await gap(1)
+  await save.click()
+  await editor.getByText('已保存', { exact: true }).waitFor()
+  console.log('DOCX table gaps, scrolling at 78%, selection on page two and narrow dark view passed')
+}
 
 export async function office({ home, employee, colleague, browser, settings, page, snap, openPage, signIn, send }) {
   const folder = join(home, 'workspaces', employee.username)
@@ -23,6 +89,7 @@ export async function office({ home, employee, colleague, browser, settings, pag
     (_, i) => '渠道 ' + (i + 1) + ' 的回款记录已复核。'), '最终验收段落']))
   writeFileSync(join(folder, '业绩.xlsx'), workbook())
   writeFileSync(join(folder, '简报.pptx'), slides())
+  writeFileSync(join(folder, '跨页表格.docx'), pagedTable())
   const editor = page.locator('.wo-editor:visible')
   const btn = name => editor.getByRole('button', { name, exact: true })
   const more = async name => {
@@ -471,4 +538,9 @@ export async function office({ home, employee, colleague, browser, settings, pag
   await saved()
   assert.deepEqual(readFileSync(join(folder, longName)), prior)
   console.log('Plain typing replaces selected text without AI, and the menu reload preserves the original')
+  await tab(longName).locator('[data-dockkit-tab-close]').click()
+  await page.getByRole('button', { name: '新标签页', exact: true }).click()
+  await open('跨页表格.docx')
+  await checkPagedTable(page, '跨页表格.docx', snap)
+  assert.match(xml(readFileSync(join(folder, '跨页表格.docx'))), /CHECKED/)
 }
