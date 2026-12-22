@@ -184,6 +184,19 @@ test('only rendered Office tiles carry the frame, position and validated spreads
   const grid={rows:[[0,'0'],[17,'1']],columns:[[0,''],[136,'A']]}
   const sheet={...input,'x-office-grid':JSON.stringify({...grid,extra:'private'})}
   assert.deepEqual(JSON.parse(responseHeaders(sheet,path)['x-office-grid']),grid)
+  const forward=fields=>JSON.parse(responseHeaders({...input,
+    'x-office-grid':JSON.stringify({...grid,...fields,extra:'private'})},path)['x-office-grid'])
+  const cell=[9000,13800,1800,300,5,46]
+  const scale=82/1500
+  assert.deepEqual(forward({scale,cell}),{...grid,scale,cell})
+  const last=[0,0,1,1,16383,1048575]
+  for(const scale of [1/160,1]) assert.deepEqual(forward({scale,cell:last}),{...grid,scale,cell:last})
+  for(const scale of ['0.1',null,0,1/161,1.01]) assert.deepEqual(forward({scale,cell}),{...grid,cell})
+  for(const cell of [null,{},[0,0,1,1,1],[0,0,1,1,1,1,'private'],[0,0,1,1,1,'1'],
+    [-1,0,1,1,0,0],[0,0.5,1,1,0,0],[0,0,0,1,0,0],[0,0,1,0,0,0],
+    [0x7fffffff,0,1,1,0,0],[0,0x7fffffff,1,1,0,0],[0,0,1,1,16384,0],[0,0,1,1,0,1048576]]) {
+    assert.deepEqual(forward({scale,cell}),{...grid,scale})
+  }
   assert(!responseHeaders(sheet,'/sidebar/file')['x-office-grid'])
   assert(!responseHeaders({...sheet,'content-type':'application/json'},path)['x-office-grid'])
   for(const rows of [null,[[0,'bad label']],[[1.5,'1']],Array(257).fill([0,'1'])]) {

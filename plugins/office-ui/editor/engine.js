@@ -25,14 +25,14 @@ function rect(text) {
 // Paint-invalidation rectangles are relative to the document. Keep the
 // complete width so neighboring partial paints share an identical scale.
 // A missing frame, unknown damage or a viewport change gets a full repaint.
-export function changedBand(history, since, area, h) {
+export function changedBand(history, since, area, h, step = 1) {
   const full = { area, top: 0, height: h }
   if (!Number.isSafeInteger(since) || !history.length || since < history[0].frame - 1) return full
   const changes = history.filter(item => item.frame > since)
   if (!changes.length || changes.some(item => !item.band)) return full
   const ratio = h / area.height
-  const top = Math.max(0, Math.floor((Math.min(...changes.map(c => c.band[0])) - area.y) * ratio) - 3)
-  const bottom = Math.min(h, Math.ceil((Math.max(...changes.map(c => c.band[1])) - area.y) * ratio) + 3)
+  const top = Math.max(0, Math.floor(((Math.min(...changes.map(c => c.band[0])) - area.y) * ratio - 3) / step) * step)
+  const bottom = Math.min(h, Math.ceil(((Math.max(...changes.map(c => c.band[1])) - area.y) * ratio + 3) / step) * step)
   if (bottom <= top) return full
   const y = Math.round(top / ratio)
   const height = Math.round(bottom / ratio) - y
@@ -126,22 +126,35 @@ export class NativeView {
     const x = integer(request.x, width - 1)
     const y = integer(request.y, height - 1)
     const area = { x, y, width: integer(request.width, width - x, 1), height: integer(request.height, height - y, 1) }
-    const w = integer(request.pixelsX, 3072, 1)
-    const h = integer(request.pixelsY, 3072, 1)
+    let w = integer(request.pixelsX, 3072, 1)
+    let h = integer(request.pixelsY, 3072, 1)
     check(w * h <= 4000000 && area.width <= w * 160 && area.height <= h * 160)
+    // Calc rounds each row and column to whole pixels. A tiny difference
+    // between the two scales can accumulate into several rows of drift.
+    // Pad the raster to whole blocks, including partial repaints.
+    const sheet = this.format === 'xlsx'
+    const step = sheet ? 16 : 1
+    if (sheet) {
+      const twips = Math.max(step, Math.ceil(step * area.width / w))
+      w = Math.ceil(area.width / twips) * step
+      h = Math.ceil(area.height / twips) * step
+      check(w <= 3072 && h <= 3072 && w * h <= 4000000)
+      area.width = w / step * twips
+      area.height = h / step * twips
+    }
     const viewport = [x, y, area.width, area.height, w, h].join()
     const changed = viewport !== this.viewport
     if (changed) {
       await this.doc.setViewport({ ...area, pixelSize: w, twipSize: area.width })
       this.viewport = viewport
     }
-    const band = changedBand(this.changes, changed ? undefined : request.since, area, h)
+    const band = changedBand(this.changes, changed ? undefined : request.since, area, h, step)
     const tile = await this.doc.render(band.area, w, band.height)
     const png = await sharp(tile.pixels, { raw: { width: w, height: band.height, channels: 4 } })
       .png({ compressionLevel: 2 }).toBuffer()
     let grid
-    if (this.format === 'xlsx' && (changed || request.since === undefined)) {
-      grid = headers(await this.doc.getValues('ViewRowColumnHeaders', area))
+    if (sheet && (changed || request.since === undefined)) {
+      grid = { ...headers(await this.doc.getValues('ViewRowColumnHeaders', area)), scale: w / area.width, cell: this.cell }
     }
     return { png, top: band.top, frame: this.frame, grid }
   }

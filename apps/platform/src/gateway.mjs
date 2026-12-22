@@ -82,11 +82,19 @@ export function responseHeaders(headers, path) {
     }
     if (headers['x-office-grid']) {
       try {
-        const {rows,columns} = JSON.parse(headers['x-office-grid'])
+        const {rows,columns,scale,cell} = JSON.parse(headers['x-office-grid'])
         if ([rows,columns].every(axis => Array.isArray(axis) && axis.length <= 256 &&
           axis.every(item => Array.isArray(item) && item.length === 2 && Number.isSafeInteger(item[0]) &&
             typeof item[1] === 'string' && /^[A-Z0-9]{0,8}$/.test(item[1])))) {
-          result['x-office-grid'] = JSON.stringify({rows,columns})
+          const grid = {rows,columns}
+          if (Number.isFinite(scale) && scale >= 1/160 && scale <= 1) grid.scale = scale
+          if (Array.isArray(cell) && cell.length === 6 && cell.every(n => Number.isSafeInteger(n) && n >= 0)) {
+            // Native twip coordinates are signed 32-bit. XLSX indices are zero-based.
+            const [x,y,width,height,column,row] = cell
+            if (width && height && x + width <= 0x7fffffff && y + height <= 0x7fffffff &&
+              column < 16384 && row < 1048576) grid.cell = cell
+          }
+          result['x-office-grid'] = JSON.stringify(grid)
         }
       } catch { /* Discard invalid labels without dropping the rendered sheet. */ }
     }

@@ -65,7 +65,12 @@ export function pagedTable() {
   }))
 }
 
-export function workbook(rows = [['部门', '本月业绩', '达成率'], ['渠道一组', 210, '105%'], ['渠道二组', 182, '91%']]) {
+export function gridWorkbook() {
+  const rows = Array.from({ length: 100 }, (_, i) => Array.from('ABCDEFGHIJKLM', col => col + (i + 1)))
+  return workbook(rows, 'F47')
+}
+
+export function workbook(rows = [['部门', '本月业绩', '达成率'], ['渠道一组', 210, '105%'], ['渠道二组', 182, '91%']], marked) {
   const main = 'xl/workbook.xml'
   const sheet = ns + '/spreadsheetml/2006/main'
   const sheets = ['月度业绩', '任务']
@@ -78,12 +83,19 @@ export function workbook(rows = [['部门', '本月业绩', '达成率'], ['渠�
       <cols><col min="1" max="3" width="18" customWidth="1"/></cols>
       <sheetData>${(i ? [['跟进人']] : rows).map((row, n) => `<row r="${n + 1}">${row.map((v, m) => {
         const id = String.fromCharCode(65+m) + (n + 1)
-        return typeof v === 'number' ? `<c r="${id}"><v>${v}</v></c>` : `<c r="${id}" t="inlineStr"><is><t>${v}</t></is></c>`
+        const style = !i && id === marked ? ' s="1"' : ''
+        return typeof v === 'number' ? `<c r="${id}"${style}><v>${v}</v></c>` : `<c r="${id}"${style} t="inlineStr"><is><t>${v}</t></is></c>`
       }).join('')}</row>`).join('')}</sheetData></worksheet>`]
   }
-  return pack(main, files, {
-    'xl/_rels/workbook.xml.rels': relationships(sheets.map((_, i) => ['worksheet', 'worksheets/sheet' + (i + 1) + '.xml'])),
-  })
+  const links = sheets.map((_, i) => ['worksheet', 'worksheets/sheet' + (i + 1) + '.xml'])
+  if (marked) {
+    links.push(['styles', 'styles.xml'])
+    files['xl/styles.xml'] = ['spreadsheetml.styles', `<styleSheet xmlns="${sheet}">
+      <fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>
+      <fill><patternFill patternType="solid"><fgColor rgb="FFFF3333"/></patternFill></fill></fills>
+      <cellXfs count="2"><xf/><xf fillId="2" applyFill="1"/></cellXfs></styleSheet>`]
+  }
+  return pack(main, files, { 'xl/_rels/workbook.xml.rels': relationships(links) })
 }
 
 export function slides(titles = ['月度经营简报', '下月工作安排']) {

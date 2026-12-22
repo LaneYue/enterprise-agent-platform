@@ -4,10 +4,11 @@ import { performance } from 'node:perf_hooks'
 import { mkdtemp, mkdir, writeFile, readFile, rm, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import sharp from 'sharp'
 import { discoverRuntime } from '@deepseek-ai/libreoffice-kit'
 import { openDocument } from '@deepseek-ai/libreoffice-kit/editor'
 import { EditorService } from '../../plugins/office-ui/editor/service.js'
-import { word, workbook, slides, xml } from './fixtures.mjs'
+import { word, workbook, gridWorkbook, slides, xml } from './fixtures.mjs'
 
 const runtime = await discoverRuntime()
 const skip = runtime.nativePreview ? false : 'Host lacks a native Office editing engine'
@@ -21,14 +22,14 @@ const userMessage = (api, name, reference) => api.observe(name, { type: 'user/me
   data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'reference=' + reference }] } })
 const elapsed = start => Math.round(performance.now() - start)
 
-async function fixture(t) {
+async function fixture(t, book = workbook()) {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'workthink-native-'))
   for (const user of [alice, bob]) {
     user.personalRoot = join(home, user.username)
     await mkdir(user.personalRoot)
     await writeFile(join(user.personalRoot, 'test.docx'), word())
   }
-  await writeFile(join(bob.personalRoot, 'test.xlsx'), workbook())
+  await writeFile(join(bob.personalRoot, 'test.xlsx'), book)
   await writeFile(join(alice.personalRoot, 'test.pptx'), slides())
   const byId = new Map([['a', alice], ['b', bob]])
   const ctx = {
@@ -114,6 +115,42 @@ test('three simultaneous Office sessions isolate edits, render and export on CPU
   await Promise.all([doc, grid, deck].map(view => view.run('close')))
   assert.equal(api.records.size, 0)
   for (const pid of pids) assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+})
+
+test('Calc at 82% zoom and 1.5 DPR paints, selects and saves the same cell after scrolling', { skip }, async t => {
+  const { open } = await fixture(t, gridWorkbook())
+  const sheet = await open(bob, 'xlsx')
+  const go = address => sheet.edit({ ...command('GoToCell'), address })
+  await go('F47')
+  // A 761 × 597 viewport scrolled to (120, 478) used to paint F47 over the F49 hit target.
+  const area = { x: 1024, y: 7573, width: 16263, height: 13263, pixelsX: 1334, pixelsY: 1088 }
+  const { png, grid } = await sheet.run('render', area)
+  const { data, info } = await sharp(png).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+  const xs = [], ys = []
+  for (let i = 0; i < data.length; i += 3) {
+    if (data[i] < 190 || data[i + 1] > 70 || data[i + 2] > 70) continue
+    xs.push(i / 3 % info.width)
+    ys.push(Math.floor(i / 3 / info.width))
+  }
+  assert.ok(xs.length, 'missing red F47 fill')
+  const center = pixels => (Math.min(...pixels) + Math.max(...pixels)) / 2
+  const x = Math.round(area.x + center(xs) / grid.scale)
+  const y = Math.round(area.y + center(ys) / grid.scale)
+  const selected = await sheet.click(x, y)
+  assert.equal(selected.address, 'F47')
+  assert.deepEqual(selected.cell, grid.cell)
+  for (const [headers, label, point, axis] of [[grid.columns, 'F', x, 0], [grid.rows, '47', y, 1]]) {
+    const cellCenter = grid.cell[axis] + grid.cell[axis + 2] / 2
+    assert.ok(Math.abs(cellCenter - point) * grid.scale < 2, 'cell cursor must match the painted fill')
+    const i = headers.findIndex(([, name]) => name === label)
+    assert.ok(i > 0 && Math.abs((headers[i - 1][0] + headers[i][0]) / 2 - point * grid.scale) < 2, 'header ' + label)
+  }
+  await sheet.edit(text('CHECKED'))
+  await sheet.run('save')
+  await sheet.run('reload')
+  for (const address of ['F46', 'E47', 'F47', 'G47', 'F48', 'F49']) {
+    assert.equal((await go(address)).formula, address === 'F47' ? 'CHECKED' : address)
+  }
 })
 
 test('stale selection, same-file race, draft recovery and version restore', { skip }, async t => {
