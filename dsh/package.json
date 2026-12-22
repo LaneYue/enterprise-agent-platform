@@ -1,6 +1,6 @@
 {
   "name": "@workthink/runtime",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "dependencies": {
@@ -18,7 +18,7 @@
     "@deepseek-ai/dsh-tencent-meeting": "0.3.0-rc.1",
     "@deepseek-ai/dsh-wecom": "0.3.0-rc.1",
     "@islibaodong/dsh-login": "0.3.26",
-    "@workthink/office-ui": "0.1.0",
+    "@workthink/office-ui": "0.2.0",
     "dsh-better-sidebar": "0.34.1",
     "dsh-sidebar-superdoc-docx": "0.1.0",
     "sharp": "0.35.5",

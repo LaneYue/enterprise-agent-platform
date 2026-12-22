@@ -7,7 +7,7 @@
 >
 > 员工交代目标、提供材料、决定关键业务取舍。Agent 在授权范围内自主选择工具、执行任务、核对结果并交付成果。
 
-[第四阶段收尾与后续计划](docs/development/status.md) · [系统架构](docs/development/architecture.md) · [工程目录](docs/development/workthink.md#当前工程) · [管理后台](docs/development/phase-4.md) · [部署与恢复](docs/development/platform.md)
+[版本状态与后续计划](docs/development/status.md) · [系统架构](docs/development/architecture.md) · [工程目录](docs/development/workthink.md#当前工程) · [管理后台](docs/development/phase-4.md) · [部署与恢复](docs/development/platform.md)
 
 基于 DeepSeek Harness（DSH）的本地办公助手。保留原生会话、附件、提问、审批和历史。右侧可以查网页、浏览工作区文件和编辑 Word 文档。
 
@@ -15,11 +15,11 @@
 
 当前版本可在一台开发机上验证统一登录、按需启动和独立工作区。只绑定回环地址，请使用模拟材料。平台与原 3080 服务的账号、文件和模型配置相互独立。
 
-## 第四阶段交付状态
+## 当前版本与交付状态
 
-第四阶段已发布 [v0.1.0](https://github.com/LaneYue/enterprise-agent-platform/tree/v0.1.0)。员工使用原生 DSH 工作台，管理员从独立入口管理账号、组织、模型、团队技能、只读 MCP 和企业数据表。平台只统计 Token，不设置 Token 总量上限。
+当前正式版本为 [v0.2.0](https://github.com/LaneYue/enterprise-agent-platform/tree/v0.2.0)（前序基线 [v0.1.0](https://github.com/LaneYue/enterprise-agent-platform/tree/v0.1.0)）。在第四阶段管理后台、账号与组织授权、个人技能包、批次交付、Token 统计和加密备份恢复基础上，补充了模型中继诊断、Linux 内网 HTTPS 入口、旧版账号迁移、个人应用与 OAuth 回调、托管模型推理强度与原生压缩、Linux x64 原生 Office（Word/Excel/PowerPoint）编辑与缩放恢复、WorkThink 浮岛壳层界面、HTTP 模型服务与可用模型发现，以及托管员工默认「工作区内修改」与 Landlock 沙箱预检。
 
-截至 2026-12-16，[模型中继诊断 PR #10](https://github.com/LaneYue/enterprise-agent-platform/pull/10) 已合入主分支。本机 3090 尚未加载最后两次审阅修正。部署前请核对[版本与部署](docs/development/status.md#版本与部署)。高负载恢复、月报打印和复杂文档核对仍在[跟踪](docs/development/status.md#遗留问题)。
+升级已有部署前请先核对[版本与部署](docs/development/status.md#版本与部署)与[升级流程](docs/development/platform.md#停机备份与升级)，在构建新镜像后执行 `npm run platform -- doctor` 验证宿主机内核沙箱。高负载恢复、月报打印和复杂文档核对仍在[跟踪](docs/development/status.md#遗留问题)。
 
 ## 快速开始 · 统一入口
 

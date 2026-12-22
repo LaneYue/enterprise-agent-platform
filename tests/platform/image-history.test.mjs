@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { gatewayImage as image } from '../../apps/scheduler/src/deployment.mjs'
 import { keepBeforeBuild,keepImage,previousGateway } from '../../apps/scheduler/src/image-history.mjs'
 
-const image='workthink-control:v0.1.0'
 const prior='sha256:'+'a'.repeat(64)
 const digest='sha256:'+'b'.repeat(64)
 const target={Id:'sha256:'+'c'.repeat(64),Os:'linux',Architecture:'amd64'}

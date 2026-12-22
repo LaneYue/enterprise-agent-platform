@@ -3,7 +3,7 @@ import { readFileSync, rmSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { createArgs, createPersonal, resources, requireLabels, verifyContainer } from '../../apps/scheduler/src/docker.mjs'
-import { deployment } from '../../apps/scheduler/src/deployment.mjs'
+import { deployment, gatewayImage, managedImage, releaseVersion } from '../../apps/scheduler/src/deployment.mjs'
 import { allowedPath, forwardedHeaders, Gateway, responseHeaders, target } from '../../apps/platform/src/gateway.mjs'
 import { lanRoute, parseURL } from '../../apps/platform/src/server.mjs'
 
@@ -11,6 +11,19 @@ const row = {id:randomUUID(),owner_id:randomUUID(),volume_id:randomUUID()}
 const spec = resources('wt-dev',row)
 const labels = Object.fromEntries(Object.entries(spec.labels).map(([k,v])=>['io.workthink.'+k,v]))
 const image = 'sha256:'+'a'.repeat(64)
+
+test('release image tags follow the root version and stay aligned across workspaces',()=>{
+  const read=path=>JSON.parse(readFileSync(new URL('../../'+path,import.meta.url),'utf8'))
+  const rootPkg=read('package.json')
+  assert.match(rootPkg.version,/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/)
+  assert.equal(releaseVersion,rootPkg.version)
+  assert.equal(managedImage,'workthink-managed:v'+rootPkg.version)
+  assert.equal(gatewayImage,'workthink-control:v'+rootPkg.version)
+  for(const path of ['apps/platform/package.json','apps/scheduler/package.json','dsh/package.json','plugins/office-ui/package.json']){
+    assert.equal(read(path).version,rootPkg.version)
+  }
+  assert.equal(read('dsh/package.json').dependencies['@workthink/office-ui'],rootPkg.version)
+})
 
 test('deployment, image and volume identities come from structured, internal IDs',()=>{
   assert.throws(()=>deployment({WORKTHINK_STACK:'../dev'}))

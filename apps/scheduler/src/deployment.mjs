@@ -11,8 +11,11 @@ import { importPersonalModels } from './personal-models.mjs'
 
 export const root = fileURLToPath(new URL('../../../', import.meta.url))
 // Versioned tags let us build a release alongside the previous pilot.
-export const managedImage = 'workthink-managed:v0.1.0'
-export const gatewayImage = 'workthink-control:v0.1.0'
+const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) throw new Error('项目版本号无效。')
+export const releaseVersion = version
+export const managedImage = 'workthink-managed:v' + releaseVersion
+export const gatewayImage = 'workthink-control:v' + releaseVersion
 const schema = ['schema','admin','mcp','groups','onboarding','maintenance','legacy'].map(name=>
   readFileSync(new URL('../../platform/src/'+name+'.sql',import.meta.url),'utf8')).join('\n')
 const secret = () => randomBytes(32).toString('hex')
