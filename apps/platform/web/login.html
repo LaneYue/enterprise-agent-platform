@@ -10,10 +10,9 @@
   <script src="/platform/ui.js" defer></script>
 </head>
 <body>
-  <div class="swiss-grid">
-    <!-- Row 1: Architectural hairline top bar -->
-    <header class="bar-row" aria-label="WorkThink">
-      <div class="bar-left">
+  <div class="shell">
+    <main class="auth-pane">
+      <header class="topbar" aria-label="WorkThink">
         <a class="brand" href="/login">
           <svg class="brand-mark" viewBox="0 0 192 192" width="24" height="24" fill="none" aria-hidden="true">
             <path d="M80.3 51.1C86.7 43.8 104 24.2 114 36.1C118.9 41.8 118.3 49.9 120.5 56.5C123.5 54.4 126.5 52.5 129.9 51.1C152.5 42.3 153.6 63 156.7 78C167 78 179.4 81 182.7 92.2C184 96.5 185.1 115.3 179 116.2C173.4 116.9 176.8 105.6 171.9 100.8C166 95.1 157.1 97.7 150.1 98.2C149.8 94.5 149.6 90.8 148.6 87.3C145.6 76.4 134.7 73.5 124.6 76.1C120.2 77.2 116.2 79.5 112 80.7C111.7 77.5 111.5 74.1 110.9 70.8C106.3 45.5 84.1 73.5 75.6 78.9C74.4 73.3 75.6 53.6 72.7 50.7C69.5 47.6 64.1 52.4 61.6 54.5C57 58.3 52.9 62.8 49 67.3C45.2 71.8 41.9 76.9 37.1 80.2C36.3 75 35.1 66.5 36.3 61.4C37.8 54.4 51.4 38.5 56.7 33.2C60.3 29.7 68.6 21.3 74.1 23.5C82.4 26.8 80.5 44.2 80.3 51.1Z" fill="#83ca41"/>
@@ -37,29 +36,26 @@
             <path d="M60.2 25.0 C75.0 23.2 95.5 23.1 113.8 24.8 C95.5 24.4 75.0 24.5 60.2 25.0 Z" fill="#ff8621" opacity="0.92"/>
           </svg>
         </a>
-      </div>
-      <div class="bar-right" aria-hidden="true">
-        <span class="reg-mark reg-top"></span>
-      </div>
-    </header>
+      </header>
 
-    <!-- Row 2: Diptych gallery stage (Full-bleed S1 Gyroid + Claude-inspired light copy) + frameless underline sign-in -->
-    <div class="stage-row">
-      <aside class="gallery-pane" aria-hidden="true">
-        <div class="fractal-bleed" id="fractalStage">
-          <canvas id="fractalCanvas"></canvas>
-          <div class="fractal-scrim"></div>
+      <section class="entry" aria-labelledby="title">
+        <div class="hero" id="heroCopy">
+          <div class="hero-headline" aria-label="深思笃行">
+            <span class="type-slot">
+              <span class="type-reserve" aria-hidden="true">深思笃行</span>
+              <span class="type-live" id="heroTitleLive" aria-hidden="true"></span>
+            </span>
+          </div>
+          <p class="hero-sub" aria-label="助您把想法化为成果的思考伙伴">
+            <span class="type-slot">
+              <span class="type-reserve" aria-hidden="true">助您把想法化为成果的思考伙伴</span>
+              <span class="type-live" id="heroSubLive" aria-hidden="true"></span>
+            </span>
+          </p>
         </div>
 
-        <div class="gallery-copy">
-          <div class="gallery-headline">深思笃行</div>
-          <p class="gallery-sub">助您把想法化为成果的思考伙伴</p>
-        </div>
-      </aside>
-
-      <main class="auth-pane">
-        <section class="auth-inner" aria-labelledby="title">
-          <div class="auth-head">
+        <div class="card is-login-mode" id="card">
+          <div class="card-head" id="cardHead">
             <h1 id="title">登录 WorkThink</h1>
             <p class="hint" id="hint"></p>
           </div>
@@ -68,7 +64,7 @@
             <div class="fields">
               <label class="field" id="usernameLabel">
                 <span class="field-caption">账号</span>
-                <input id="username" name="username" placeholder="工作账号" autocomplete="username" autocapitalize="off" spellcheck="false" required>
+                <input id="username" name="username" placeholder="输入工作账号" autocomplete="username" autocapitalize="off" spellcheck="false" required>
               </label>
 
               <label class="field" id="passwordField">
@@ -76,7 +72,7 @@
                   <span class="field-caption" id="passwordLabel">密码</span>
                   <button type="button" class="toggle-pw" id="togglePw" aria-label="显示密码">显示</button>
                 </span>
-                <input type="password" id="password" name="password" placeholder="请输入密码" autocomplete="current-password" required>
+                <input type="password" id="password" name="password" placeholder="输入密码" autocomplete="current-password" required>
               </label>
 
               <label class="field" hidden id="activationLabel">
@@ -125,17 +121,18 @@
           </div>
 
           <a id="existing" href="/login" hidden>已有账号，返回登录</a>
-        </section>
-      </main>
-    </div>
+        </div>
+      </section>
 
-    <!-- Row 3: Pure silent architectural framing rule -->
-    <footer class="foot-row" aria-hidden="true">
-      <div class="foot-left"></div>
-      <div class="foot-right">
-        <span class="reg-mark reg-bottom"></span>
+      <div class="pane-spacer" aria-hidden="true"></div>
+    </main>
+
+    <aside class="visual-pane" aria-hidden="true">
+      <div class="art-frame" id="fractalStage">
+        <canvas id="fractalCanvas"></canvas>
+        <div class="art-rim"></div>
       </div>
-    </footer>
+    </aside>
   </div>
 </body>
 </html>

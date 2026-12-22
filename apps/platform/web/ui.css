@@ -1,17 +1,15 @@
 :root {
   color-scheme: light dark;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI", "Microsoft YaHei", sans-serif;
-  --gallery-bg: #f7f7f5;
-  --entry-bg: #ffffff;
+  --page-bg: #ffffff;
   --ink: #111111;
   --muted: #6e6e6a;
   --placeholder: #a4a49f;
-  --rule: rgba(17, 17, 17, 0.10);
-  --rule-field: rgba(17, 17, 17, 0.16);
+  --card-bg: #ffffff;
+  --card-line: rgba(0, 0, 0, 0.08);
+  --card-shadow: 0 12px 36px -14px rgba(0, 0, 0, 0.075), 0 1px 3px rgba(0, 0, 0, 0.03);
+  --rule-field: rgba(17, 17, 17, 0.15);
   --rule-field-hover: rgba(17, 17, 17, 0.34);
-  --scrim-mid: rgba(247, 247, 245, 0.16);
-  --scrim-end: rgba(247, 247, 245, 0.84);
-  --reg-mark: rgba(17, 17, 17, 0.32);
   --action-bg: #111111;
   --action-fg: #ffffff;
   --action-hover: #262626;
@@ -25,21 +23,22 @@
   --error-line: rgba(193, 39, 45, 0.18);
   --track-bg: rgba(17, 17, 17, 0.09);
   --track-bar: #111111;
+  --art-bg: #f2f2ef;
+  --art-line: rgba(0, 0, 0, 0.06);
+  --art-rim: rgba(255, 255, 255, 0.55);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --gallery-bg: #0a0a0b;
-    --entry-bg: #111113;
+    --page-bg: #0c0c0d;
     --ink: #f4f4f5;
     --muted: #9898a0;
     --placeholder: #585860;
-    --rule: rgba(255, 255, 255, 0.085);
-    --rule-field: rgba(255, 255, 255, 0.15);
+    --card-bg: #141416;
+    --card-line: rgba(255, 255, 255, 0.09);
+    --card-shadow: 0 24px 60px -18px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    --rule-field: rgba(255, 255, 255, 0.14);
     --rule-field-hover: rgba(255, 255, 255, 0.32);
-    --scrim-mid: rgba(10, 10, 11, 0.18);
-    --scrim-end: rgba(10, 10, 11, 0.74);
-    --reg-mark: rgba(255, 255, 255, 0.30);
     --action-bg: #f4f4f5;
     --action-fg: #0d0d0f;
     --action-hover: #e4e4e7;
@@ -49,10 +48,13 @@
     --ghost-line: rgba(255, 255, 255, 0.13);
     --ghost-hover: rgba(255, 255, 255, 0.06);
     --error-fg: #ff6961;
-    --error-bg: rgba(255, 69, 58, 0.10);
+    --error-bg: rgba(255, 69, 58, 0.11);
     --error-line: rgba(255, 105, 97, 0.24);
     --track-bg: rgba(255, 255, 255, 0.11);
     --track-bar: #f4f4f5;
+    --art-bg: #09090b;
+    --art-line: rgba(255, 255, 255, 0.08);
+    --art-rim: rgba(255, 255, 255, 0.12);
   }
 }
 
@@ -63,7 +65,7 @@ html, body {
   margin: 0;
   min-height: 100%;
   color: var(--ink);
-  background-color: var(--gallery-bg);
+  background-color: var(--page-bg);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -74,37 +76,32 @@ body {
 
 h1, p { margin: 0; }
 
-/* Full-bleed 3-row Swiss architectural grid */
-.swiss-grid {
+/* Unified single-paper 50/50 canvas (bounded on ultrawide to eliminate sprawl) */
+.shell {
   min-height: 100vh;
   min-height: 100dvh;
   width: 100%;
+  max-width: 1480px;
+  margin: 0 auto;
   display: grid;
-  grid-template-rows: 64px 1fr 44px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
 }
 
-.bar-row,
-.stage-row,
-.foot-row {
-  display: grid;
-  grid-template-columns: 1.15fr 0.85fr;
+/* Left column: top-left logo + centered ultra-light hero + 30px rounded card */
+.auth-pane {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 28px clamp(24px, 4vw, 56px);
 }
 
-.bar-row {
-  border-bottom: 1px solid var(--rule);
-  background: var(--gallery-bg);
-}
-
-.bar-left {
+.topbar {
   display: flex;
   align-items: center;
-  padding: 0 clamp(24px, 3.6vw, 48px);
-}
-
-.bar-right {
-  position: relative;
-  border-left: 1px solid var(--rule);
-  background: var(--entry-bg);
+  min-height: 32px;
 }
 
 .brand {
@@ -122,141 +119,173 @@ h1, p { margin: 0; }
   flex-shrink: 0;
 }
 
-/* Precision Swiss print registration crosshair at hairline intersections */
-.reg-mark {
-  position: absolute;
-  left: -1px;
-  width: 1px;
-  height: 1px;
-  pointer-events: none;
+.pane-spacer {
+  min-height: 32px;
 }
 
-.reg-top { bottom: -1px; }
-.reg-bottom { top: -1px; }
-
-.reg-mark::before,
-.reg-mark::after {
-  content: "";
-  position: absolute;
-  background: var(--reg-mark);
-}
-
-.reg-mark::before {
-  width: 9px;
-  height: 1px;
-  left: -4px;
-  top: 0;
-}
-
-.reg-mark::after {
-  width: 1px;
-  height: 9px;
-  left: 0;
-  top: -4px;
-}
-
-/* Left gallery canvas: full-bleed edge-to-edge S1 Gyroid + Claude-inspired ultra-light copy */
-.gallery-pane {
-  position: relative;
-  background: var(--gallery-bg);
-  padding: clamp(32px, 4.5vw, 56px) clamp(28px, 3.8vw, 52px);
+.entry {
+  width: 100%;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
-  overflow: hidden;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 0 28px;
 }
 
-.fractal-bleed {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-#fractalCanvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-.fractal-scrim {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(180deg, transparent 0%, var(--scrim-mid) 56%, var(--scrim-end) 100%);
-  pointer-events: none;
-}
-
-/* Claude-inspired ultra-light display headline & calm 1-line subtitle */
-.gallery-copy {
-  position: relative;
-  z-index: 2;
-  max-width: 360px;
+/* Ultra-light editorial display hero */
+.hero {
+  text-align: center;
+  margin-bottom: 28px;
   user-select: none;
 }
 
-.gallery-headline {
+.hero-headline {
   font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI Light", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
-  font-size: clamp(46px, 4.3vw, 62px);
+  font-size: clamp(42px, 3.8vw, 54px);
   font-weight: 280;
-  line-height: 1.12;
+  line-height: 1.15;
   letter-spacing: -0.015em;
   color: var(--ink);
 }
 
-.gallery-sub {
-  margin-top: 14px;
-  font-size: 14.5px;
+.hero-sub {
+  margin-top: 10px;
+  font-size: 14px;
   font-weight: 400;
-  line-height: 1.55;
-  letter-spacing: 0.01em;
+  line-height: 1.5;
   color: var(--muted);
 }
 
-/* Right pane: frameless Swiss editorial entry */
-.auth-pane {
-  border-left: 1px solid var(--rule);
-  background: var(--entry-bg);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: clamp(36px, 5vw, 56px) clamp(28px, 4.5vw, 64px);
+/* Zero-shift typewriter reveal slot (reserves exact final bounds; caret has zero layout width) */
+.type-slot {
+  display: inline-grid;
+  justify-items: start;
+  align-items: baseline;
+  max-width: 100%;
 }
 
-.auth-inner {
-  width: min(100%, 352px);
+.type-reserve,
+.type-live {
+  grid-area: 1 / 1;
+  text-align: left;
 }
 
-.auth-head {
-  margin-bottom: 36px;
+.hero.type-active .type-reserve {
+  visibility: hidden;
+}
+
+.type-live {
+  transition: opacity 360ms ease;
+}
+
+.hero.is-fading .type-live {
+  opacity: 0;
+}
+
+.type-caret {
+  display: inline-block;
+  position: relative;
+  width: 0;
+  height: 0;
+  vertical-align: baseline;
+}
+
+.type-caret::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  bottom: -0.06em;
+  width: 1.5px;
+  height: 0.82em;
+  border-radius: 1px;
+  background: currentColor;
+  opacity: 0.68;
+  transition: opacity 280ms ease;
+}
+
+.hero-sub .type-caret::after {
+  left: 2px;
+  bottom: -0.08em;
+  width: 1.25px;
+  height: 0.86em;
+  opacity: 0.62;
+}
+
+.type-caret.is-settling::after {
+  animation: caret-pulse 0.72s ease-in-out 2;
+}
+
+.type-caret.is-hidden::after {
+  opacity: 0;
+}
+
+/* Light U3 outer card housing the Swiss underline form & pill CTA */
+.card {
+  width: min(100%, 428px);
+  background: var(--card-bg);
+  border-radius: 30px;
+  border: 1px solid var(--card-line);
+  box-shadow: var(--card-shadow);
+  padding: 34px 32px 32px;
+}
+
+.card:not(.is-login-mode) {
+  padding: 28px 32px 28px;
+}
+
+/* In normal 2-field login, the hero above speaks for the card — keep #title accessible */
+.card.is-login-mode .card-head {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.card-head {
+  margin-bottom: 24px;
+}
+
+.card.is-loading-mode .card-head {
+  text-align: center;
 }
 
 h1 {
-  font-size: 28px;
+  font-size: 21px;
   font-weight: 600;
-  letter-spacing: -0.035em;
-  line-height: 1.2;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
   color: var(--ink);
 }
 
 .hint, #progress {
   font-size: 13.5px;
-  line-height: 1.6;
+  line-height: 1.55;
   color: var(--muted);
   overflow-wrap: anywhere;
 }
 
 .hint {
-  margin-top: 10px;
+  margin-top: 6px;
 }
 
 .hint:empty {
   display: none;
 }
 
-/* Frameless underline fields with animated Swiss hairline sweep */
+/* Swiss frameless underline fields with animated hairline sweep */
 .fields {
   display: flex;
   flex-direction: column;
-  gap: 26px;
+  gap: 24px;
+}
+
+.card:not(.is-login-mode) .fields {
+  gap: 18px;
 }
 
 .field {
@@ -287,6 +316,10 @@ h1 {
   transform: scaleX(1);
 }
 
+.field.is-readonly::after {
+  display: none;
+}
+
 .field-head {
   display: flex;
   align-items: center;
@@ -300,7 +333,7 @@ h1 {
   font-weight: 500;
   letter-spacing: 0.01em;
   color: var(--muted);
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
 
 .field-head .field-caption {
@@ -325,13 +358,13 @@ h1 {
 
 .field input {
   width: 100%;
-  height: 44px;
-  padding: 6px 0 8px;
+  height: 40px;
+  padding: 5px 0 7px;
   border: 0;
   outline: none;
   background: transparent;
   font-family: inherit;
-  font-size: 16px;
+  font-size: 15.5px;
   font-weight: 400;
   line-height: 1.4;
   color: var(--ink);
@@ -341,11 +374,12 @@ h1 {
   color: var(--placeholder);
 }
 
+/* Match card background cleanly on Chromium autofill (zero pale-blue box) */
 .field input:-webkit-autofill,
 .field input:-webkit-autofill:hover,
 .field input:-webkit-autofill:focus {
   -webkit-text-fill-color: var(--ink);
-  box-shadow: 0 0 0 1000px var(--entry-bg) inset;
+  box-shadow: 0 0 0 1000px var(--card-bg) inset;
   transition: background-color 99999s ease-in-out 0s;
 }
 
@@ -354,16 +388,12 @@ h1 {
   cursor: default;
 }
 
-.field.is-readonly::after {
-  display: none;
-}
-
-/* Signature Swiss black/white pill CTA with circular arrow badge */
+/* Signature Swiss black/white full-pill CTA with circular arrow badge */
 .pill-submit {
   width: 100%;
-  height: 50px;
-  margin-top: 34px;
-  padding: 0 8px 0 24px;
+  height: 48px;
+  margin-top: 28px;
+  padding: 0 7px 0 22px;
   border: 0;
   border-radius: 999px;
   background: var(--action-bg);
@@ -377,6 +407,10 @@ h1 {
   justify-content: space-between;
   cursor: pointer;
   transition: background-color 180ms ease, transform 140ms ease, opacity 180ms ease;
+}
+
+.card:not(.is-login-mode) .pill-submit {
+  margin-top: 24px;
 }
 
 .pill-submit:hover:not(:disabled) {
@@ -437,9 +471,10 @@ a:focus-visible {
 }
 
 #error:not(:empty) {
-  margin-top: 20px;
-  padding: 10px 13px;
+  margin-top: 18px;
+  padding: 9px 12px;
   border-radius: 10px;
+  text-align: center;
   color: var(--error-fg);
   background: var(--error-bg);
   border: 1px solid var(--error-line);
@@ -447,9 +482,14 @@ a:focus-visible {
   line-height: 1.5;
 }
 
-/* Workspace wake & queue state */
+/* Workspace wake & queue state inside the same calm card */
+#loading {
+  text-align: center;
+}
+
 .track {
   height: 2px;
+  border-radius: 999px;
   background: var(--track-bg);
   overflow: hidden;
   margin-bottom: 18px;
@@ -460,12 +500,13 @@ a:focus-visible {
   display: block;
   width: 38%;
   height: 100%;
+  border-radius: 999px;
   background: var(--track-bar);
   animation: slide 1.15s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
 }
 
 .loading-actions {
-  margin-top: 26px;
+  margin-top: 24px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -477,7 +518,7 @@ a:focus-visible {
 
 .ghost-btn {
   width: 100%;
-  height: 46px;
+  height: 44px;
   border-radius: 999px;
   border: 1px solid var(--ghost-line);
   background: transparent;
@@ -495,8 +536,9 @@ a:focus-visible {
 }
 
 #existing {
-  display: inline-block;
-  margin-top: 22px;
+  display: block;
+  text-align: center;
+  margin-top: 18px;
   color: var(--muted);
   font-size: 13px;
   font-weight: 500;
@@ -508,16 +550,40 @@ a:focus-visible {
   color: var(--ink);
 }
 
-/* Row 3: Pure silent bottom hairline border */
-.foot-row {
-  border-top: 1px solid var(--rule);
-  background: var(--gallery-bg);
+/* Right column: silent 4:5 portrait S1 Gyroid plate aligned 28px from top on the unified paper */
+.visual-pane {
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 28px 28px 28px 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.foot-right {
+.art-frame {
   position: relative;
-  border-left: 1px solid var(--rule);
-  background: var(--entry-bg);
+  height: calc(100dvh - 56px);
+  max-height: 840px;
+  aspect-ratio: 4 / 5;
+  max-width: 100%;
+  border-radius: 22px;
+  overflow: hidden;
+  background: var(--art-bg);
+  border: 1px solid var(--art-line);
+}
+
+#fractalCanvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.art-rim {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 1px 0 var(--art-rim);
 }
 
 @keyframes spin {
@@ -527,6 +593,11 @@ a:focus-visible {
 @keyframes slide {
   from { transform: translateX(-12%); }
   to { transform: translateX(176%); }
+}
+
+@keyframes caret-pulse {
+  0%, 100% { opacity: 0.62; }
+  50% { opacity: 0.08; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -542,60 +613,57 @@ a:focus-visible {
   }
 }
 
-/* Narrow desktop / tablet / mobile: collapse cleanly into single architectural sheet */
+/* Compact screens & mobile: clean centered single column */
 @media (max-width: 920px) {
-  .swiss-grid {
-    grid-template-rows: 60px 1fr 32px;
-  }
-  .bar-row,
-  .stage-row,
-  .foot-row {
+  .shell {
     grid-template-columns: 1fr;
+    gap: 0;
   }
-  .bar-right,
-  .gallery-pane,
-  .foot-right {
+  .visual-pane {
     display: none;
   }
-  .bar-row,
-  .foot-row {
-    background: var(--entry-bg);
-  }
   .auth-pane {
-    border-left: 0;
-    padding: 36px 24px;
+    padding: 24px 20px;
   }
 }
 
 @media (max-width: 480px) {
-  .bar-left {
-    padding: 0 20px;
-  }
   .auth-pane {
-    padding: 28px 20px;
+    padding: 20px 16px;
   }
-  .auth-head {
-    margin-bottom: 28px;
+  .hero {
+    margin-bottom: 22px;
   }
-  h1 {
-    font-size: 25px;
+  .hero-headline {
+    font-size: 36px;
   }
-  .fields {
-    gap: 22px;
+  .card {
+    padding: 28px 22px 26px;
+    border-radius: 24px;
+  }
+  .field input {
+    font-size: 16px;
   }
 }
 
 @media (max-height: 680px) {
-  .swiss-grid {
-    grid-template-rows: 54px 1fr 32px;
+  .auth-pane {
+    padding-top: 16px;
+    padding-bottom: 16px;
   }
-  .auth-head {
-    margin-bottom: 24px;
+  .hero {
+    margin-bottom: 18px;
+  }
+  .hero-headline {
+    font-size: 38px;
+  }
+  .card {
+    padding: 26px 26px 24px;
   }
   .fields {
     gap: 18px;
   }
   .pill-submit {
-    margin-top: 24px;
+    margin-top: 22px;
   }
 }
