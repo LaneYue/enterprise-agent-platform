@@ -4,242 +4,281 @@ const invitation = new URLSearchParams(location.hash.slice(1))
 const code = invitation.get('activate')
 history.replaceState(null, '', location.pathname)
 let loading = false
-const stopBackdrop = initBackdrop()
+const stopFractal = initFractal()
 
-function initBackdrop() {
-  const canvas = el('antigravity')
-  const ctx = canvas?.getContext?.('2d')
-  if (!ctx) return null
+// Full-bleed S1 3D Volumetric Bio-Gyroid Minimal Surface Fractal (pure WebGL GLSL + 2D fallback)
+function initFractal() {
+  const canvas = el('fractalCanvas')
+  const stage = el('fractalStage')
+  if (!canvas || !stage) return null
+
   const darkQuery = matchMedia('(prefers-color-scheme: dark)')
   const reduceQuery = matchMedia('(prefers-reduced-motion: reduce)')
-  const pointer = { x: 0, y: 0, vx: 0, vy: 0, active: false, glow: 0 }
-  let width = 0, height = 0, dpr = 1, frame = 0, stopped = false
-  let particles = []
+  const pointer = { mx: 0.5, my: 0.5, smx: 0.5, smy: 0.5 }
+  const start = performance.now()
+  let raf = 0, stopped = false, cw = 0, ch = 0
 
-  function seed() {
-    dpr = Math.min(window.devicePixelRatio || 1, 2)
-    width = window.innerWidth
-    height = window.innerHeight
-    canvas.width = Math.max(1, Math.floor(width * dpr))
-    canvas.height = Math.max(1, Math.floor(height * dpr))
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    const count = Math.max(52, Math.min(145, Math.round((width * height) / 9200)))
-    particles = Array.from({ length: count }, () => {
-      const z = 0.45 + Math.random() * 0.7
-      const pick = Math.random()
-      return {
-        x: Math.random() * width,
-        y: Math.random() * height,
-        z,
-        r: (1.15 + Math.random() * 1.9) * (0.65 + z * 0.45),
-        vy: -(0.14 + Math.random() * 0.3) * z,
-        vx: (Math.random() - 0.5) * 0.16 * z,
-        phase: Math.random() * Math.PI * 2,
-        hop: Math.random() * Math.PI * 2,
-        spin: Math.random() < 0.5 ? 1 : -1,
-        alpha: 0.24 + Math.random() * 0.36,
-        tone: pick < 0.44 ? 0 : pick < 0.84 ? 1 : 2,
-        ox: 0,
-        oy: 0,
-        kvx: 0,
-        kvy: 0,
-        energy: 0,
-      }
-    })
+  const gl = canvas.getContext('webgl', { antialias: true, alpha: false, powerPreference: 'low-power' })
+  if (!gl) {
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return null
+    const drawFallback = () => {
+      const rect = stage.getBoundingClientRect()
+      if (rect.width < 2 || rect.height < 2) return
+      const dpr = Math.min(window.devicePixelRatio || 1, 2)
+      const w = Math.round(rect.width), h = Math.round(rect.height)
+      canvas.width = Math.round(w * dpr)
+      canvas.height = Math.round(h * dpr)
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      const dark = darkQuery.matches
+      ctx.fillStyle = dark ? '#0a0a0b' : '#f7f7f5'
+      ctx.fillRect(0, 0, w, h)
+      const g1 = ctx.createRadialGradient(w * 0.3, h * 0.25, 0, w * 0.3, h * 0.25, Math.max(w, h) * 0.65)
+      g1.addColorStop(0, dark ? 'rgba(72,224,148,0.22)' : 'rgba(72,224,148,0.18)')
+      g1.addColorStop(1, 'transparent')
+      ctx.fillStyle = g1
+      ctx.fillRect(0, 0, w, h)
+      const g2 = ctx.createRadialGradient(w * 0.72, h * 0.62, 0, w * 0.72, h * 0.62, Math.max(w, h) * 0.65)
+      g2.addColorStop(0, dark ? 'rgba(255,148,56,0.22)' : 'rgba(255,148,56,0.18)')
+      g2.addColorStop(1, 'transparent')
+      ctx.fillStyle = g2
+      ctx.fillRect(0, 0, w, h)
+    }
+    drawFallback()
+    window.addEventListener('resize', drawFallback, { passive: true })
+    darkQuery.addEventListener?.('change', drawFallback)
+    return () => { stopped = true }
   }
 
-  function palette(dark) {
-    return dark
-      ? ['255, 152, 64', '145, 219, 79', '255, 212, 140']
-      : ['255, 134, 33', '118, 190, 52', '242, 178, 76']
-  }
+  const VERT = `
+    attribute vec2 a_pos;
+    void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }
+  `
 
-  function burst(cx, cy, power) {
-    if (reduceQuery.matches) return
-    const radius = 230
-    for (const p of particles) {
-      const px = p.x + p.ox
-      const py = p.y + p.oy
-      const dx = px - cx
-      const dy = py - cy
-      const dist = Math.hypot(dx, dy)
-      if (dist > 0.1 && dist < radius) {
-        const t = 1 - dist / radius
-        const impulse = t * t * power * p.z
-        p.kvx += (dx / dist) * impulse
-        p.kvy += (dy / dist) * impulse - t * 2.2 * p.z
-        p.energy = Math.min(1, p.energy + t * 0.9)
-      }
-    }
-  }
+  const FRAG = `
+    precision highp float;
+    uniform vec2 u_res;
+    uniform float u_time;
+    uniform float u_dark;
+    uniform vec2 u_mouse;
 
-  function render(animateStep) {
-    ctx.clearRect(0, 0, width, height)
-    const dark = darkQuery.matches
-    const colors = palette(dark)
-    const speed = Math.hypot(pointer.vx, pointer.vy)
-
-    if (animateStep) {
-      pointer.glow += ((pointer.active ? 1 : 0) - pointer.glow) * 0.08
+    mat2 rot(float a) {
+      float c = cos(a), s = sin(a);
+      return mat2(c, -s, s, c);
     }
 
-    if (pointer.glow > 0.01) {
-      const aura = ctx.createRadialGradient(pointer.x, pointer.y, 0, pointer.x, pointer.y, 190)
-      const peak = (dark ? 0.1 : 0.075) * pointer.glow
-      aura.addColorStop(0, 'rgba(255, 134, 33, ' + peak.toFixed(3) + ')')
-      aura.addColorStop(0.55, 'rgba(131, 202, 65, ' + (peak * 0.55).toFixed(3) + ')')
-      aura.addColorStop(1, 'rgba(131, 202, 65, 0)')
-      ctx.fillStyle = aura
-      ctx.beginPath()
-      ctx.arc(pointer.x, pointer.y, 190, 0, Math.PI * 2)
-      ctx.fill()
+    float grain(vec2 co) {
+      return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453);
     }
 
-    const reach = 215
-    for (const p of particles) {
-      if (animateStep) {
-        p.phase += 0.015 * p.z
-        p.x += p.vx + Math.sin(p.phase) * 0.11 * p.z
-        p.y += p.vy
+    // S1: Multi-octave 3D Bio-Gyroid Minimal Surface Fractal (Lipid Bilayer / Cryo-EM)
+    float gyroid(vec3 p) {
+      return dot(sin(p), cos(p.yzx));
+    }
 
-        if (pointer.active) {
-          const px = p.x + p.ox
-          const py = p.y + p.oy
-          const dx = px - pointer.x
-          const dy = py - pointer.y
-          const dist = Math.hypot(dx, dy)
-          if (dist > 0.1 && dist < reach) {
-            const t = 1 - dist / reach
-            const falloff = t * t
-            const nx = dx / dist
-            const ny = dy / dist
-            const ring = 48 + p.z * 28
+    float bioField(vec3 p, float t) {
+      p.xz *= rot(t * 0.14 + (u_mouse.x - 0.5) * 0.45);
+      p.xy *= rot(0.32 + (u_mouse.y - 0.5) * 0.30);
+      vec3 q = p * 1.45 + vec3(0.0, t * 0.22, t * 0.15);
+      float g1 = gyroid(q);
+      float g2 = gyroid(q * 2.05 + g1 * 0.55 - vec3(t * 0.18));
+      float g3 = gyroid(q * 4.10 - g2 * 0.35);
+      float d = abs(g1 * 0.62 + g2 * 0.27 + g3 * 0.11) - 0.03;
+      float env = length(p) - 2.45;
+      return max(d * 0.42, env * 0.38);
+    }
 
-            // Couple cursor glide velocity so nearby particles surf & leap with the mouse.
-            p.kvx += pointer.vx * falloff * 0.12 * p.z
-            p.kvy += pointer.vy * falloff * 0.12 * p.z
+    void main() {
+      vec2 uv = (gl_FragCoord.xy - 0.5 * u_res) / min(u_res.x, u_res.y);
+      float t = u_time * 0.68;
 
-            if (dist > ring) {
-              const pull = falloff * (0.16 + Math.min(speed, 26) * 0.009) * p.z
-              p.kvx -= nx * pull
-              p.kvy -= ny * pull
-              const swirl = falloff * (0.16 + Math.min(speed, 22) * 0.007) * p.spin * p.z
-              p.kvx += -ny * swirl
-              p.kvy += nx * swirl
-            } else {
-              const bounce = ((ring - dist) / ring) * 0.78 * p.z
-              p.kvx += nx * bounce
-              p.kvy += ny * bounce
-            }
+      vec3 ro = vec3(0.0, 0.0, 3.5);
+      vec3 rd = normalize(vec3(uv, -1.55));
 
-            // Buoyant upward hop when cursor sweeps nearby.
-            p.hop += 0.2 + Math.min(speed, 24) * 0.012
-            const lift = (0.22 + Math.min(speed, 28) * 0.036) * falloff * p.z
-            p.kvy -= lift * (0.65 + 0.55 * Math.sin(p.hop))
-            p.kvx += Math.cos(p.hop) * lift * 0.32
-            p.energy = Math.min(1, p.energy + falloff * (0.12 + Math.min(speed, 24) * 0.012))
-          }
-        }
+      vec3 acc = vec3(0.0);
+      float density = 0.0;
+      float z = 0.85;
 
-        // Elastic spring back toward natural buoyant trajectory.
-        p.kvx += -p.ox * 0.019
-        p.kvy += -p.oy * 0.019
-        p.kvx *= 0.9
-        p.kvy *= 0.9
-        p.ox += p.kvx
-        p.oy += p.kvy
-        p.energy *= 0.93
+      for (int i = 0; i < 42; i++) {
+        vec3 p = ro + rd * z;
+        float d = bioField(p, t);
+        float shell = exp(-abs(d) * 15.5) * smoothstep(3.2, 0.4, length(p));
+        float phase = 0.5 + 0.5 * sin(p.y * 1.5 - p.x * 1.1 + z * 0.65);
 
-        if (p.y < -18) { p.y = height + 18; p.x = Math.random() * width; p.ox = p.oy = p.kvx = p.kvy = 0 }
-        if (p.x < -18) p.x = width + 18
-        else if (p.x > width + 18) p.x = -18
+        vec3 c1 = vec3(0.28, 0.88, 0.58);
+        vec3 c2 = vec3(0.95, 0.97, 0.99);
+        vec3 c3 = vec3(1.00, 0.58, 0.22);
+        vec3 tint = mix(mix(c1, c2, smoothstep(0.18, 0.55, phase)), c3, smoothstep(0.55, 0.92, phase));
+
+        acc += tint * shell * 0.074;
+        density += shell * 0.056;
+        z += 0.078 + max(d, 0.0) * 0.24;
+        if (z > 5.8) break;
       }
 
-      const drawX = p.x + p.ox
-      const drawY = p.y + p.oy
-      const radius = p.r * (1 + p.energy * 0.58)
-      const rgb = colors[p.tone]
-      const baseAlpha = Math.min(0.92, p.alpha * (dark ? 0.95 : 0.82) + p.energy * 0.42)
+      float paperNoise = (grain(gl_FragCoord.xy) - 0.5) * 0.012;
 
-      if (p.energy > 0.08) {
-        ctx.fillStyle = 'rgba(' + rgb + ',' + (p.energy * (dark ? 0.22 : 0.16)).toFixed(3) + ')'
-        ctx.beginPath()
-        ctx.arc(drawX, drawY, radius * 2.7, 0, Math.PI * 2)
-        ctx.fill()
+      vec3 col;
+      if (u_dark > 0.5) {
+        vec3 bg = mix(vec3(0.022, 0.028, 0.034), vec3(0.050, 0.055, 0.062), smoothstep(-0.75, 0.85, -uv.y));
+        col = bg + acc * 1.22;
+        col = col / (1.0 + col * 0.40);
+      } else {
+        vec3 bg = mix(vec3(0.968, 0.968, 0.961), vec3(0.918, 0.926, 0.922), smoothstep(-0.6, 0.8, uv.y));
+        float ink = 1.0 - exp(-density * 1.75);
+        vec3 normTint = acc / (density + 0.001);
+        vec3 glassCol = mix(vec3(0.12, 0.34, 0.26), normTint * 0.78, 0.68);
+        col = mix(bg, glassCol, clamp(ink * 0.86, 0.0, 0.88));
+        col += vec3(1.0) * smoothstep(0.50, 1.35, density) * 0.26;
       }
 
-      ctx.fillStyle = 'rgba(' + rgb + ',' + baseAlpha.toFixed(3) + ')'
-      ctx.beginPath()
-      ctx.arc(drawX, drawY, radius, 0, Math.PI * 2)
-      ctx.fill()
-    }
+      float vig = 1.0 - dot(uv * 0.55, uv * 0.55);
+      col *= mix(0.88, 1.02, clamp(vig, 0.0, 1.0));
+      col += paperNoise;
 
-    if (animateStep) {
-      pointer.vx *= 0.82
-      pointer.vy *= 0.82
+      gl_FragColor = vec4(col, 1.0);
     }
+  `
+
+  function compile(type, src) {
+    const sh = gl.createShader(type)
+    gl.shaderSource(sh, src)
+    gl.compileShader(sh)
+    return sh
   }
 
-  function tick() {
-    frame = 0
-    if (stopped || document.hidden || reduceQuery.matches) return
-    render(true)
-    frame = requestAnimationFrame(tick)
+  const prog = gl.createProgram()
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, VERT))
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FRAG))
+  gl.linkProgram(prog)
+  gl.useProgram(prog)
+
+  const buf = gl.createBuffer()
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf)
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW)
+
+  const posLoc = gl.getAttribLocation(prog, 'a_pos')
+  gl.enableVertexAttribArray(posLoc)
+  gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0)
+
+  const uRes = gl.getUniformLocation(prog, 'u_res')
+  const uTime = gl.getUniformLocation(prog, 'u_time')
+  const uDark = gl.getUniformLocation(prog, 'u_dark')
+  const uMouse = gl.getUniformLocation(prog, 'u_mouse')
+
+  function measure() {
+    const rect = stage.getBoundingClientRect()
+    const w = Math.round(rect.width)
+    const h = Math.round(rect.height)
+    if (w < 2 || h < 2) { cw = ch = 0; return false }
+    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    const nw = Math.max(2, Math.floor(w * dpr))
+    const nh = Math.max(2, Math.floor(h * dpr))
+    if (nw !== cw || nh !== ch) {
+      cw = nw
+      ch = nh
+      canvas.width = cw
+      canvas.height = ch
+      gl.viewport(0, 0, cw, ch)
+    }
+    return true
+  }
+
+  function render(t) {
+    if (cw < 2 || ch < 2) return
+    gl.uniform2f(uRes, cw, ch)
+    gl.uniform1f(uTime, t)
+    gl.uniform1f(uDark, darkQuery.matches ? 1.0 : 0.0)
+    gl.uniform2f(uMouse, pointer.smx, pointer.smy)
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+  }
+
+  function tick(now) {
+    raf = 0
+    if (stopped || document.hidden || reduceQuery.matches || cw < 2) return
+    pointer.smx += (pointer.mx - pointer.smx) * 0.05
+    pointer.smy += (pointer.my - pointer.smy) * 0.05
+    render((now - start) * 0.001 + 2.6)
+    raf = requestAnimationFrame(tick)
   }
 
   function sync() {
     if (stopped) return
-    if (reduceQuery.matches || document.hidden) {
-      if (frame) { cancelAnimationFrame(frame); frame = 0 }
-      if (!document.hidden) render(false)
+    const visible = measure()
+    if (!visible || document.hidden || reduceQuery.matches) {
+      if (raf) { cancelAnimationFrame(raf); raf = 0 }
+      if (visible && !document.hidden) render(2.6)
       return
     }
-    if (!frame) frame = requestAnimationFrame(tick)
+    if (!raf) raf = requestAnimationFrame(tick)
   }
 
-  seed()
-  render(false)
   sync()
-
-  window.addEventListener('resize', () => { seed(); render(false); sync() }, { passive: true })
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(sync).observe(stage)
+  }
+  window.addEventListener('resize', sync, { passive: true })
   window.addEventListener('pointermove', e => {
-    if (pointer.active) {
-      pointer.vx = Math.max(-36, Math.min(36, pointer.vx * 0.45 + (e.clientX - pointer.x) * 0.65))
-      pointer.vy = Math.max(-36, Math.min(36, pointer.vy * 0.45 + (e.clientY - pointer.y) * 0.65))
-    }
-    pointer.x = e.clientX
-    pointer.y = e.clientY
-    pointer.active = true
+    const r = stage.getBoundingClientRect()
+    if (r.width < 2) return
+    pointer.mx = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
+    pointer.my = Math.max(0, Math.min(1, 1.0 - (e.clientY - r.top) / r.height))
   }, { passive: true })
-  window.addEventListener('pointerdown', e => {
-    pointer.x = e.clientX
-    pointer.y = e.clientY
-    pointer.active = true
-    burst(e.clientX, e.clientY, 5.2)
-  }, { passive: true })
-  window.addEventListener('pointerleave', () => { pointer.active = false }, { passive: true })
   document.addEventListener('visibilitychange', sync)
-  darkQuery.addEventListener?.('change', () => { render(false); sync() })
+  darkQuery.addEventListener?.('change', () => { render(2.4); sync() })
   reduceQuery.addEventListener?.('change', sync)
 
   return () => {
     stopped = true
-    if (frame) { cancelAnimationFrame(frame); frame = 0 }
+    if (raf) { cancelAnimationFrame(raf); raf = 0 }
   }
 }
 
+function setSubmitLabel(text) {
+  el('submitText').textContent = text
+}
+
+function syncReadonly() {
+  for (const field of document.querySelectorAll('.field')) {
+    const input = field.querySelector('input')
+    field.classList.toggle('is-readonly', Boolean(input?.readOnly))
+  }
+}
+
+const togglePw = el('togglePw')
+if (togglePw) {
+  togglePw.addEventListener('click', () => {
+    const pw = el('password')
+    const show = pw.type === 'password'
+    pw.type = show ? 'text' : 'password'
+    togglePw.textContent = show ? '隐藏' : '显示'
+    togglePw.setAttribute('aria-label', show ? '隐藏密码' : '显示密码')
+    pw.focus()
+  })
+}
+
+el('username').addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !el('password').value && el('newPasswordLabel').hidden) {
+    event.preventDefault()
+    el('password').focus()
+  }
+})
+
 async function api(path, body) {
   const response = await fetch('/platform/' + path, {
-    method:body ? 'POST' : 'GET', headers:body ? {'content-type':'application/json'} : {},
-    body:body ? JSON.stringify(body) : undefined, cache:'no-store', signal:AbortSignal.timeout(12000),
+    method: body ? 'POST' : 'GET',
+    headers: body ? { 'content-type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined,
+    cache: 'no-store',
+    signal: AbortSignal.timeout(12000),
   }).catch(() => { throw new Error('没有连接到平台，请稍后重试。') })
   const data = await response.json()
   if (!response.ok) throw new Error(data.error || '服务暂时不可用，请重试。')
   return data
 }
 
-function enter({destination, ticket}) {
-  stopBackdrop?.()
+function enter({ destination, ticket }) {
+  stopFractal?.()
   const form = document.createElement('form')
   form.method = 'post'
   form.action = destination
@@ -265,17 +304,18 @@ async function connect() {
     let started
     while (status.state !== 'ready') {
       if (status.state === 'failed') {
-        if (['volume_missing','identity_mismatch','account_check','volume_mismatch'].includes(status.failure)) {
+        if (['volume_missing', 'identity_mismatch', 'account_check', 'volume_mismatch'].includes(status.failure)) {
           throw new Error('无法核对原工作区，已暂停启动。请联系管理员检查数据卷和账号。')
         }
         throw new Error('工作区未能启动，请重试或联系管理员。')
       }
-      if (status.state==='starting') started??=Date.now()
-      if ((started && Date.now()-started>180000) || status.state === 'stopped') throw new Error('工作区暂未就绪，请重新进入。')
-      const waiting=status.state==='queued'
-      el('progress').textContent = waiting ? (status.ahead ? '前面还有 '+status.ahead+' 人等待启动。':'正在等待可用资源。')+
-        '准备好后会自动进入。' : '正在启动个人环境，准备文件和工具…'
-      await new Promise(resolve => setTimeout(resolve,waiting&&status.ahead?2500:800))
+      if (status.state === 'starting') started ??= Date.now()
+      if ((started && Date.now() - started > 180000) || status.state === 'stopped') throw new Error('工作区暂未就绪，请重新进入。')
+      const waiting = status.state === 'queued'
+      el('progress').textContent = waiting
+        ? (status.ahead ? '前面还有 ' + status.ahead + ' 人等待启动。' : '正在等待可用资源。') + '准备好后会自动进入。'
+        : '正在启动个人环境，准备文件和工具…'
+      await new Promise(resolve => setTimeout(resolve, waiting && status.ahead ? 2500 : 800))
       status = await api('workspace')
     }
     el('progress').textContent = '个人环境已就绪，正在打开工作台…'
@@ -290,21 +330,24 @@ async function connect() {
 }
 
 function promptPasswordChange(username, password) {
-  el('title').textContent = '首次登录，请修改初始密码'
-  el('hint').textContent = '请输入管理员单独发给你的个人启用码，再设置新密码。'
+  el('title').textContent = '修改初始密码'
+  el('hint').textContent = '输入个人启用码后设置新密码。'
   el('username').value = username
   el('password').value = password
+  el('password').type = 'password'
+  if (togglePw) togglePw.hidden = true
   el('username').readOnly = el('password').readOnly = true
   el('passwordLabel').textContent = '初始密码'
   el('activationLabel').hidden = el('newPasswordLabel').hidden = el('confirmLabel').hidden = false
   el('activationCode').required = el('newPassword').required = el('confirm').required = true
-  el('submit').textContent = '修改密码并进入工作区'
+  setSubmitLabel('修改密码并进入')
   el('existing').textContent = '返回登录'
   el('submit').disabled = el('existing').hidden = false
+  syncReadonly()
   el('activationCode').focus()
 }
 
-el('auth').addEventListener('submit',async event => {
+el('auth').addEventListener('submit', async event => {
   event.preventDefault()
   if (el('submit').disabled) return
   const password = el('password').value
@@ -318,11 +361,11 @@ el('auth').addEventListener('submit',async event => {
   el('error').textContent = ''
   const username = el('username').value
   try {
-    if (code) await api('activate', {invitation:code,password})
+    if (code) await api('activate', { invitation: code, password })
     else {
-      const change = changing ? {newPassword,activationCode:el('activationCode').value.trim()} : {}
-      const result = await api('login', {username,password,...change})
-      if (result.mustChangePassword) return promptPasswordChange(username,password)
+      const change = changing ? { newPassword, activationCode: el('activationCode').value.trim() } : {}
+      const result = await api('login', { username, password, ...change })
+      if (result.mustChangePassword) return promptPasswordChange(username, password)
     }
     el('password').value = el('confirm').value = el('newPassword').value = el('activationCode').value = ''
     await connect()
@@ -331,16 +374,18 @@ el('auth').addEventListener('submit',async event => {
     el('submit').disabled = false
   }
 })
+
 el('retry').onclick = connect
 el('logout').onclick = async () => {
-  try { await api('logout',{}); location.replace('/login') }
+  try { await api('logout', {}); location.replace('/login') }
   catch (e) { el('progress').textContent = e.message }
 }
-window.addEventListener('pageshow',event => { if (event.persisted) location.reload() })
+window.addEventListener('pageshow', event => { if (event.persisted) location.reload() })
+
 if (code) {
   document.title = '启用账号 · WorkThink'
-  el('title').textContent = '启用工作账号'
-  el('hint').textContent = '请设置 8 至 256 个字符的密码。'
+  el('title').textContent = '启用账号'
+  el('hint').textContent = '设置 8 至 256 位密码。'
   el('username').value = invitation.get('user') ?? ''
   el('username').readOnly = true
   el('passwordLabel').textContent = '设置密码'
@@ -348,9 +393,11 @@ if (code) {
   el('password').autocomplete = 'new-password'
   el('confirmLabel').hidden = el('existing').hidden = false
   el('confirm').required = true
-  el('submit').textContent = '启用并进入工作区'
+  setSubmitLabel('启用并进入工作区')
+  syncReadonly()
   el('password').focus()
 } else {
+  syncReadonly()
   el('username').focus()
   if (location.pathname === '/') {
     api('session').then(data => {
@@ -358,6 +405,6 @@ if (code) {
         el('username').value = data.login
         return connect()
       }
-    }).catch(e=>{ el('error').textContent = e.message })
+    }).catch(e => { el('error').textContent = e.message })
   }
 }
