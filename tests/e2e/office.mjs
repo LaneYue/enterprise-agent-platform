@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { writeFileSync, readFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { word, workbook, slides, xml, pagedTable } from '../office/fixtures.mjs'
+import { word, workbook, slides, xml, pagedTable, revisionWord } from '../office/fixtures.mjs'
 
 export async function checkPagedTable(page, name, snap) {
   const editor = page.locator('.wo-editor[data-format="docx"]:visible')
@@ -90,6 +90,7 @@ export async function office({ home, employee, colleague, browser, settings, pag
   writeFileSync(join(folder, '业绩.xlsx'), workbook())
   writeFileSync(join(folder, '简报.pptx'), slides())
   writeFileSync(join(folder, '跨页表格.docx'), pagedTable())
+  writeFileSync(join(folder, '修订记录.docx'), revisionWord())
   const editor = page.locator('.wo-editor:visible')
   const btn = name => editor.getByRole('button', { name, exact: true })
   const more = async name => {
@@ -180,6 +181,8 @@ export async function office({ home, employee, colleague, browser, settings, pag
   await files.click()
   const opened = page.waitForResponse(r => r.url().endsWith('/office/edit') && r.request().postDataJSON().action === 'open')
   await open(wordName)
+  await btn('直接编辑').waitFor()
+  assert.equal(await btn('继续修订').count(), 0)
   const source = await opened
   const { sessionId } = source.request().postDataJSON()
   const { id } = await source.json()
@@ -543,4 +546,30 @@ export async function office({ home, employee, colleague, browser, settings, pag
   await open('跨页表格.docx')
   await checkPagedTable(page, '跨页表格.docx', snap)
   assert.match(xml(readFileSync(join(folder, '跨页表格.docx'))), /CHECKED/)
+  await tab('跨页表格.docx').locator('[data-dockkit-tab-close]').click()
+  await page.getByRole('button', { name: '新标签页', exact: true }).click()
+  await open('修订记录.docx')
+  await btn('直接编辑').waitFor()
+  // From the paragraph after the table, select the amount in the last cell.
+  for (const key of ['Control+End', 'Home', 'ArrowLeft', 'Home', 'Shift+End']) await input.press(key)
+  await request.waitFor()
+  await page.keyboard.insertText('125')
+  await dirty()
+  await btn('直接编辑').click()
+  await editor.getByRole('group', { name: '编辑模式' }).getByRole('button', { name: '修订模式' }).click()
+  await btn('修订模式').click({ trial: true })
+  await tab(wordName).click()
+  await btn('直接编辑').waitFor()
+  await tab('修订记录.docx').click()
+  await btn('修订模式').waitFor()
+  await dirty()
+  await screen('word-tracked-table')
+  await btn('保存').click()
+  await saved()
+  const result = xml(readFileSync(join(folder, '修订记录.docx')))
+  assert.match(result, /<w:t[^>]*>125<\/w:t>/)
+  assert.doesNotMatch(result, />120</)
+  assert.equal(result.match(/<w:ins\b/g)?.length, 1)
+  assert.equal(result.match(/<w:del\b/g)?.length, 1)
+  console.log('Word table edit stayed direct, its unsaved draft and mode survived switching tabs')
 }

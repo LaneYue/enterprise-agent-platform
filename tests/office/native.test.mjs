@@ -8,7 +8,7 @@ import sharp from 'sharp'
 import { discoverRuntime } from '@deepseek-ai/libreoffice-kit'
 import { openDocument } from '@deepseek-ai/libreoffice-kit/editor'
 import { EditorService } from '../../plugins/office-ui/editor/service.js'
-import { word, workbook, gridWorkbook, slides, xml } from './fixtures.mjs'
+import { word, revisionWord, workbook, gridWorkbook, slides, xml } from './fixtures.mjs'
 
 const runtime = await discoverRuntime()
 const skip = runtime.nativePreview ? false : 'Host lacks a native Office editing engine'
@@ -77,6 +77,8 @@ test('three simultaneous Office sessions isolate edits, render and export on CPU
   await doc.edit({ op: 'key', key: 'End', shift: true })
   const { review } = await doc.run('capture')
   assert.equal(review.before, '月度经营简报')
+  await assert.rejects(doc.run('revisions', { tracking: true, show: true }), code(409))
+  await assert.rejects(grid.run('revisions', { tracking: true, show: true }), code(400))
   await doc.run('share', review)
   userMessage(api, 'a', review.reference)
   await assert.rejects(api.rewrite('b', review.reference, '非法建议', '测试', signal), code(409))
@@ -153,6 +155,83 @@ test('Calc at 82% zoom and 1.5 DPR paints, selects and saves the same cell after
   }
 })
 
+test('Word revision controls preserve earlier changes and track only edits made while enabled', { skip }, async t => {
+  const { open } = await fixture(t)
+  const file = join(alice.personalRoot, 'test.docx')
+  const source = revisionWord()
+  await writeFile(file, source)
+  const doc = await open(alice)
+  const mode = (tracking, show) => doc.run('revisions', { tracking, show })
+  const paint = async () => (await doc.run('render', {
+    x: 0, y: 0, width: 10800, height: 6000, pixelsX: 720, pixelsY: 400,
+  })).png
+  const title = async (before, after) => {
+    await doc.edit(command('GoToStartOfDoc'))
+    await doc.edit({ op: 'key', key: 'End', shift: true })
+    assert.equal((await doc.run('selection')).text, before)
+    await doc.edit(text(after))
+  }
+  const changes = body => [...body.matchAll(/<w:(ins|del)\b[^>]*>([\s\S]*?)<\/w:\1>/g)]
+    .map(([, kind, runs]) => kind + ':' + runs.replace(/<[^>]*>/g, '')).sort()
+  const initial = (await doc.run('status')).revisions
+  assert.deepEqual([initial.tracking, initial.show, initial.sourceTracking], [false, false, true])
+  await assert.rejects(mode(true, 'false'), code(400))
+  const hidden = await paint()
+  assert.equal((await mode(false, true)).dirty, false)
+  assert.notDeepEqual(await paint(), hidden)
+  await doc.run('save')
+  assert.deepEqual(await readFile(file), source)
+  assert.equal((await mode(false, false)).dirty, false)
+  assert.deepEqual(await paint(), hidden)
+  await title('Monthly report', 'Regional totals')
+  assert.deepEqual(changes(xml((await doc.run('download')).bytes)), ['del:DRAFT', 'ins:FINAL'])
+  const enabled = await mode(true, true)
+  assert.ok(enabled.dirty && enabled.revisions.tracking && enabled.revisions.show)
+  const other = await open(bob)
+  const plain = (await other.run('status')).revisions
+  assert.deepEqual([plain.tracking, plain.show, plain.sourceTracking], [false, false, false])
+  await other.run('revisions', { tracking: true, show: false })
+  await other.edit(command('GoToStartOfDoc'))
+  await other.edit(text('Internal'))
+  assert.deepEqual(changes(xml((await other.run('download')).bytes)), ['ins:Internal'])
+  await other.run('close')
+  await title('Regional totals', 'Verified numbers')
+  assert.equal((await mode(false, false)).dirty, true)
+  await doc.edit(command('GoToEndOfDoc'))
+  await doc.edit(text(' today'))
+  assert.deepEqual(await readFile(file), source)
+  assert.equal((await doc.run('save')).dirty, false)
+  const saved = xml(await readFile(file))
+  assert.deepEqual(changes(saved), ['del:DRAFT', 'del:Regional totals', 'ins:FINAL', 'ins:Verified numbers'])
+  assert.match(saved.replace(/<[^>]*>/g, ''), /Team A[\s\S]*120[\s\S]*Approval pending today/)
+  await mode(true, true)
+  await doc.run('close')
+  const reopened = await open(alice)
+  const { tracking, show } = (await reopened.run('status')).revisions
+  assert.deepEqual([tracking, show], [false, false])
+})
+
+test('Word protected documents allow viewing but reject edits, revisions, save and restore', { skip }, async t => {
+  const { open } = await fixture(t)
+  const file = join(alice.personalRoot, 'test.docx')
+  const doc = await open(alice)
+  await doc.edit(text('Earlier version'))
+  await doc.run('save')
+  const [previous] = (await doc.run('history')).versions
+  const protectedFile = revisionWord({ protected: true })
+  await writeFile(file, protectedFile)
+  assert.ok((await doc.run('reload')).revisions.readOnly)
+  const { png } = await doc.run('render', { x: 0, y: 0, width: 9000, height: 6000, pixelsX: 600, pixelsY: 400 })
+  assert.ok(png.length)
+  assert.deepEqual((await doc.run('download')).bytes, protectedFile)
+  await assert.rejects(doc.edit(text('Blocked')), code(403))
+  await assert.rejects(doc.run('revisions', { tracking: false, show: true }), code(403))
+  await assert.rejects(doc.run('save'), code(403))
+  await assert.rejects(doc.run('restore', { version: previous.id }), code(403))
+  assert.equal((await doc.run('status')).dirty, false)
+  assert.deepEqual(await readFile(file), protectedFile)
+})
+
 test('stale selection, same-file race, draft recovery and version restore', { skip }, async t => {
   const { open } = await fixture(t)
   const [a, b] = await Promise.all([open(alice), open(alice)])
@@ -207,6 +286,8 @@ test('verified wrap geometry is transient and a single undo restores the prior b
   const body = xml(await readFile(file))
   assert.match(body, /本月营收达到/)
   assert.doesNotMatch(body, /w:highlight|w:shd[^>]*w:fill="FFFF00"/i)
+  const switched = await a.run('revisions', { tracking: false, show: true })
+  assert.deepEqual(switched.change.rects, [])
   await a.edit({ op: 'key', key: 'Home' })
   const undone = await a.run('undo-rewrite', { reference })
   assert.equal(undone.change, null)

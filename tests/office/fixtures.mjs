@@ -35,6 +35,28 @@ export function word(lines = ['月度经营简报', '本月营收 200 万元。'
   })
 }
 
+export function revisionWord({ tracking = true, protected: locked = false } = {}) {
+  const main = 'word/document.xml'
+  const w = ns + '/wordprocessingml/2006/main'
+  const review = 'w:author="Reviewer" w:date="2026-01-15T12:00:00Z"'
+  const rows = [['Owner', 'Team A'], ['Amount', '120']]
+  return Buffer.from(pack(main, {
+    [main]: ['wordprocessingml.document.main', `<w:document xmlns:w="${w}"><w:body>
+      <w:p><w:r><w:t>Monthly report</w:t></w:r></w:p>
+      <w:p><w:r><w:t xml:space="preserve">Status: </w:t></w:r>
+        <w:del w:id="1" ${review}><w:r><w:delText>DRAFT</w:delText></w:r></w:del>
+        <w:ins w:id="2" ${review}><w:r><w:t>FINAL</w:t></w:r></w:ins></w:p>
+      <w:tbl><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>
+        ${rows.map(row => `<w:tr>${row.map(cell => `<w:tc><w:p><w:r><w:t>${cell}</w:t></w:r></w:p></w:tc>`).join('')}</w:tr>`).join('')}
+      </w:tbl><w:p><w:r><w:t>Approval pending</w:t></w:r></w:p>
+      <w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:body></w:document>`],
+    'word/settings.xml': ['wordprocessingml.settings', `<w:settings xmlns:w="${w}">
+      <w:trackRevisions w:val="${tracking ? 1 : 0}"/>
+      ${locked ? '<w:documentProtection w:edit="readOnly" w:enforcement="1"/>' : ''}
+    </w:settings>`],
+  }, { 'word/_rels/document.xml.rels': relationships([['settings', 'settings.xml']]) }))
+}
+
 export function pagedTable() {
   const main = 'word/document.xml'
   const w = ns + '/wordprocessingml/2006/main'

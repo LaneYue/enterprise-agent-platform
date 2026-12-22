@@ -3,7 +3,7 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { fixture, docText, pythonFixture } from './fixtures.mjs'
-import { slides, workbook, xml, pagedTable, gridWorkbook } from '../office/fixtures.mjs'
+import { slides, workbook, xml, pagedTable, gridWorkbook, revisionWord } from '../office/fixtures.mjs'
 import { checkPagedTable } from './office.mjs'
 import { docker } from '../../apps/scheduler/src/deployment.mjs'
 import { onlyRuntime } from '../../apps/scheduler/src/idle.mjs'
@@ -14,6 +14,8 @@ const sheet = 'pilot-a-totals.xlsx'
 const deck = 'pilot-a-report.pptx'
 const table = 'pilot-a-table.docx'
 const grid = 'pilot-a-grid.xlsx'
+const review = 'review.docx'
+const locked = 'protected.docx'
 const workspace = '/home/workthink/.workthink/workspaces/default-workspace/'
 const run = (id,...args) => docker(['exec',id,...args])
 const native = process.env.WORKTHINK_OFFICE_EDITOR !== 'superdoc'
@@ -24,6 +26,8 @@ export async function prepareOffice(id) {
   const book = workbook([['部门','本月业绩'],['渠道一组',210],['渠道二组',182],['合计',0]])
   const input = [pythonFixture({sales:true}),
     "const path = join(options.home,'workspaces','default-workspace')",
+    "writeFileSync(join(path,'" + review + "'),Buffer.from('" + revisionWord().toString('base64') + "','base64'))",
+    "writeFileSync(join(path,'" + locked + "'),Buffer.from('" + revisionWord({protected:true}).toString('base64') + "','base64'))",
     "writeFileSync(join(path,'" + doc + "'),Buffer.from('" + Buffer.from(fixture()).toString('base64') + "','base64'))",
     "writeFileSync(join(path,'" + sheet + "'),Buffer.from('" + Buffer.from(book).toString('base64') + "','base64'))",
     "writeFileSync(join(path,'" + deck + "'),Buffer.from('" + Buffer.from(slides()).toString('base64') + "','base64'))",
@@ -94,6 +98,84 @@ async function closeOffice(page,id,name) {
   await page.getByRole('tab').filter({hasText:name}).locator('[data-dockkit-tab-close]').click()
   assert((await closed).ok())
   await until(async()=>onlyRuntime(await docker(['top',id,'-eo','pid,comm'])),'Office process remained after close',12000)
+}
+
+async function checkRevisions(page,id,openFile,screenshot) {
+  const editor=page.locator('.wo-editor[data-format="docx"]:visible')
+  const button=name=>editor.getByRole('button',{name,exact:true})
+  const menu=editor.getByRole('group',{name:'编辑模式'})
+  const marker=menu.getByRole('switch',{name:'显示修订标记'})
+  const paper=editor.locator('.wo-paper[data-rendered="true"]')
+  const input=editor.getByRole('textbox',{name:'文档输入'})
+  async function change(control,tracking,show) {
+    const response=page.waitForResponse(r=>r.url().endsWith('/office/edit') && r.request().postDataJSON().action==='revisions')
+    await control.click()
+    const state=await (await response).json()
+    assert.equal(state.revisions?.tracking,tracking)
+    assert.equal(state.revisions.show,show)
+    await menu.waitFor({state:'hidden'})
+    await button(tracking?'修订模式':'直接编辑').click({trial:true})
+    await paper.waitFor()
+  }
+  const original=await savedDoc(id,review)
+  await openFile(review)
+  await paper.waitFor()
+  await button('直接编辑').waitFor()
+  await screenshot(page,'word-direct')
+  await change(button('继续修订'),true,true)
+  await button('修订模式').click()
+  assert.equal(await marker.getAttribute('aria-checked'),'true')
+  await screenshot(page,'word-tracking')
+  await change(marker,true,false)
+  assert.deepEqual(await savedDoc(id,review),original)
+  await input.press('Control+End')
+  await page.keyboard.insertText(' REVIEWED')
+  await button('保存').waitFor()
+  const viewport=page.viewportSize()
+  await page.emulateMedia({colorScheme:'dark'})
+  await page.setViewportSize({width:375,height:760})
+  await button('修订模式').click()
+  assert.equal(await marker.getAttribute('aria-checked'),'false')
+  await marker.click({trial:true})
+  assert(await editor.evaluate(el=>el.scrollWidth<=el.clientWidth))
+  await screenshot(page,'word-revisions-narrow-dark')
+  await change(menu.getByRole('button',{name:'直接编辑'}),false,false)
+  await button('保存').waitFor()
+  await page.setViewportSize(viewport)
+  await page.emulateMedia({colorScheme:'light'})
+  await button('直接编辑').click()
+  await change(marker,false,true)
+  await input.press('Control+Home')
+  await page.keyboard.insertText('DIRECT ')
+  await button('保存').click()
+  await editor.getByText('已保存',{exact:true}).waitFor()
+  const body=xml(await savedDoc(id,review))
+  assert.match(body,/DRAFT/)
+  assert.match(body,/FINAL/)
+  const inserts=[...body.matchAll(/<w:ins\b[^>]*>([\s\S]*?)<\/w:ins>/g)].map(m=>m[1]).join('')
+  assert.match(inserts,/REVIEWED/)
+  assert.doesNotMatch(inserts,/DIRECT/)
+  assert.match(body,/DIRECT/)
+  await closeOffice(page,id,review)
+  await openFile(review)
+  await paper.waitFor()
+  await button('直接编辑').click()
+  assert.equal(await marker.getAttribute('aria-checked'),'false')
+  await marker.press('Escape')
+  await closeOffice(page,id,review)
+  await openFile(locked)
+  await paper.waitFor()
+  await editor.getByText('只读',{exact:true}).waitFor()
+  assert.equal(await button('直接编辑').count(),0)
+  assert.equal(await button('修订模式').count(),0)
+  assert(await button('加粗').isDisabled())
+  await button('更多').click()
+  await button('下载原件').waitFor()
+  assert.equal(await button('历史版本').count(),0)
+  await screenshot(page,'word-protected')
+  await button('下载原件').press('Escape')
+  await closeOffice(page,id,locked)
+  console.log('Word direct edits, tracked edits with hidden marks, persistence, narrow view and protection passed')
 }
 
 async function switchPart(page,paper,picker,part) {
@@ -300,6 +382,7 @@ export async function exerciseOffice(a, b, id, other, screenshot) {
       await item.click()
     }
     if (native) {
+      await checkRevisions(page,id,openFile,screenshot)
       await checkGrid(page,id,openFile,screenshot)
       await openFile(table)
       await checkPagedTable(page,table,name=>screenshot(page,name))

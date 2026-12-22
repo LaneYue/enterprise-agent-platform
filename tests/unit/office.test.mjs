@@ -313,6 +313,38 @@ test('failed imports do not consume the per-user engine allowance', async t => {
   await service.dispose()
 })
 
+test('a failed or unauthorized Word mode change leaves the current draft and editor available', async t => {
+  let active = true, fail = true, released = 0
+  const { call, user, path, service, file } = await fixture(t, async (_kit, _file, bytes, _signal, mode) => ({
+    revisions: mode ?? { tracking: false, show: false, sourceTracking: false },
+    dirty: true, frame: 1,
+    state() { return { revisions: this.revisions, dirty: this.dirty } },
+    async snapshot() {
+      if (mode) {
+        assert.equal(bytes.toString(), 'my draft')
+        if (fail) throw Error('cannot verify revisions')
+        active = false
+      }
+      return { bytes: Buffer.from('my draft') }
+    },
+    async close() { released++ },
+  }))
+  user.checkPlatform = async () => active
+  const { id } = await call({ action: 'open', path })
+  const change = () => call({ id, action: 'revisions', tracking: true, show: true })
+  await assert.rejects(change(), /cannot verify revisions/)
+  fail = false
+  await assert.rejects(change(), code(403))
+  assert.equal(service.replacing, 0)
+  assert.equal(released, 2)
+  active = true
+  assert.equal((await call({ id, action: 'status' })).revisions.tracking, false)
+  assert.equal((await call({ id, action: 'download' })).bytes.toString(), 'my draft')
+  assert.equal((await file.history())[0].kind, 'recovery')
+  assert.equal(await readFile(path, 'utf8'), 'original')
+  await service.dispose()
+})
+
 test('Writer uses individual page bounds and invalidates the whole tile after repagination', async () => {
   const initialInfo = { width: 9600, height: 16000, parts: [{}, {}],
     rectangles: '1700, 280, 6200, 8900; 0, 0, 0, 0; 350, 9460, 8900, 6200;' }

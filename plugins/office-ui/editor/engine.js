@@ -1,5 +1,6 @@
 import sharp from 'sharp'
 import { check, maxBytes } from './files.js'
+import { inspectWord, prepareWord } from './revisions.js'
 
 const mime = 'text/plain;charset=utf-8'
 const moves = new Set(['SelectAll', 'GoToStartOfDoc', 'GoToEndOfDoc'])
@@ -56,16 +57,23 @@ function cellName(x, y) {
 // Coordinates are in document twips. Only visible pixels are rasterized;
 // the native process, not the canvas, owns pagination and text layout.
 export class NativeView {
-  static async create(kit, file, bytes, signal) {
+  static async create(kit, file, bytes, signal, mode) {
+    const word = file.format === 'docx' ? prepareWord(bytes, mode) : undefined
     const doc = await kit.openDocument({
-      bytes, format: file.format, writable: true, renderBackend: 'raster', signal,
+      bytes: word?.bytes ?? bytes, format: file.format, writable: !word?.revisions.readOnly, renderBackend: 'raster', signal,
       options: {
         timeoutMs: 60000, maxInputBytes: maxBytes, maxOutputBytes: maxBytes, maxUncompressedBytes: 128 * 1024 * 1024,
         // Kit selects fonts at open time, before an English document may receive its first Chinese edit.
         ...(process.env.WORKTHINK_MANAGED === '1' && { initialFontFamilies: ['Noto Sans CJK SC', 'Noto Serif CJK SC'] }),
       },
+    }).catch(error => {
+      // Do not offer an editable fallback for a protected document.
+      if (word?.revisions.readOnly) check(false, 422, word.revisions.readOnly)
+      throw error
     })
-    return new NativeView(doc, file.format)
+    const view = new NativeView(doc, file.format)
+    view.revisions = word?.revisions
+    return view
   }
 
   constructor(doc, format) {
@@ -112,7 +120,7 @@ export class NativeView {
     const pages = this.format === 'docx' ? rectangles?.split(';').map(rect)
       .filter(r => r && r[2] > 0 && r[3] > 0) : undefined
     return {
-      format: this.format, part, width, height, parts: parts.map(p => p.name), pages,
+      format: this.format, part, width, height, parts: parts.map(p => p.name), pages, revisions: this.revisions,
       dirty: this.dirty, sequence: this.sequence, revision: this.doc.revision, frame: this.frame,
       selection: this.highlight, caret: this.caretVisible ? this.caret : undefined,
       object: this.object, cell: this.cell,
@@ -274,8 +282,14 @@ export class NativeView {
     this.damage = undefined
   }
 
-  snapshot() {
-    return this.doc.exportSnapshot()
+  async snapshot() {
+    const snapshot = await this.doc.exportSnapshot()
+    if (this.revisions) {
+      const saved = inspectWord(snapshot.bytes)
+      check(!saved.readOnly && saved.tracking === this.revisions.tracking && saved.show === this.revisions.show,
+        422, '无法核对 Word 修订设置，原文件未覆盖。')
+    }
+    return snapshot
   }
 
   async close() {
