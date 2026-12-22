@@ -44,6 +44,40 @@ test('only local ports are selected, and environment does not enable extra flags
   assert.equal(childEnv(options, {}).DSH_HOME, options.home)
 })
 
+test('employee startup uses the WorkThink system prompt identity', async t => {
+  const local = testHome(t)
+  initProfile(local)
+  const profile = await resolvedWebProfile(local)
+  for (const options of [local, { ...local, personal: true, host: '172.18.0.2' }]) {
+    const plan = await composition(options, profile)
+    const ctx = { ...profile, home: options.home, overlayPaths: startupPatches(profile, plan), installAnchor }
+    const entries = composeEntries([readProfilePatches('dsh', ctx, profile)])
+    assert.deepEqual(entries, plan.entries)
+    const prompt = entries.find(row => row.id === 'system-prompt').config
+    assert.equal(prompt.includeHarnessIdentity, false)
+    assert.match(prompt.personaPrefix, /^You are WorkThink, an office assistant powered by WorkThink Harness\./)
+    assert.match(prompt.personaPrefix, /我是 WorkThink 办公助手。/)
+    for (const id of ['standard', 'chat', 'ptc', 'minimal', 'cordis']) {
+      const plugins = entries.find(row => row.id === 'preset-' + id).config.plugins
+      const persona = plugins.find(row => row.id === 'persona').config
+      assert.equal(persona.prefix, id === 'cordis'
+        ? prompt.personaPrefix + '\nYou help the user customize DeepSeek Harness itself.'
+        : prompt.personaPrefix)
+      if (id === 'chat' || id === 'minimal') {
+        assert.equal(persona.complete, true)
+        assert.equal(persona.includeRuntimeContext, false)
+      }
+      assert(plugins.length > 1)
+    }
+  }
+  const developer = await composition({ ...local, mode: 'developer' }, profile)
+  const prompt = developer.entries.find(row => row.id === 'system-prompt').config
+  assert.equal(prompt.personaPrefix, 'You are a coding agent powered by the {{model}} model.')
+  assert.notEqual(prompt.includeHarnessIdentity, false)
+  const chat = developer.entries.find(row => row.id === 'preset-chat').config.plugins
+  assert.equal(chat.find(row => row.id === 'persona').config.prefix, '该助手为DeepSeek，由深度求索公司创造。')
+})
+
 test('only the dedicated container entrypoint opts into the personal preset', async t => {
   const local = testHome(t)
   initProfile(local)
@@ -493,8 +527,8 @@ test('DSH checks both interfaces without rewriting a personal profile root', asy
     await verify({ ...options, mode })
     assert.equal(readFileSync(file, 'utf8'), original)
   }
+  assert(!existsSync(join(checkProfile(options), 'workthink-display.generated.yml')))
   const plan = await composition(options, await resolvedWebProfile(options))
-  assert.equal(plan.display, undefined)
   const check = (id, change) => {
     const copy = structuredClone(plan.entries)
     change(copy.find(row => row.id === id))

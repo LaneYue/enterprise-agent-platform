@@ -175,6 +175,7 @@ function basePatchFiles(options) {
     files.push(join(project, 'infra/docker/permissions.yml'))
     if (!options.bundledPresets || !useApps(options)) files.push(join(project, 'infra/docker/personal-presets.yml'))
   }
+  if (options.mode === 'employee') files.push(join(template, 'patches', 'office-identity.yml'))
   return files
 }
 
@@ -321,13 +322,23 @@ export async function composition(options, profile) {
       base = readProfilePatches('dsh', context, { ...effective, patches })
     }
     const merged = displayOverrides(defaults, editable ? patches.filter(p => p.id !== 'ui-settings' && p.id !== 'ui-chat') : patches)
+    // Preset personas take precedence over the deployment prefix, and Cordis replaces config as a whole.
+    const identity = defaults.find(row => row.id === 'system-prompt').config.personaPrefix
+    for (const { id, config } of defaults.filter(row => row.name === '@deepseek-ai/dsh-agent-preset')) {
+      const persona = config.plugins.find(plugin => plugin.id === 'persona' && plugin.name === '@deepseek-ai/dsh-persona')
+      if (!persona) continue
+      const prefix = id === 'preset-cordis' ? identity + '\nYou help the user customize DeepSeek Harness itself.' : identity
+      const plugins = config.plugins.map(plugin => plugin === persona
+        ? { ...plugin, config: { ...plugin.config, prefix } }
+        : plugin)
+      merged.push({ id, config: { ...config, plugins } })
+    }
     // Keep the launch guard only for entries outside the editable profile.
     if (useApps(options)) {
       for (const row of defaults.filter(legacyCommand)) merged.push({ id: row.id, disabled: true })
     }
     const entries = composeEntries([base, merged])
     if (isDeepStrictEqual(merged, patches)) return { entries, files, switches, repairs }
-    // Only the three display rows can carry inherited fields.
     return { entries, files: baseFiles, display: stringifyEntryYaml(merged), switches, repairs }
   } catch {
     // A parser error can quote personal settings.
