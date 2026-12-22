@@ -178,7 +178,7 @@ npm run platform -- invite trial-01
 | [元数据](../../apps/platform/src/schema.sql) | PostgreSQL 保存员工 UUID、加盐密码摘要、工作区及卷引用、登录会话、一次性凭据摘要、调度状态和事件。数据库端口随机分配并仅绑定宿主回环地址 |
 | [宿主调度器](../../apps/scheduler/src/worker.mjs) | 后台 Node 进程持有部署级 PostgreSQL 锁。它通过本机 Docker CLI 启停个人环境。只有调度器能登记卷并发布实例地址 |
 | [个人环境](../../apps/scheduler/src/docker.mjs) | 每人一个专属桥接网络、一个容器和一个命名卷。普通用户运行，根文件系统只读，默认 2 个 CPU、2 GiB 内存、512 个进程，不向宿主发布个人端口 |
-| [原生工作台](../../plugins/office-ui/client.js) | 沿用 DSH 原生页面、办公示例和侧栏。托管环境通过原生扩展位增加退出、重连及交付卡片下载 |
+| [原生工作台](../../plugins/office-ui/client.js) | 沿用 DSH 原生能力与侧栏，并注入极窄图标导航轨、浮岛分栏与磨砂底栏壳层。托管环境通过原生扩展位提供技能库、文件记录、退出、重连及交付卡片下载 |
 | [文件存档](../../apps/platform/src/files.mjs) | PostgreSQL 保存原件和每次交付时的不可变副本。按归属和完整批次下载。同名交付按采集顺序重试。无快照的旧卡片请核对工作文件后重新发布 |
 | [管理后台](../../apps/admin/src/server.mjs) | 由宿主调度器启动的独立回环站点，管理身份和员工会话分开 |
 

@@ -164,7 +164,7 @@ await withLab(async lab=>{
     assert.equal(Object.keys(unzipSync(buffer)).length,4)
     await click(d,'关闭技能库')
     await click(a,'新建会话')
-    await a.locator('[data-workthink-starters]:visible').first().waitFor()
+    await a.locator('[data-content-phase="hero"]:not([data-conversation-variant="embedded"]) [data-composer-input]:visible').first().waitFor()
     await click(a,'技能库')
     await click(d,'使用 '+name)
     await d.waitFor({state:'hidden'})

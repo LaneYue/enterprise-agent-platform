@@ -46,7 +46,7 @@ await withLab(async lab=>{
         assert.equal(mocks[0].state.requests,old)
         assert.equal(m.state.requests,0)
         await page.getByRole('button',{name:'新建会话',exact:true}).first().click()
-        await page.locator('[data-workthink-starters]:visible').first().waitFor()
+        await page.locator('[data-content-phase="hero"]:not([data-conversation-variant="embedded"]) [data-composer-input]:visible').first().waitFor()
       }
       await draft.click()
       await page.keyboard.insertText('执行合成测试并核对结果。')
@@ -82,7 +82,7 @@ await withLab(async lab=>{
     await restartConfiguredWorkspace(cfg,pool,both)
     const chat=await user.open()
     await chat.getByRole('button',{name:'新建会话',exact:true}).first().click()
-    await chat.locator('[data-workthink-starters]:visible').first().waitFor()
+    await chat.locator('[data-content-phase="hero"]:not([data-conversation-variant="embedded"]) [data-composer-input]:visible').first().waitFor()
     const ask=async text=>{
       await chat.locator('[data-composer-input]:visible').click()
       await chat.keyboard.insertText(text)

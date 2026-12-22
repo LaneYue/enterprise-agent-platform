@@ -347,6 +347,15 @@ test('installation is idempotent and retains login endpoints', async () => {
     assert(officeClient.includes(`d: '${d}'`) && officeClient.includes(`fill: '${fill}'`),
       'office-ui Mark SVG must match mark.svg')
   }
+  assert(officeClient.includes('function installShell(ctx)'))
+  assert(officeClient.includes("'workthink-shell.css'"))
+  assert(officeClient.includes("document.body.setAttribute('data-workthink-shell', '')"))
+  assert(officeClient.includes('--wt-rail: 46px;'))
+  assert(officeClient.includes('--wt-gap: 5px;'))
+  assert(officeClient.includes('function ComposerBridge('))
+  assert(officeClient.includes("{ id: 'workthink.composer', order: 100 }"))
+  assert(!officeClient.includes('data-workthink-starters'))
+  assert(!officeClient.includes('办公示例'))
   const view = readFileSync(join(modules,'@islibaodong/dsh-login/dist/index.js'), 'utf8')
   assert(view.includes('登录 WorkThink'))
   assert(view.includes('初始化 WorkThink'))
