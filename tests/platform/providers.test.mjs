@@ -9,7 +9,7 @@ import { UsageTap,beginUsage } from '../../apps/scheduler/src/usage.mjs'
 import { checkedReply } from '../../apps/scheduler/src/model-response.mjs'
 import { managedProfile,verifyIntake } from '../../apps/scheduler/src/model-profile.mjs'
 import { restartConfiguredWorkspace } from '../../apps/scheduler/src/model-access.mjs'
-import { validateProvider,probeProvider,upstreamURL,selectionFor } from '../../apps/scheduler/src/providers.mjs'
+import { manageProvider,validateProvider,probeProvider,upstreamURL,selectionFor } from '../../apps/scheduler/src/providers.mjs'
 
 const profile={label:'模拟模型',protocol:'openai-completions',endpoint:'https://example.invalid/v1/',
   defaultModel:'report/v2',models:[{id:'report/v2',name:'报表',contextWindow:65536,maxTokens:4096}]}
@@ -22,8 +22,10 @@ test('managed model configuration separates identifiers, destination and protoco
   assert.equal(url,'https://example.invalid/v1/chat/completions')
   assert.equal(upstreamURL(validate({protocol:'anthropic-messages'})),'https://example.invalid/v1/messages')
   assert.equal(upstreamURL(validate({endpoint:'http://127.0.0.1:8082',protocol:'anthropic-messages'})),'http://127.0.0.1:8082/v1/messages')
+  for(const endpoint of ['http://example.invalid/v1','http://127.0.0.1:81','http://192.168.1.100:8000/v1'])
+    assert.equal(upstreamURL(validate({endpoint})),endpoint+'/chat/completions')
   for(const endpoint of ['https://user@example.invalid','https://example.invalid?token=x','https://example.invalid/#x',
-    'http://example.invalid/v1','file:///etc','http://127.0.0.1:81','https://example.invalid/v1/messages',
+    'http://user:pass@example.invalid','http:example.invalid','file:///etc','https://example.invalid/v1/messages',
     'https://example.invalid/chat/completions','https://example.invalid/\\evil','https://example.invalid/other target'])
     assert.throws(()=>validate({endpoint}),{status:400})
   for(const item of [{defaultModel:'missing'},{models:[...profile.models,...profile.models]},model({contextWindow:512}),
@@ -43,6 +45,54 @@ test('managed model configuration separates identifiers, destination and protoco
     return new Response(JSON.stringify({choices:[{message:{role:'assistant',content:'OK'}}]}))
   }
   await probeProvider(validate(),key,post)
+})
+
+test('an unsaved connection can list models across pages without probing or saving a model',async()=>{
+  const key=token(),root='http://example.invalid/gateway'
+  for(const [protocol,endpoint,cursor] of [
+    ['openai-completions',root+'/v1/','after'],['anthropic-messages',root,'after_id']
+  ]){
+    const calls=[]
+    const send=async(url,options)=>{
+      calls.push({url:new URL(url),...options})
+      return calls.length===1?Response.json({has_more:true,last_id:'report/v2',data:[
+        {id:'report/v2',display_name:'报表',context_window:65536,max_output_tokens:4096,owned_by:'internal'},
+      ]}):Response.json({data:[{id:'report/v2'},{id:'bad id'},{id:'m2',context_window:-1}]})
+    }
+    const body={action:'listModels',protocol,endpoint,key,headers:{'X-Project':'team'}}
+    const result=await manageProvider({},null,body,send)
+    assert.deepEqual(result,{models:[profile.models[0],{id:'m2'}]})
+    assert.equal(calls.length,2)
+    assert.equal(calls[0].url.href,root+'/v1/models')
+    assert.equal(calls[1].url.searchParams.get(cursor),'report/v2')
+    for(const {url,method,headers,redirect,body} of calls){
+      assert.equal(url.origin+url.pathname,root+'/v1/models')
+      assert.equal(method??'GET','GET')
+      assert.equal(body,undefined)
+      assert.equal(redirect,'error')
+      assert.equal(headers['x-project'],'team')
+      if(protocol==='openai-completions')assert.equal(headers.authorization,'Bearer '+key)
+      else {
+        assert.equal(headers['x-api-key'],key)
+        assert.equal(headers['anthropic-version'],'2023-06-01')
+      }
+    }
+  }
+})
+
+test('model listing distinguishes empty catalogs from upstream errors and bounds pagination and size',async()=>{
+  const key=token(),body={action:'listModels',protocol:profile.protocol,endpoint:profile.endpoint,key}
+  const list=send=>manageProvider({},null,body,send)
+  assert.deepEqual((await list(()=>Response.json({data:[]}))).models,[])
+  for(const [status,hint] of [[403,/权限/],[404,/模型列表接口/]])
+    await assert.rejects(list(()=>new Response(key,{status})),
+      err=>err.status===502&&hint.test(err.message)&&!err.message.includes(key))
+  let pages=0
+  for(const send of [
+    ()=>new Response(key),()=>Response.json({error:key,data:[]}),()=>Response.json({data:[{id:'sk-'+key}]}),
+    ()=>Response.json({data:[{id:'m'}],has_more:++pages<=2,last_id:'m'}),
+    url=>Response.json({data:[{id:'m'}],has_more:!new URL(url).search,last_id:'m',extra:'x'.repeat(512*1024)})
+  ])await assert.rejects(list(send),err=>err.status===502&&!err.message.includes(key))
 })
 
 test('an employee default must be explicitly granted, available and unique',async()=>{

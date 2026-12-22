@@ -61,6 +61,34 @@ test('probe honors model then route compatibility, retains sealed values only on
     async()=>new Response(secret,{status:400})),err=>err.status===502&&!err.message.includes(secret))
 })
 
+test('listing models only reuses saved credentials at the same target and revision',async()=>{
+  const cfg={adminKey:token()},id=randomUUID(),{protocol,endpoint}=provider
+  const old={id,protocol,endpoint,sealed:seal(cfg.adminKey,'model:'+id,key),
+    sealed_headers:seal(cfg.adminKey,'model-headers:'+id,{'x-app':secret})}
+  const pool={query:async(sql,[target,revision])=>{
+    assert.match(sql,/^SELECT .*p\.revision=\$2/)
+    return {rows:target===id&&revision===1?[old]:[]}
+  }}
+  const sent=[]
+  const list=(fields={},name='合成')=>manageProvider(cfg,pool,
+    {action:'listModels',id,revision:1,protocol,endpoint,headers:{'X-App':''},...fields},(url,{headers})=>{
+      assert.equal(url,endpoint+'/models')
+      sent.push(headers)
+      return Response.json({data:[{id:'m',name}]})
+    })
+  assert.deepEqual((await list()).models,[{id:'m',name:'合成'}])
+  assert.equal(sent[0].authorization,'Bearer '+key)
+  assert.equal(sent[0]['x-app'],secret)
+  await assert.rejects(list({revision:2}),{status:409})
+  await assert.rejects(list({ordinaryHeaders:['x-app']}),{status:400})
+  for(const change of [{endpoint:'http://example.invalid'},{protocol:'anthropic-messages'}]){
+    await assert.rejects(list({...change,headers:{}}),{status:400})
+    await assert.rejects(list({...change,key:token()}),{status:400})
+  }
+  assert.equal(sent.length,1)
+  await assert.rejects(list({},'name-'+secret),err=>err.status===502&&!err.message.includes(secret))
+})
+
 test('omitting headers retains saved classifications unless an explicit empty list protects them all',async()=>{
   const cfg={adminKey:token()},id=randomUUID()
   const old={...provider,id,ordinary_headers:['x-app'],sealed_headers:seal(cfg.adminKey,'model-headers:'+id,{'x-app':'prod'})}
@@ -204,7 +232,7 @@ test('probes cap long timeouts, keep shorter limits and cancel before writing',a
 
 test('a cancelled fetch or body read preserves the caller abort and reports deadlines as 504',async()=>{
   const pool={connect:()=>assert.fail('aborted probe must not write')}
-  for(const stage of ['fetch','body'])for(const timedOut of [false,true]){
+  for(const action of ['save','listModels'])for(const stage of ['fetch','body'])for(const timedOut of [false,true]){
     const controller=new AbortController()
     const abort=signal=>{
       controller.abort(timedOut?new DOMException('deadline','TimeoutError'):undefined)
@@ -214,7 +242,7 @@ test('a cancelled fetch or body read preserves the caller abort and reports dead
       if(stage==='fetch')abort(signal)
       return new Response(new ReadableStream({pull(){abort(signal)}}))
     }
-    await assert.rejects(manageProvider({},pool,{...provider,action:'save',key},send,controller.signal),
+    await assert.rejects(manageProvider({},pool,{...provider,action,key},send,controller.signal),
       error=>timedOut?error.status===504&&error.message.includes('超时'):error===controller.signal.reason)
   }
 })

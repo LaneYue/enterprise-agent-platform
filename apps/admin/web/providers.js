@@ -310,6 +310,7 @@ function providerInputModes(parent,caption,fallback,initial) {
 
 function providerHeadersForm(parent,prior,changed) {
   const area=providerDetails(parent,'自定义请求头')
+  area.oninput=changed
   const headers=new Map()
   const ordinary=prior?.ordinaryHeaders??[]
   area.append(paragraph('值仅在服务端加密保存。默认密钥头，回复中禁止回显。版本号、环境名等非敏感值可选普通头，允许在回复中出现。'))
@@ -353,6 +354,86 @@ function providerHeadersForm(parent,prior,changed) {
   }
 }
 
+function providerModelPicker(item,parts,selectModel) {
+  const input=item.id,box=input.closest('.provider-picker')
+  const menu=providerBox(box,'provider-candidates')
+  menu.id='models-'+item.uid
+  menu.role='listbox'
+  menu.ariaLabel='可用模型'
+  let models=[],active
+  function close(){
+    menu.hidden=true
+    menu.replaceChildren()
+    input.ariaExpanded=models.length?'false':null
+    input.removeAttribute('aria-activedescendant')
+    active=null
+  }
+  function show(query=''){
+    if(!models.length)return
+    close()
+    const used=new Set(parts.filter(p=>p!==item).map(p=>p.id.value.trim()))
+    for(const model of models){
+      const label=model.name&&model.name!==model.id?model.id+' · '+model.name:model.id
+      if(!label.toLowerCase().includes(query))continue
+      const option=create('div',label)
+      option.id=menu.id+'-'+menu.childElementCount
+      option.role='option'
+      option.ariaSelected=String(input.value===model.id)
+      if(used.has(model.id)){
+        option.ariaDisabled='true'
+        option.append(create('small','已添加'))
+      }else option.onclick=()=>{
+        input.value=model.id
+        selectModel(model)
+        close()
+      }
+      menu.append(option)
+    }
+    if(!menu.childElementCount)menu.append(paragraph('没有匹配项，可手动填写模型标识。'))
+    menu.hidden=false
+    const bounds=el('fields').getBoundingClientRect(),field=input.getBoundingClientRect()
+    const below=bounds.bottom-field.bottom
+    menu.classList.toggle('above',below<menu.offsetHeight+4 && field.top-bounds.top>below)
+    input.ariaExpanded='true'
+  }
+  menu.onmousedown=e=>e.preventDefault()
+  input.onblur=close
+  input.onfocus=()=>show()
+  input.onclick=()=>{if(menu.hidden)show()}
+  input.addEventListener('input',()=>show(input.value.trim().toLowerCase()))
+  input.onkeydown=e=>{
+    if(e.isComposing)return
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+      if(!models.length)return
+      e.preventDefault()
+      if(menu.hidden)show()
+      const options=[...menu.children].filter(o=>o.onclick)
+      if(!options.length)return
+      const step=e.key==='ArrowDown'?1:-1
+      const index=active?options.indexOf(active)+step:step===1?0:options.length-1
+      active?.classList.remove('active')
+      active=options[(index+options.length)%options.length]
+      active.classList.add('active')
+      input.setAttribute('aria-activedescendant',active.id)
+      active.scrollIntoView({block:'nearest'})
+    }else if(!menu.hidden&&(e.key==='Escape'||e.key==='Enter')){
+      e.preventDefault()
+      if(e.key==='Enter'&&active)active.click()
+      else close()
+    }
+  }
+  return candidates=>{
+    models=candidates
+    close()
+    input.role=models.length?'combobox':null
+    input.ariaAutoComplete=models.length?'list':null
+    if(models.length)input.setAttribute('aria-controls',menu.id)
+    else input.removeAttribute('aria-controls')
+    input.placeholder=models.length?'搜索或填写 ID':'上游模型 ID'
+    box.classList.toggle('available',!!models.length)
+  }
+}
+
 function editProvider(prior) {
   dialog(prior?'编辑供应商':'添加供应商','测试并保存',async()=>{
     const response=await request('provider',payload('save'))
@@ -364,14 +445,51 @@ function editProvider(prior) {
   const protocol=providerChoice(basic,'接口协议',{'openai-completions':'OpenAI Chat Completions','anthropic-messages':'Anthropic Messages'},
     prior?.protocol??'openai-completions')
   const target=providerField(basic,'接口根地址',{type:'url',value:prior?.endpoint??'',maxLength:512,required:true,placeholder:'https://example.org/v1'})
-  const invalidAddress='请填写有效的接口根地址，例如 https://example.org/v1。'
-  target.oninput=()=>target.setCustomValidity(target.validity.typeMismatch?invalidAddress:'')
+  const invalidAddress='请填写有效的接口根地址，例如 https://example.org/v1 或 http://localhost:8000/v1。'
   const key=providerField(basic,'服务端密钥',{type:'password',autoComplete:'new-password',maxLength:4096,required:!prior?.configured,
     placeholder:prior?.configured?'留空沿用当前密钥':'仅保存在服务端'})
-  const guidance=paragraph('')
-  editor.append(guidance)
+  const guidance=paragraph(''),warning=create('p','HTTP 会明文传输密钥和对话内容，请仅在可信网络中使用。','provider-warning')
+  editor.append(guidance,warning)
+  const discovery=providerBox(editor,'provider-test')
+  const status=paragraph('')
+  status.setAttribute('role','status')
+  const discover=button('获取可用模型',async()=>{
+    if(!target.reportValidity()||!key.reportValidity())return
+    const stamp=connectionVersion
+    if(candidates.length)setCandidates([])
+    discover.disabled=true
+    status.textContent='正在获取…'
+    try{
+      const {models}=await request('provider',payload('listModels'))
+      if(stamp!==connectionVersion)return
+      setCandidates(models)
+      status.textContent=models.length?'已获取 '+models.length+' 个模型':'未获取到可用模型，可手动填写模型标识。'
+    }catch(e){
+      if(stamp===connectionVersion)status.textContent=e.message
+    }finally{
+      if(stamp===connectionVersion)discover.disabled=false
+    }
+  })
+  discovery.append(discover,status)
   const list=providerBox(editor,'provider-models')
   const parts=[]
+  let candidates=[],connectionVersion=0
+  function setCandidates(models){
+    candidates=models
+    for(const part of parts)part.updatePicker(models)
+  }
+  function resetCandidates(){
+    connectionVersion++
+    if(candidates.length)setCandidates([])
+    if(status.textContent)status.textContent='连接信息已更改，请重新获取模型。'
+    discover.disabled=false
+    warning.hidden=!/^http:/i.test(target.value.trim())
+  }
+  target.oninput=()=>{
+    target.setCustomValidity(target.validity.typeMismatch?invalidAddress:'')
+    resetCandidates()
+  }
+  key.oninput=resetCandidates
   const more=button('添加模型',()=>{add();changed()})
   const actions=providerBox(editor,'provider-actions')
   const defaults=providerChoice(actions,'供应商默认模型',{},'')
@@ -388,9 +506,10 @@ function editProvider(prior) {
   editor.addEventListener('invalid',event=>revealProviderField(event.target),true)
   const settings=providerBox(editor,'provider-settings')
   const connection=providerConnection(settings,prior?.config)
-  const headers=providerHeadersForm(settings,prior,changed)
+  const headers=providerHeadersForm(settings,prior,()=>{resetCandidates();changed()})
   const openai=()=>protocol.value==='openai-completions'
   protocol.onchange=()=>{
+    resetCandidates()
     const switched=prior&&protocol.value!==prior.protocol
     guidance.textContent=(openai()?'OpenAI 兼容接口通常填写到 /v1。':'Messages 接口可填写到根路径。')+
       (switched?'更换协议需重填密钥和请求头，保存后仅保留当前协议的兼容选项及可用生成参数。':
@@ -403,8 +522,12 @@ function editProvider(prior) {
     const prev=defaults.value
     setOptions(defaults)
     more.disabled=parts.length>=32
+    const ids=new Set()
     parts.forEach((part,index)=>{
-      defaults.add(new Option(part.name.value.trim()||part.id.value.trim()||'待填写模型',part.uid))
+      const id=part.id.value.trim()
+      part.id.setCustomValidity(id&&ids.has(id)?'已添加此模型，请选择其他模型。':'')
+      ids.add(id)
+      defaults.add(new Option(part.name.value.trim()||id||'待填写模型',part.uid))
       part.title.textContent='模型 '+(index+1)
       part.remove.hidden=parts.length<2
     })
@@ -424,11 +547,21 @@ function editProvider(prior) {
     })
     bar.append(item.title,item.remove)
     const grid=providerBox(container)
-    item.id=providerField(grid,'模型标识',{required:true,value:model?.id??'',placeholder:'上游模型 ID',maxLength:128})
+    item.id=providerField(providerBox(grid,'provider-picker'),'模型标识',{required:true,value:model?.id??'',autoComplete:'off',maxLength:128})
     item.name=providerField(grid,'显示名称',{required:true,value:model?.name??'',maxLength:64})
-    const preset=connection.defaults()
-    const context=providerField(grid,'上下文长度',{required:true,value:model?.contextWindow??preset?.defaultContextWindow??65536,type:'number',min:1,max:2097152})
-    const output=providerField(grid,'最大输出',{required:true,value:model?.maxTokens??preset?.defaultMaxTokens??4096,type:'number',min:1,max:393216})
+    const {defaultContextWindow=65536,defaultMaxTokens=4096}=connection.defaults()??{}
+    const context=providerField(grid,'上下文长度',{required:true,value:model?.contextWindow??defaultContextWindow,type:'number',min:1,max:2097152})
+    const output=providerField(grid,'最大输出',{required:true,value:model?.maxTokens??defaultMaxTokens,type:'number',min:1,max:393216})
+    const edited=new Set()
+    for(const field of [item.name,context,output])field.addEventListener('input',()=>edited.add(field))
+    function fill(selected){
+      if(!item.name.value.trim()||(!model&&!edited.has(item.name)))item.name.value=selected?.name||selected?.id.slice(0,64)||''
+      if(!model&&!edited.has(context))context.value=selected?.contextWindow??defaultContextWindow
+      if(!model&&!edited.has(output))output.value=selected?.maxTokens??defaultMaxTokens
+      refresh()
+    }
+    item.updatePicker=providerModelPicker(item,parts,selected=>{fill(selected);changed()})
+    item.updatePicker(candidates)
     const input=providerInputModes(grid,'输入类型','跟随供应商',model?.input)
     const thinking=providerThinking(grid,model)
     const sampling=providerSampling(container,model?.sampling)
@@ -438,7 +571,8 @@ function editProvider(prior) {
     item.read=()=>({id:item.id.value.trim(),name:item.name.value.trim(),contextWindow:context.valueAsNumber,
       maxTokens:output.valueAsNumber,input:input(),...thinking(),sampling:sampling.read(),compat:compat.read()})
     parts.push(item)
-    item.id.oninput=item.name.oninput=refresh
+    item.id.oninput=()=>fill()
+    item.name.oninput=refresh
     refresh()
     if(model&&model.id===prior?.defaultModel)defaults.value=item.uid
     if(!model)item.id.focus()
@@ -464,9 +598,11 @@ function editProvider(prior) {
     try{address=new URL(endpoint)}catch{providerProblem(target,invalidAddress)}
     const newTarget=prior&&(address.href.replace(/\/+$/,'')!==prior.endpoint||prior.protocol!==protocol.value)
     if(newTarget&&!key.value)providerProblem(key,'更换接口地址或协议时，请重新填写密钥。')
-    return {action,id:prior?.id,revision:prior?.revision,label:label.value.trim(),protocol:protocol.value,
-      endpoint,key:key.value.trim(),defaultModel:parts.find(x=>x.uid===defaults.value)?.id.value.trim(),
-      models:parts.map(item=>item.read()),config:connection.read(),...headers(newTarget)}
+    const details={action,id:prior?.id,revision:prior?.revision,protocol:protocol.value,
+      endpoint,key:key.value.trim(),...headers(newTarget)}
+    if(action==='listModels')return details
+    return {...details,label:label.value.trim(),defaultModel:parts.find(x=>x.uid===defaults.value)?.id.value.trim(),
+      models:parts.map(item=>item.read()),config:connection.read()}
   }
   label.focus()
 }
