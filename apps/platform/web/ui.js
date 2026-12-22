@@ -5,8 +5,9 @@ const code = invitation.get('activate')
 history.replaceState(null, '', location.pathname)
 let loading = false
 const stopFractal = initFractal()
+const heroType = initHeroType()
 
-// Full-bleed S1 3D Volumetric Bio-Gyroid Minimal Surface Fractal (pure WebGL GLSL + 2D fallback)
+// S1 3D Volumetric Bio-Gyroid Minimal Surface Fractal (pure WebGL GLSL + 2D fallback)
 function initFractal() {
   const canvas = el('fractalCanvas')
   const stage = el('fractalStage')
@@ -31,7 +32,7 @@ function initFractal() {
       canvas.height = Math.round(h * dpr)
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       const dark = darkQuery.matches
-      ctx.fillStyle = dark ? '#0a0a0b' : '#f7f7f5'
+      ctx.fillStyle = dark ? '#09090b' : '#f2f2ef'
       ctx.fillRect(0, 0, w, h)
       const g1 = ctx.createRadialGradient(w * 0.3, h * 0.25, 0, w * 0.3, h * 0.25, Math.max(w, h) * 0.65)
       g1.addColorStop(0, dark ? 'rgba(72,224,148,0.22)' : 'rgba(72,224,148,0.18)')
@@ -71,7 +72,6 @@ function initFractal() {
       return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453);
     }
 
-    // S1: Multi-octave 3D Bio-Gyroid Minimal Surface Fractal (Lipid Bilayer / Cryo-EM)
     float gyroid(vec3 p) {
       return dot(sin(p), cos(p.yzx));
     }
@@ -92,44 +92,53 @@ function initFractal() {
       vec2 uv = (gl_FragCoord.xy - 0.5 * u_res) / min(u_res.x, u_res.y);
       float t = u_time * 0.68;
 
-      vec3 ro = vec3(0.0, 0.0, 3.5);
-      vec3 rd = normalize(vec3(uv, -1.55));
+      vec3 ro = vec3(0.0, 0.0, 3.72);
+      vec3 rd = normalize(vec3(uv, -1.62));
 
       vec3 acc = vec3(0.0);
+      vec3 ridgeAcc = vec3(0.0);
       float density = 0.0;
-      float z = 0.85;
+      float ridge = 0.0;
+      float z = 0.88 + grain(gl_FragCoord.xy) * 0.068;
 
-      for (int i = 0; i < 42; i++) {
+      for (int i = 0; i < 44; i++) {
         vec3 p = ro + rd * z;
         float d = bioField(p, t);
-        float shell = exp(-abs(d) * 15.5) * smoothstep(3.2, 0.4, length(p));
-        float phase = 0.5 + 0.5 * sin(p.y * 1.5 - p.x * 1.1 + z * 0.65);
+        float atten = smoothstep(3.25, 0.45, length(p));
+        float shell = exp(-abs(d) * 16.0) * atten;
+        float caustic = exp(-abs(d) * 30.0) * atten;
+        float phase = 0.5 + 0.5 * sin(p.y * 1.55 - p.x * 1.15 + z * 0.65);
 
         vec3 c1 = vec3(0.28, 0.88, 0.58);
         vec3 c2 = vec3(0.95, 0.97, 0.99);
         vec3 c3 = vec3(1.00, 0.58, 0.22);
         vec3 tint = mix(mix(c1, c2, smoothstep(0.18, 0.55, phase)), c3, smoothstep(0.55, 0.92, phase));
 
-        acc += tint * shell * 0.074;
-        density += shell * 0.056;
-        z += 0.078 + max(d, 0.0) * 0.24;
-        if (z > 5.8) break;
+        acc += tint * (shell * 0.068 + caustic * 0.036);
+        ridgeAcc += tint * caustic * 0.065;
+        density += shell * 0.054;
+        ridge += caustic * 0.052;
+        z += 0.074 + max(d, 0.0) * 0.23;
+        if (z > 6.0) break;
       }
 
-      float paperNoise = (grain(gl_FragCoord.xy) - 0.5) * 0.012;
+      float paperNoise = (grain(gl_FragCoord.xy) - 0.5) * 0.011;
 
       vec3 col;
       if (u_dark > 0.5) {
         vec3 bg = mix(vec3(0.022, 0.028, 0.034), vec3(0.050, 0.055, 0.062), smoothstep(-0.75, 0.85, -uv.y));
-        col = bg + acc * 1.22;
+        col = bg + acc * 1.20 + ridgeAcc * 0.35;
         col = col / (1.0 + col * 0.40);
       } else {
-        vec3 bg = mix(vec3(0.968, 0.968, 0.961), vec3(0.918, 0.926, 0.922), smoothstep(-0.6, 0.8, uv.y));
-        float ink = 1.0 - exp(-density * 1.75);
+        vec3 bg = mix(vec3(0.966, 0.968, 0.962), vec3(0.918, 0.927, 0.923), smoothstep(-0.65, 0.85, uv.y));
+        float ink = 1.0 - exp(-density * 1.72);
+        float crease = 1.0 - exp(-ridge * 2.25);
         vec3 normTint = acc / (density + 0.001);
-        vec3 glassCol = mix(vec3(0.12, 0.34, 0.26), normTint * 0.78, 0.68);
-        col = mix(bg, glassCol, clamp(ink * 0.86, 0.0, 0.88));
-        col += vec3(1.0) * smoothstep(0.50, 1.35, density) * 0.26;
+        vec3 bodyCol = mix(vec3(0.16, 0.39, 0.31), normTint * 0.82, 0.72);
+        vec3 foldCol = mix(vec3(0.09, 0.27, 0.22), normTint * 0.66, 0.62);
+        col = mix(bg, bodyCol, clamp(ink * 0.76, 0.0, 0.78));
+        col = mix(col, foldCol, clamp(crease * 0.44, 0.0, 0.46));
+        col += mix(vec3(1.0), normTint, 0.25) * smoothstep(0.32, 0.92, ridge) * 0.28;
       }
 
       float vig = 1.0 - dot(uv * 0.55, uv * 0.55);
@@ -220,12 +229,12 @@ function initFractal() {
   window.addEventListener('resize', sync, { passive: true })
   window.addEventListener('pointermove', e => {
     const r = stage.getBoundingClientRect()
-    if (r.width < 2) return
+    if (r.width < 2 || r.height < 2) return
     pointer.mx = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
     pointer.my = Math.max(0, Math.min(1, 1.0 - (e.clientY - r.top) / r.height))
   }, { passive: true })
   document.addEventListener('visibilitychange', sync)
-  darkQuery.addEventListener?.('change', () => { render(2.4); sync() })
+  darkQuery.addEventListener?.('change', () => { render(2.6); sync() })
   reduceQuery.addEventListener?.('change', sync)
 
   return () => {
@@ -234,15 +243,150 @@ function initFractal() {
   }
 }
 
-function setSubmitLabel(text) {
-  el('submitText').textContent = text
+function initHeroType() {
+  const hero = el('heroCopy')
+  const titleLive = el('heroTitleLive')
+  const subLive = el('heroSubLive')
+  if (!hero || !titleLive || !subLive) return null
+
+  const titleText = Array.from('深思笃行')
+  const subText = Array.from('助您把想法化为成果的思考伙伴')
+  const reduceQuery = matchMedia('(prefers-reduced-motion: reduce)')
+  let timer = 0
+  let runId = 0
+  let active = false
+  let stopped = false
+
+  function clearTimer() {
+    if (timer) { clearTimeout(timer); timer = 0 }
+  }
+
+  function renderSlot(node, chars, count, caretMode) {
+    node.textContent = ''
+    if (count > 0) node.append(document.createTextNode(chars.slice(0, count).join('')))
+    if (caretMode) {
+      const caret = document.createElement('span')
+      caret.className = 'type-caret' + (caretMode === 'typing' ? '' : ' ' + caretMode)
+      node.append(caret)
+    }
+  }
+
+  function showStatic() {
+    clearTimer()
+    runId += 1
+    hero.classList.remove('type-active', 'is-fading')
+    titleLive.textContent = ''
+    subLive.textContent = ''
+  }
+
+  function schedule(ms, id, fn) {
+    clearTimer()
+    timer = setTimeout(() => {
+      timer = 0
+      if (stopped || !active || id !== runId || document.hidden || reduceQuery.matches) return
+      fn()
+    }, ms)
+  }
+
+  function play() {
+    if (stopped || !active) return
+    if (reduceQuery.matches) { showStatic(); return }
+    clearTimer()
+    const id = ++runId
+    hero.classList.add('type-active')
+    hero.classList.remove('is-fading')
+    renderSlot(titleLive, titleText, 0, 'typing')
+    subLive.textContent = ''
+
+    const titleCadence = [130, 125, 135, 145]
+    let ti = 0
+    let si = 0
+
+    function stepTitle() {
+      ti += 1
+      renderSlot(titleLive, titleText, ti, 'typing')
+      if (ti < titleText.length) {
+        schedule(titleCadence[ti] ?? 130, id, stepTitle)
+      } else {
+        schedule(240, id, startSub)
+      }
+    }
+
+    function startSub() {
+      renderSlot(titleLive, titleText, titleText.length, null)
+      renderSlot(subLive, subText, 0, 'typing')
+      schedule(90, id, stepSub)
+    }
+
+    function stepSub() {
+      si += 1
+      renderSlot(subLive, subText, si, 'typing')
+      if (si < subText.length) {
+        const beat = (si === 5 || si === 9) ? 95 : 54
+        schedule(beat, id, stepSub)
+      } else {
+        renderSlot(subLive, subText, subText.length, 'is-settling')
+        schedule(1450, id, () => {
+          renderSlot(subLive, subText, subText.length, 'is-hidden')
+          schedule(6000, id, () => {
+            hero.classList.add('is-fading')
+            schedule(400, id, play)
+          })
+        })
+      }
+    }
+
+    schedule(160, id, stepTitle)
+  }
+
+  function setActive(on) {
+    active = Boolean(on)
+    if (!active) {
+      clearTimer()
+      runId += 1
+      hero.classList.remove('is-fading')
+      return
+    }
+    if (reduceQuery.matches) { showStatic(); return }
+    play()
+  }
+
+  hero.addEventListener('click', () => {
+    if (active && !reduceQuery.matches && !stopped) play()
+  })
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      clearTimer()
+    } else if (active && !stopped) {
+      if (reduceQuery.matches) showStatic()
+      else play()
+    }
+  })
+
+  reduceQuery.addEventListener?.('change', () => {
+    if (reduceQuery.matches) showStatic()
+    else if (active && !stopped) play()
+  })
+
+  return {
+    setActive,
+    stop() {
+      stopped = true
+      clearTimer()
+    },
+  }
 }
 
-function syncReadonly() {
-  for (const field of document.querySelectorAll('.field')) {
-    const input = field.querySelector('input')
-    field.classList.toggle('is-readonly', Boolean(input?.readOnly))
-  }
+function setCardMode(normalLogin, isLoading = false) {
+  el('card').classList.toggle('is-login-mode', normalLogin)
+  el('card').classList.toggle('is-loading-mode', isLoading)
+  el('heroCopy').hidden = !normalLogin
+  heroType?.setActive(normalLogin)
+}
+
+function setSubmitLabel(text) {
+  el('submitText').textContent = text
 }
 
 const togglePw = el('togglePw')
@@ -279,6 +423,7 @@ async function api(path, body) {
 
 function enter({ destination, ticket }) {
   stopFractal?.()
+  heroType?.stop()
   const form = document.createElement('form')
   form.method = 'post'
   form.action = destination
@@ -294,6 +439,7 @@ function enter({ destination, ticket }) {
 async function connect() {
   if (loading) return
   loading = true
+  setCardMode(false, true)
   el('auth').hidden = el('existing').hidden = el('retry').hidden = true
   el('loading').hidden = document.querySelector('.track').hidden = false
   el('title').textContent = '正在进入工作区'
@@ -330,6 +476,7 @@ async function connect() {
 }
 
 function promptPasswordChange(username, password) {
+  setCardMode(false)
   el('title').textContent = '修改初始密码'
   el('hint').textContent = '输入个人启用码后设置新密码。'
   el('username').value = username
@@ -337,13 +484,14 @@ function promptPasswordChange(username, password) {
   el('password').type = 'password'
   if (togglePw) togglePw.hidden = true
   el('username').readOnly = el('password').readOnly = true
+  el('usernameLabel').classList.add('is-readonly')
+  el('passwordField').classList.add('is-readonly')
   el('passwordLabel').textContent = '初始密码'
   el('activationLabel').hidden = el('newPasswordLabel').hidden = el('confirmLabel').hidden = false
   el('activationCode').required = el('newPassword').required = el('confirm').required = true
   setSubmitLabel('修改密码并进入')
   el('existing').textContent = '返回登录'
   el('submit').disabled = el('existing').hidden = false
-  syncReadonly()
   el('activationCode').focus()
 }
 
@@ -383,21 +531,22 @@ el('logout').onclick = async () => {
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload() })
 
 if (code) {
+  setCardMode(false)
   document.title = '启用账号 · WorkThink'
   el('title').textContent = '启用账号'
   el('hint').textContent = '设置 8 至 256 位密码。'
   el('username').value = invitation.get('user') ?? ''
   el('username').readOnly = true
+  el('usernameLabel').classList.add('is-readonly')
   el('passwordLabel').textContent = '设置密码'
   el('password').placeholder = '8 至 256 个字符'
   el('password').autocomplete = 'new-password'
   el('confirmLabel').hidden = el('existing').hidden = false
   el('confirm').required = true
   setSubmitLabel('启用并进入工作区')
-  syncReadonly()
   el('password').focus()
 } else {
-  syncReadonly()
+  setCardMode(true)
   el('username').focus()
   if (location.pathname === '/') {
     api('session').then(data => {
