@@ -242,7 +242,7 @@ const legacyCommand = row => row.name === '@deepseek-ai/dsh-mcp-manager/server' 
 
 // Earlier managed images accepted these values before checking that the
 // workspace could use them. Never repair an unknown permission into full access.
-function personalRepairs(patches, entries) {
+function personalRepairs(patches, entries, chatDefaults) {
   const repairs = []
   for (const [id, field, fallback] of [
     ['permission', 'defaultPreset', 'read-only'],
@@ -255,6 +255,12 @@ function personalRepairs(patches, entries) {
     if (!config || !Object.hasOwn(config, field)) continue
     const valid = value => validPersonalValue(id, field, value, () => entries)
     if (!valid(config[field]) && valid(fallback)) repairs.push({ index, field, fallback })
+  }
+  // Cordis replaces the whole row, even for an old profile with one preference.
+  const index = patches.findLastIndex(row => row.id === 'ui-chat' && row.config)
+  const chat = patches[index]?.config
+  if (chat) for (const [field, fallback] of Object.entries(chatDefaults)) {
+    if (!Object.hasOwn(chat, field)) repairs.push({ index, field, fallback })
   }
   return repairs
 }
@@ -279,16 +285,15 @@ export async function composition(options, profile) {
     const defaults = composeEntries([base])
     if (!display.length) return { entries: defaults, files }
     const patches = display.flatMap(file => loadOverlayPatches('dsh', file))
-    // In the personal image this preference already has a bundle default.
-    // Re-applying it from the launch overlay would lock the native switch.
+    // Launch overlays lock native forms. Managed defaults live below the user layer.
     const editable = useApps(options) && options.bundledPresets
-    const repairs = editable ? personalRepairs(profile.patches, defaults) : []
+    const repairs = editable ? personalRepairs(profile.patches, defaults, patches.find(p => p.id === 'ui-chat').config) : []
     if (repairs.length) {
       const patches = structuredClone(effective.patches)
       for (const { index, field, fallback } of repairs) patches[index].config[field] = fallback
       base = readProfilePatches('dsh', context, { ...effective, patches })
     }
-    const merged = displayOverrides(defaults, editable ? patches.filter(p => p.id !== 'ui-settings') : patches)
+    const merged = displayOverrides(defaults, editable ? patches.filter(p => p.id !== 'ui-settings' && p.id !== 'ui-chat') : patches)
     // Keep the launch guard only for entries outside the editable profile.
     if (useApps(options)) {
       for (const row of defaults.filter(legacyCommand)) merged.push({ id: row.id, disabled: true })
@@ -454,9 +459,11 @@ export function checkComposition(entries, options) {
   }
   const tabs = row('better-sidebar').config?.tabsEnabled
   const codeView = row('ui-settings')?.config?.enabled
-  const personalPreference = useApps(options) && options.bundledPresets && codeView === true
-  if (mode === 'employee' && (row('ui-chat').config?.transcriptView !== 'compact' ||
-      row('ui-chat').config?.linkOpening !== 'sidebar' || (codeView !== false && !personalPreference) ||
+  const editable = useApps(options) && options.bundledPresets
+  const view = row('ui-chat').config?.transcriptView
+  const personalView = editable && (validPersonalValue('ui-chat', 'transcriptView', view) || ['normal', 'expanded'].includes(view))
+  if (mode === 'employee' && ((view !== 'compact' && !personalView) ||
+      row('ui-chat').config?.linkOpening !== 'sidebar' || (codeView !== false && !(editable && codeView === true)) ||
       row('ui-sidebar-terminal')?.disabled !== true || row('ui-plugin-manager')?.disabled !== !useApps(options) ||
       (useApps(options) && row('client-ui-connectors')?.name !== '@deepseek-ai/dsh-client-ui-connectors') ||
       tabs?.['terminal-bottom'] !== false || !tabs.browser || !tabs.files || !tabs.editor)) {

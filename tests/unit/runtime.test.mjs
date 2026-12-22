@@ -11,6 +11,7 @@ import {
   modules, project, resolvedWebProfile, runtimeDirectory, settings, startupPatches, verify, webArgs,
 } from '../../dsh/scripts/runtime.mjs'
 import { prepareBrand, replaceOnce } from '../../dsh/scripts/branding.mjs'
+import { managedPresets } from '../../dsh/scripts/managed-presets.mjs'
 
 function testHome(t) {
   const root = realpathSync(tmpdir())
@@ -160,7 +161,30 @@ test('managed startup refuses a concurrent personal edit before replacing a lega
   assert(!readdirSync(dirname(file)).some(name => name.endsWith('.tmp')))
 })
 
-test('managed startup backs up and repairs only unusable saved settings, once',async t=>{
+test('managed session defaults stay below personal choices and off the launch overlay',async t=>{
+  const managed={...testHome(t),personal:true,managedApps:true,bundledPresets:true,host:'172.18.0.2'}
+  initProfile(managed)
+  const profile=await resolvedWebProfile(managed)
+  profile.layers.push({patches:managedPresets()})
+  const plan=await composition(managed,profile)
+  checkComposition(plan.entries,managed)
+  const config=id=>plan.entries.find(row=>row.id===id).config
+  assert.equal(config('permission').defaultPreset,'workspace-write')
+  assert.deepEqual(config('permission').presets['workspace-write'],{sandbox:'workspace-write',approval:'ask'})
+  assert.equal(config('ui-settings').enabled,false)
+  assert.deepEqual(config('ui-chat'),{transcriptView:'compact',collapseTiming:'completion',
+    foldedReplies:'final',performanceUsage:'compact',linkOpening:'sidebar'})
+  assert.doesNotMatch(plan.display,/ui-chat|ui-settings/)
+  assert.deepEqual(plan.repairs,[])
+  profile.patches=[{id:'permission',config:{...config('permission'),defaultPreset:'personal'}},
+    {id:'ui-chat',config:{...config('ui-chat'),transcriptView:'detailed',foldedReplies:'all'}}]
+  const custom=await composition(managed,profile)
+  checkComposition(custom.entries,managed)
+  for(const {id,config} of profile.patches)assert.deepEqual(custom.entries.find(row=>row.id===id).config,config)
+  assert.deepEqual(custom.repairs,[])
+})
+
+test('managed startup backs up and repairs incomplete or unusable saved settings, once',async t=>{
   const local=testHome(t)
   const managed={...local,personal:true,managedApps:true,bundledPresets:true,host:'172.18.0.2'}
   initProfile(managed)
@@ -181,6 +205,8 @@ test('managed startup backs up and repairs only unusable saved settings, once',a
   assert.equal(plan.entries.find(row=>row.id==='permission').config.defaultPreset,'read-only')
   assert.equal(plan.entries.find(row=>row.id==='agent-preset-registry').config.selectedDefault,'standard')
   assert.equal(plan.entries.find(row=>row.id==='bash-sandbox').config.timeoutMs,60000)
+  assert.deepEqual(plan.entries.find(row=>row.id==='ui-chat').config,{transcriptView:'compact',
+    collapseTiming:'completion',foldedReplies:'all',performanceUsage:'compact',linkOpening:'sidebar'})
   writeFileSync(file,saved.replace('gone','personal'))
   assert.throws(()=>startupPatches(profile,plan),/无法安全修复/)
   writeFileSync(file,saved)

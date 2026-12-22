@@ -44,7 +44,7 @@ COPY --from=build /opt/workthink/ ./
 # DSH treats launch overlays as immutable. Provide the selectable presets
 # below the user layer in this image only. Login policy remains an overlay.
 COPY infra/docker/personal-presets.yml ./infra/docker/personal-presets.yml
-RUN cat infra/docker/personal-presets.yml >> plugins/office-ui/cordis.patch.yml
+RUN node dsh/scripts/managed-presets.mjs >> plugins/office-ui/cordis.patch.yml
 COPY skills/ ./skills/
 COPY templates/reports/workthink.json ./templates/reports/workthink.json
 COPY --chmod=755 skills/common/wt-office /usr/local/bin/wt-office

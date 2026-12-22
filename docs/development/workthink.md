@@ -98,7 +98,7 @@ docker compose -f infra/docker/compose.yaml port workthink 3080
 | 范围 | 行为 |
 |---|---|
 | [个人入口](../../infra/docker/personal.mjs) | 仅供 Linux 容器使用。DSH 绑定容器内部 IPv4，[Compose](../../infra/docker/compose.yaml) 只向宿主 `127.0.0.1` 发布端口。 |
-| [个人权限预设](../../infra/docker/personal-presets.yml) | 新会话初始默认在容器用户的权限内完整访问文件、执行命令。托管员工可更改新会话默认权限。工具显式请求的业务审批仍可回答。已有会话保留其选择。 |
+| [个人权限预设](../../infra/docker/personal-presets.yml) | 单人版默认在容器用户的权限内完整访问文件、执行命令。多用户平台的[托管员工预设](../../dsh/scripts/managed-presets.mjs)默认使用「工作区内修改」，员工可以在通用设置中修改新会话默认权限。已有会话保留其选择。 |
 | `/home/workthink` | 每人独立的持久卷，包括 `.workthink` 中的会话和文件、`.venv` 中的 Python 依赖、`.local` 中的 CLI 和 npm 全局包。 |
 | [个人镜像](../../infra/docker/personal.Dockerfile) | 使用普通 Linux 用户。默认 `python` 与 `pip` 指向个人虚拟环境。可直接 `pipx install`、`npm install -g` 或为项目另建 `venv`。系统级库随镜像维护。 |
 
@@ -209,7 +209,7 @@ npm start
 
 - [模型兼容补丁](../../dsh/patches/managed-models.mjs)在托管环境中为注册的模型补充独立的默认推理等级和选填的生成参数。使用 DSH 请求级温度与 pi-ai 提供的采样、载荷扩展点。只传递对应协议支持的数值字段，保留内部任务和显式调用参数。旧的个人供应商配置不会作为可用的托管路由。
 - 每个 Agent 预设都有独立的 `compaction-basic` 实例。补丁让实例读取[工作区当前模型目录](../../plugins/office-ui/models.js)生成的原生 `modelPolicies`。从上下文窗口扣除模型最大输出后，预留量取原生预留、剩余空间的一半和窗口四分之一中的最小值，向下取整。摘要上限仍受实际摘要模型和原生上限约束。压缩时机、内容和模型切换仍由 DSH 处理。
-- [个人镜像](../../infra/docker/personal.Dockerfile)把可选权限预设和初始显示偏好放在用户配置之下，登录策略保留在启动覆盖层。[登录适配](../../dsh/patches/personal-settings.mjs)复用工作区所有者和在线会话检查，只开放指定设置字段和本人会话。管理端继续独占供应商设置。托管工作区的原生插件面板用于「应用」，原有三张运行设置表单通过 `plugins.item` 挂到「设置 → 运行设置」。
+- [个人镜像](../../infra/docker/personal.Dockerfile)把可选权限预设和初始显示偏好放在用户配置之下，登录策略保留在启动覆盖层。[登录适配](../../dsh/patches/personal-settings.mjs)复用工作区所有者和在线会话检查，只开放指定设置字段和本人会话。已有的部分聊天偏好在启动时仅补齐缺失项，原配置备份为 `.before-settings`。管理端继续独占供应商设置。托管工作区的原生插件面板用于「应用」，原有三张运行设置表单通过 `plugins.item` 挂到「设置 → 运行设置」。
 - [Issue #30](https://github.com/LaneYue/enterprise-agent-platform/issues/30) 的设置校验只作用于托管个人工作区。权限预设须在个人镜像的四个选项内，工作模式须对应已启用的 DSH 预设。Shell 超时为 1 至 600,000 毫秒，输出上限为 1 至 67,108,864 字节，均为整数。任一值无效时整批拒绝。
 - 托管工作区启动时如需修复旧版设置，先在原文件旁备份为 `cordis.patch.yml.<随机标识>.before-settings`，再原子替换。未知权限回退到只读，非法 Shell 值按字段恢复为 60,000 毫秒或 64,000 字节。未知工作模式回退到标准模式。若标准模式缺失或已禁用，保留该字段，避免每次启动都为它生成备份。仅检查配置时不写入。若需回退，先停用该工作区并核对备份，修正无效值后再恢复，保留其他设置。
 

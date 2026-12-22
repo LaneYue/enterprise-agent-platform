@@ -72,6 +72,30 @@ test('personal runtime settings cannot overwrite other fields or inspect model p
   assert(!access.rpc('settings/update',{ns:'permission',patch}))
 })
 
+test('chat preferences preserve legacy reads but only write current display choices',()=>{
+  const access=policy('1'),ns='ui-chat'
+  const set=(field,value)=>({op:'set',path:[field],value})
+  const write=(...ops)=>access.rpc('settings/mutate',{ns,ops})
+  for(const transcriptView of ['normal','expanded']){
+    const chat={ns,value:{transcriptView},revision:7}
+    const result=access.scopeResult('settings/describe',{ok:true,value:{namespaces:[chat,{ns:'credentials'}]}})
+    assert.deepEqual(result.value.namespaces,[chat])
+    assert(!write(set('transcriptView',transcriptView)))
+  }
+  for(const [field,choices] of Object.entries({
+    transcriptView:['compact','standard','detailed','verbose'],collapseTiming:['completion','next-input'],
+    foldedReplies:['all','final'],performanceUsage:['compact','detailed'],
+  })){
+    for(const choice of choices)assert(write(set(field,choice)))
+    assert(write({op:'unset',path:[field]}))
+    for(const bad of ['unsupported',null,false,[choices[0]]])assert(!write(set(field,bad)))
+  }
+  assert(!write(set('foldedReplies','final'),set('linkOpening','new-tab')))
+  assert(!write({op:'unset',path:['linkOpening']}))
+  assert(!write({op:'unset',path:['transcriptView','other']}))
+  assert(!access.rpc('settings/update',{ns,patch:{transcriptView:'compact'}}))
+})
+
 test('managed settings validate values before writing the whole batch and still allow reset',()=>{
   const access=policy('1')
   const set=(field,value)=>({op:'set',path:[field],value})
