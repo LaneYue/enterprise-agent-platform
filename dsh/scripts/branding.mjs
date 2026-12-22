@@ -263,8 +263,8 @@ function uiIcons(js) {
 // Retain the preview warning and credit. Provider and account names stay intact.
 function welcomeCopy(js) {
   const notices = {
-    '预览版说明': 'WorkThink 基于 DeepSeek Harness，当前处于试用阶段。你可以在对话中添加文件，点击示例填入需求，再修改和发送。\n\n请使用示例数据，核对生成的数字和文档后再使用。',
-    'Preview Notice': 'WorkThink is a preview built on DeepSeek Harness. Attach a file, choose a starter and edit the draft before sending.\n\nUse sample data and verify calculations and documents before relying on them.',
+    '预览版说明': 'WorkThink 基于 DeepSeek Harness，当前处于试用阶段。你可以在对话中添加文件，直接描述需求后再修改和发送。\n\n请使用示例数据，核对生成的数字和文档后再使用。',
+    'Preview Notice': 'WorkThink is a preview built on DeepSeek Harness. Attach a file, describe your task and edit the draft before sending.\n\nUse sample data and verify calculations and documents before relying on them.',
   }
   for (const [title, copy] of Object.entries(notices)) {
     const marker = 'welcomeTitle:\x60' + title + '\x60,welcomeBody:\x60'

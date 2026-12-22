@@ -232,11 +232,10 @@ window.__ModuleLoader__.load({
       const ATTR = 'data-wt-part'
       const LOCAL = /^[a-z][A-Za-z0-9]*$/
       const localName = token => {
-        const parts = token.split('_')
-        if (parts.length < 2) return null
-        const last = parts[parts.length - 1]
-        if (parts[0] !== '') return LOCAL.test(last) ? last : null
-        return LOCAL.test(parts[1]) ? parts[1] : LOCAL.test(last) ? last : null
+        const sep = token.lastIndexOf('_')
+        if (sep <= 0 || sep === token.length - 1) return null
+        const tail = token.slice(sep + 1)
+        return LOCAL.test(tail) ? tail : null
       }
       const regions = [
         {
@@ -268,7 +267,6 @@ window.__ModuleLoader__.load({
             ['panelEntry', 'panel-entry'],
             ['panelEntryActive', 'panel-entry-active'],
             ['panelRow', 'panel-row'],
-            ['panelActive', 'panel-active'],
             ['panelTitle', 'panel-title'],
             ['panelTrailing', 'panel-trailing'],
             ['panelUnpin', 'panel-unpin'],
@@ -276,6 +274,17 @@ window.__ModuleLoader__.load({
             ['footArea', 'foot-area'],
             ['footerActions', 'footer-actions'],
             ['settingsArea', 'settings-area'],
+          ]),
+        },
+        {
+          within: '[data-slot="sidebar.settings"]',
+          rootParts: null,
+          parts: new Map([
+            ['noticeRow', 'settings-notice-row'],
+            ['triggerRow', 'settings-trigger-row'],
+            ['trigger', 'settings-trigger'],
+            ['label', 'settings-trigger-label'],
+            ['triggerLabel', 'settings-trigger-label'],
           ]),
         },
         {
@@ -320,10 +329,6 @@ window.__ModuleLoader__.load({
           if (el.hasAttribute(ATTR)) el.removeAttribute(ATTR)
         } else {
           if (el.getAttribute(ATTR) !== value) el.setAttribute(ATTR, value)
-          if ((found.has('new-session') || found.has('panel-row')) && !el.hasAttribute('title')) {
-            const tip = el.getAttribute('aria-label') || el.textContent?.trim()
-            if (tip) { el.setAttribute('title', tip); el.setAttribute('data-wt-tip', '') }
-          }
         }
       }
       const mark = (el, inherited) => {
@@ -337,9 +342,88 @@ window.__ModuleLoader__.load({
         active.set(el, list)
         for (const child of el.children) mark(child, list)
       }
+      const setManagedTip = (el, enabled) => {
+        if (enabled) {
+          if (!el.hasAttribute('title') || el.hasAttribute('data-wt-tip')) {
+            const tip = el.getAttribute('aria-label') || el.textContent?.trim()
+            if (tip) {
+              if (el.getAttribute('title') !== tip) el.setAttribute('title', tip)
+              if (!el.hasAttribute('data-wt-tip')) el.setAttribute('data-wt-tip', '')
+            }
+          }
+        } else if (el.hasAttribute('data-wt-tip')) {
+          el.removeAttribute('title')
+          el.removeAttribute('data-wt-tip')
+        }
+      }
+      const syncTips = () => {
+        const frame = document.querySelector('[data-wt-part~="frame"]')
+        const sidebar = document.querySelector('[data-wt-part~="sidebar-root"]')
+        const drawer = frame?.hasAttribute('data-sidebar-drawer') ?? false
+        const collapsed = sidebar ? (sidebar.getAttribute(ATTR)?.split(' ').includes('sidebar-collapsed') ?? false) : false
+        const desktopExpandedRail = !drawer && !collapsed
+        const desktopRail = !drawer
+        for (const el of document.querySelectorAll('[data-wt-part~="new-session"], [data-wt-part~="panel-row"]')) {
+          setManagedTip(el, desktopExpandedRail)
+        }
+        for (const el of document.querySelectorAll('[data-wt-part~="settings-trigger-row"] [data-wt-part~="settings-trigger"][aria-haspopup="menu"]')) {
+          setManagedTip(el, desktopRail)
+        }
+      }
+      const syncRightHandle = () => {
+        const rightHandle = document.querySelector('[data-wt-part~="frame"] > [data-side="rightbar"]')
+        const frame = rightHandle?.parentElement
+        const center = frame?.querySelector('[data-wt-part~="center-col"]')
+        const rightbar = frame?.querySelector('[data-rightbar-col]')
+        if (!rightHandle || !frame || !center || !rightbar) return
+        const rightRect = rightbar.getBoundingClientRect()
+        if (rightRect.width <= 0) {
+          rightHandle.style.removeProperty('--wt-handle-offset')
+          return
+        }
+        const cbLeft = frame.getBoundingClientRect().left + (parseFloat(getComputedStyle(frame).paddingLeft) || 0)
+        const centerRight = center.getBoundingClientRect().right
+        const gutterCenter = (centerRight + rightRect.left) / 2 - cbLeft
+        const handleLeft = parseFloat(rightHandle.style.left)
+        if (!Number.isFinite(handleLeft)) return
+        const offset = `${(gutterCenter - handleLeft).toFixed(2)}px`
+        if (rightHandle.style.getPropertyValue('--wt-handle-offset') !== offset) {
+          rightHandle.style.setProperty('--wt-handle-offset', offset)
+        }
+      }
       ctx.effect(() => {
         document.body.setAttribute('data-workthink-shell', '')
+        const observedResize = new Set()
+        let observedHandle = null
+        const resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(syncRightHandle) : null
+        const handleStyleObserver = new MutationObserver(syncRightHandle)
+        const bindObservers = () => {
+          if (resizeObserver) {
+            const targets = new Set(document.querySelectorAll(
+              '[data-wt-part~="frame"], [data-wt-part~="center-col"], [data-rightbar-col]'))
+            for (const el of observedResize) {
+              if (!targets.has(el)) { resizeObserver.unobserve(el); observedResize.delete(el) }
+            }
+            for (const el of targets) {
+              if (!observedResize.has(el)) { resizeObserver.observe(el); observedResize.add(el) }
+            }
+          }
+          const rightHandle = document.querySelector('[data-wt-part~="frame"] > [data-side="rightbar"]')
+          if (rightHandle !== observedHandle) {
+            handleStyleObserver.disconnect()
+            observedHandle = rightHandle
+            if (observedHandle) {
+              handleStyleObserver.observe(observedHandle, { attributes: true, attributeFilter: ['style'] })
+            }
+          }
+        }
+        const syncAll = () => {
+          bindObservers()
+          syncTips()
+          syncRightHandle()
+        }
         mark(document.body, [])
+        syncAll()
         const observer = new MutationObserver(records => {
           for (const record of records) {
             if (record.type === 'childList') {
@@ -350,19 +434,25 @@ window.__ModuleLoader__.load({
               mark(record.target, inheritedOf(record.target))
             }
           }
+          syncAll()
         })
         observer.observe(document.body, {
           subtree: true,
           childList: true,
           attributes: true,
-          attributeFilter: ['class', 'data-slot', 'data-composer-card'],
+          attributeFilter: ['class', 'data-slot', 'data-composer-card', 'data-sidebar-drawer', 'data-sidebar-collapsed'],
         })
         return () => {
           observer.disconnect()
+          resizeObserver?.disconnect()
+          handleStyleObserver.disconnect()
           document.body.removeAttribute('data-workthink-shell')
           for (const el of document.querySelectorAll('[' + ATTR + ']')) el.removeAttribute(ATTR)
           for (const el of document.querySelectorAll('[data-wt-tip]')) {
             el.removeAttribute('title'); el.removeAttribute('data-wt-tip')
+          }
+          for (const el of document.querySelectorAll('[data-side="rightbar"]')) {
+            el.style.removeProperty('--wt-handle-offset')
           }
         }
       }, 'workthink: floating islands shell')
@@ -709,12 +799,13 @@ window.__ModuleLoader__.load({
             background: linear-gradient(to bottom, transparent, var(--wt-island));
           }
 
-          /* Desktop expanded split: Col 1 = 46px rail (toggle, sparkle new-chat, panels, skills/files, more);
-             Col 2 = independent rounded island (Mark + WorkThink wordmark + workspaces/sessions). */
+          /* Desktop expanded split: Col 1 = 46px rail (toggle, sparkle new-chat, panels;
+             bottom: skills/files, more/settings); Col 2 = independent rounded island
+             (Mark + WorkThink wordmark + workspaces/sessions + optional settings notices). */
           body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) {
             display: grid;
             grid-template-columns: var(--wt-rail) minmax(0, 1fr);
-            grid-template-rows: 48px auto auto auto minmax(0, 1fr) auto;
+            grid-template-rows: 48px 42px minmax(0, 1fr) auto auto;
             column-gap: var(--wt-gap);
             padding: 0;
             position: relative;
@@ -732,13 +823,45 @@ window.__ModuleLoader__.load({
             box-shadow: var(--wt-island-shadow);
             pointer-events: none;
           }
+          /* Only flatten stateless wrappers; keep scroll-region (container-type: size) and
+             scroll-area (scrollHandoff viewport ref) as real boxes for drag auto-scroll. */
           body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) :is(
             [data-wt-part~="logo-row"],
-            [data-wt-part~="scroll-region"],
-            [data-wt-part~="scroll-area"],
-            [data-wt-part~="foot-area"]
+            [data-wt-part~="foot-area"],
+            [data-wt-part~="settings-area"],
+            [data-wt-part~="settings-area"] > [data-slot="sidebar.settings"]
           ) {
             display: contents;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="scroll-region"] {
+            grid-area: 2 / 1 / 6 / 3;
+            z-index: 1;
+            margin-top: 0;
+            display: flex;
+            flex-direction: column;
+            min-height: 0;
+            position: relative;
+            container-type: size;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="scroll-area"] {
+            display: grid;
+            grid-template-columns: var(--wt-rail) minmax(0, 1fr);
+            grid-template-rows: 42px minmax(0, 1fr);
+            column-gap: var(--wt-gap);
+            align-content: stretch;
+            margin: 0;
+            padding: 0;
+            flex: 1;
+            min-height: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            container-type: normal;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="scroll-area"]::before,
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="scroll-area"]::after {
+            content: none;
+            display: none;
           }
           body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="sidebar-scroll-fade"] {
             display: none;
@@ -755,6 +878,8 @@ window.__ModuleLoader__.load({
           }
           body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="new-session-row"] {
             grid-area: 2 / 1;
+            z-index: 2;
+            align-self: center;
             margin: 2px 0 4px;
             justify-content: center;
           }
@@ -792,17 +917,24 @@ window.__ModuleLoader__.load({
             border: 0;
           }
 
-          /* Rail navigation panels (自动化任务 / 应用) */
+          /* Rail navigation panels (自动化任务 / 应用) inside scroll-area Col 1 */
           body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="panel-list"] {
-            grid-area: 3 / 1;
+            grid-area: 2 / 1;
             align-self: start;
             display: flex;
             flex-direction: column;
             align-items: center;
             width: 100%;
+            max-height: 100%;
+            overflow-y: auto;
+            scrollbar-width: none;
             gap: 4px;
-            margin: 2px 0 0;
-            padding: 0;
+            margin: 4px 0 0;
+            padding: 0 0 132px;
+            box-sizing: border-box;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="panel-list"]::-webkit-scrollbar {
+            display: none;
           }
           body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="panel-entry"] {
             display: grid;
@@ -813,6 +945,9 @@ window.__ModuleLoader__.load({
             padding: 0;
             border: 0;
             border-radius: 10px;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="panel-entry-active"] {
+            background: var(--dsw-alias-interactive-bg-hover);
           }
           body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="panel-row"] {
             display: grid !important;
@@ -827,8 +962,11 @@ window.__ModuleLoader__.load({
             gap: 0 !important;
             color: var(--dsw-alias-label-secondary);
           }
-          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="panel-row"]:hover,
-          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="panel-active"] {
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) :is(
+            [data-wt-part~="panel-row"]:hover,
+            [data-wt-part~="panel-entry-active"] [data-wt-part~="panel-row"],
+            [data-wt-part~="panel-row"][aria-current="page"]
+          ) {
             color: var(--dsw-alias-label-primary);
           }
           body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) :is(
@@ -838,22 +976,16 @@ window.__ModuleLoader__.load({
             display: none;
           }
 
-          /* Rail managed platform tools (技能库 / 文件记录 on 3090) */
+          /* Rail bottom managed tools (技能库 / 文件记录 on 3090), matching collapsed rail */
           body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="footer-actions"] {
             grid-area: 4 / 1;
-            align-self: start;
+            z-index: 2;
+            align-self: end;
             display: flex;
             flex-direction: column;
             align-items: center;
             width: 100%;
-            padding: 8px 0 0;
-          }
-          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="footer-actions"]:has([data-workthink-account])::before {
-            content: '';
-            width: 20px;
-            height: 1px;
-            background: var(--wt-border);
-            margin-bottom: 6px;
+            padding: 0 0 6px;
           }
           body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="footer-actions"]:empty {
             display: none;
@@ -863,6 +995,13 @@ window.__ModuleLoader__.load({
             flex-direction: column;
             align-items: center;
             gap: 4px;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="footer-actions"] > [data-slot="sidebar.footer.action"] > div::after {
+            content: '';
+            width: 20px;
+            height: 1px;
+            background: var(--wt-border);
+            margin-top: 2px;
           }
           body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"] [data-workthink-account] {
             width: 36px;
@@ -881,20 +1020,31 @@ window.__ModuleLoader__.load({
             background: var(--dsw-alias-interactive-bg-hover);
           }
 
-          /* Rail bottom: settings / more trigger */
-          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="settings-area"] {
-            grid-area: 6 / 1;
+          /* Rail bottom: settings / more trigger isolated from Col 2 noticeRow */
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="settings-notice-row"] {
+            grid-area: 5 / 2;
+            align-self: end;
+            z-index: 3;
+            padding: 0 8px;
+            min-width: 0;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="settings-trigger-row"] {
+            grid-area: 5 / 1;
+            z-index: 2;
             align-self: end;
             display: flex;
             flex-direction: column;
             align-items: center;
+            gap: 4px;
             width: 100%;
+            margin: 0;
             padding-bottom: 8px;
           }
-          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="settings-area"] button {
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="settings-trigger-row"] [data-wt-part~="settings-trigger"] {
             width: 36px !important;
             height: 36px !important;
             min-width: 36px !important;
+            flex: none !important;
             margin: 0 !important;
             padding: 0 !important;
             border: 0 !important;
@@ -902,7 +1052,7 @@ window.__ModuleLoader__.load({
             justify-content: center !important;
             gap: 0 !important;
           }
-          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="settings-area"] button span:not(:has(*)) {
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="settings-trigger-row"] [data-wt-part~="settings-trigger-label"] {
             position: absolute;
             width: 1px;
             height: 1px;
@@ -921,14 +1071,14 @@ window.__ModuleLoader__.load({
             justify-content: flex-start;
           }
           body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="region-area"] {
-            grid-area: 2 / 2 / 7 / 3;
+            grid-area: 1 / 2 / 3 / 3;
             min-height: 0;
-            overflow-y: auto;
-            scrollbar-width: none;
-            padding: 4px 8px 8px;
-          }
-          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="region-area"]::-webkit-scrollbar {
-            display: none;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            padding: 0 8px;
+            box-sizing: border-box;
           }
 
           /* Desktop collapsed rail sits directly on outer canvas matching expanded rail */
@@ -972,7 +1122,7 @@ window.__ModuleLoader__.load({
             border-radius: var(--wt-radius);
             box-shadow: var(--wt-island-shadow);
             overflow: hidden;
-            margin-bottom: var(--dsh-sidebar-height, 0px);
+            margin-bottom: calc(var(--dsh-sidebar-height, 0px) + min(var(--dsh-sidebar-height, 0px), var(--wt-gap)));
           }
           body[data-workthink-shell] [data-wt-part~="main-panel"],
           body[data-workthink-shell] [data-phase] {
@@ -1017,22 +1167,21 @@ window.__ModuleLoader__.load({
             z-index: 78;
           }
 
-          /* Keep column resize handles straddling the island gutters cleanly. */
+          /* Keep column resize handles centered on the exact 5px island gutters.
+             Upstream .handle uses grid-area: 1/1/2/-1, so left:0 starts at padding-left (+5px);
+             --wt-handle-offset live-compensates when track 3 clamps on tighter viewports. */
           body[data-workthink-shell] [data-side="sidebar"] {
             width: 10px;
-            margin-left: -5px;
+            margin-left: calc(-5px + 0.5 * var(--wt-gap));
           }
           body[data-workthink-shell] [data-side="rightbar"] {
             width: 10px;
-            margin-left: calc(-5px - 2 * var(--wt-gap));
+            margin-left: calc(-5px + var(--wt-handle-offset, calc(-2.5 * var(--wt-gap))));
           }
 
-          /* Better Sidebar bottom dock island alignment (when open). */
+          /* Better Sidebar bottom dock island alignment (without body:has() invalidation). */
           body[data-workthink-shell] #root [data-dsh-center-col] {
             margin-bottom: 0;
-          }
-          body[data-workthink-shell]:has([data-dsh-bottom-panel]:not([class*="Hidden"])) [data-wt-part~="center-col"] {
-            margin-bottom: calc(var(--dsh-sidebar-height, 0px) + var(--wt-gap));
           }
           body[data-workthink-shell] [data-dsh-bottom-panel] {
             box-sizing: border-box;
