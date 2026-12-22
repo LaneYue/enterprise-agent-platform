@@ -241,7 +241,7 @@ function providerConnection(parent,config={}) {
   const transport=providerChoice(common,'传输方式',{'':'默认（仅支持 SSE）',sse:'SSE'},config.transport)
   category.append(paragraph('默认输入类型和思考强度用于没有单独设置相应选项的模型。'))
   const capacities=providerNumbers(providerBox(category),config,[
-    ['defaultContextWindow','新模型预填上下文长度',1,2097152],['defaultMaxTokens','新模型预填最大输出',1,393216]
+    ['defaultContextWindow','新模型预填上下文长度',2,2097152],['defaultMaxTokens','新模型预填最大输出',1,393216]
   ])
   const compat=providerCompat(category,'供应商协议兼容',config.compat)
 
@@ -360,7 +360,11 @@ function providerModelPicker(item,parts,selectModel) {
   menu.id='models-'+item.uid
   menu.role='listbox'
   menu.ariaLabel='可用模型'
-  let models=[],active
+  let models=[],active,committed
+  function commit(){
+    committed=input.value
+    close()
+  }
   function close(){
     menu.hidden=true
     menu.replaceChildren()
@@ -385,7 +389,7 @@ function providerModelPicker(item,parts,selectModel) {
       }else option.onclick=()=>{
         input.value=model.id
         selectModel(model)
-        close()
+        commit()
       }
       menu.append(option)
     }
@@ -397,7 +401,7 @@ function providerModelPicker(item,parts,selectModel) {
     input.ariaExpanded='true'
   }
   menu.onmousedown=e=>e.preventDefault()
-  input.onblur=close
+  input.onblur=commit
   input.onfocus=()=>show()
   input.onclick=()=>{if(menu.hidden)show()}
   input.addEventListener('input',()=>show(input.value.trim().toLowerCase()))
@@ -419,12 +423,16 @@ function providerModelPicker(item,parts,selectModel) {
     }else if(!menu.hidden&&(e.key==='Escape'||e.key==='Enter')){
       e.preventDefault()
       if(e.key==='Enter'&&active)active.click()
-      else close()
+      else if(e.key==='Escape'){
+        input.value=committed
+        input.oninput()
+        close()
+      }else commit()
     }
   }
   return candidates=>{
     models=candidates
-    close()
+    commit()
     input.role=models.length?'combobox':null
     input.ariaAutoComplete=models.length?'list':null
     if(models.length)input.setAttribute('aria-controls',menu.id)
@@ -548,19 +556,30 @@ function editProvider(prior) {
     bar.append(item.title,item.remove)
     const grid=providerBox(container)
     item.id=providerField(providerBox(grid,'provider-picker'),'模型标识',{required:true,value:model?.id??'',autoComplete:'off',maxLength:128})
-    item.name=providerField(grid,'显示名称',{required:true,value:model?.name??'',maxLength:64})
-    const {defaultContextWindow=65536,defaultMaxTokens=4096}=connection.defaults()??{}
-    const context=providerField(grid,'上下文长度',{required:true,value:model?.contextWindow??defaultContextWindow,type:'number',min:1,max:2097152})
-    const output=providerField(grid,'最大输出',{required:true,value:model?.maxTokens??defaultMaxTokens,type:'number',min:1,max:393216})
+    item.name=providerField(grid,'显示名称',{required:true,maxLength:64})
+    const context=providerField(grid,'上下文长度',{required:true,type:'number',min:2,max:2097152})
+    const output=providerField(grid,'最大输出',{required:true,type:'number',min:1,max:393216})
     const edited=new Set()
     for(const field of [item.name,context,output])field.addEventListener('input',()=>edited.add(field))
+    const checkLimits=()=>output.setCustomValidity(output.valueAsNumber>=context.valueAsNumber?'最大输出必须小于上下文长度。':'')
+    context.oninput=output.oninput=checkLimits
     function fill(selected){
-      if(!item.name.value.trim()||(!model&&!edited.has(item.name)))item.name.value=selected?.name||selected?.id.slice(0,64)||''
-      if(!model&&!edited.has(context))context.value=selected?.contextWindow??defaultContextWindow
-      if(!model&&!edited.has(output))output.value=selected?.maxTokens??defaultMaxTokens
-      refresh()
+      const {defaultContextWindow=65536,defaultMaxTokens=4096}=connection.defaults()??{}
+      if(selected&&!edited.has(item.name))item.name.value=selected.name||selected.id.slice(0,64)
+      if(!edited.has(context))context.value=selected?.contextWindow??defaultContextWindow
+      if(!edited.has(output)){
+        const limit=selected?.maxTokens??defaultMaxTokens
+        // Leave room for input without guessing a larger context window.
+        output.value=limit>=context.valueAsNumber?Math.min(defaultMaxTokens,Math.floor(context.valueAsNumber/2)):limit
+      }
+      checkLimits()
     }
-    item.updatePicker=providerModelPicker(item,parts,selected=>{fill(selected);changed()})
+    fill(model)
+    item.updatePicker=providerModelPicker(item,parts,selected=>{
+      fill(selected.id===model?.id?model:selected)
+      refresh()
+      changed()
+    })
     item.updatePicker(candidates)
     const input=providerInputModes(grid,'输入类型','跟随供应商',model?.input)
     const thinking=providerThinking(grid,model)
@@ -571,8 +590,7 @@ function editProvider(prior) {
     item.read=()=>({id:item.id.value.trim(),name:item.name.value.trim(),contextWindow:context.valueAsNumber,
       maxTokens:output.valueAsNumber,input:input(),...thinking(),sampling:sampling.read(),compat:compat.read()})
     parts.push(item)
-    item.id.oninput=()=>fill()
-    item.name.oninput=refresh
+    item.id.oninput=item.name.oninput=refresh
     refresh()
     if(model&&model.id===prior?.defaultModel)defaults.value=item.uid
     if(!model)item.id.focus()

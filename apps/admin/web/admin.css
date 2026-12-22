@@ -1118,7 +1118,7 @@ dialog:has(.provider-editor){width:min(700px,94vw)}
 }
 .provider-candidates.above{inset:auto 0 calc(100% + 4px)}
 .provider-candidates [role=option]{
-  display:flex;align-items:center;gap:6px;font-size:13px;padding:7px 9px;border-radius:6px;cursor:pointer
+  display:flex;align-items:center;gap:6px;font-size:13px;padding:7px 9px;border-radius:6px;cursor:pointer;overflow-wrap:anywhere
 }
 .provider-candidates [aria-selected=true]{color:var(--link);background:var(--link-soft)}
 .provider-candidates :is([role=option]:hover,.active){background:var(--hover)}

@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
+import dns from 'node:dns'
+import { promisify } from 'node:util'
 import { explainModelError } from '../../plugins/office-ui/index.js'
 import { test } from 'node:test'
 import { Readable } from 'node:stream'
 import { token } from '../../apps/platform/src/shared.mjs'
 import { openSecret,seal } from '../../apps/platform/src/vault.mjs'
+import { resolveServer } from '../../apps/platform/src/service-network.mjs'
 import { UsageTap,beginUsage } from '../../apps/scheduler/src/usage.mjs'
 import { checkedReply } from '../../apps/scheduler/src/model-response.mjs'
 import { managedProfile,verifyIntake } from '../../apps/scheduler/src/model-profile.mjs'
@@ -22,12 +25,14 @@ test('managed model configuration separates identifiers, destination and protoco
   assert.equal(url,'https://example.invalid/v1/chat/completions')
   assert.equal(upstreamURL(validate({protocol:'anthropic-messages'})),'https://example.invalid/v1/messages')
   assert.equal(upstreamURL(validate({endpoint:'http://127.0.0.1:8082',protocol:'anthropic-messages'})),'http://127.0.0.1:8082/v1/messages')
-  for(const endpoint of ['http://example.invalid/v1','http://127.0.0.1:81','http://192.168.1.100:8000/v1'])
+  for(const endpoint of ['http://example.invalid/v1','http://localhost:11434','http://[::1]:8080/v1',
+    'http://192.168.1.100:8000/v1','http://10.0.0.1/v1','http://172.16.0.1:8000/v1'])
     assert.equal(upstreamURL(validate({endpoint})),endpoint+'/chat/completions')
   for(const endpoint of ['https://user@example.invalid','https://example.invalid?token=x','https://example.invalid/#x',
     'http://user:pass@example.invalid','http:example.invalid','file:///etc','https://example.invalid/v1/messages',
+    'http://example.invalid/v1/models','https://example.invalid/models/',
     'https://example.invalid/chat/completions','https://example.invalid/\\evil','https://example.invalid/other target'])
-    assert.throws(()=>validate({endpoint}),{status:400})
+    assert.throws(()=>validate({endpoint}),{status:400},endpoint)
   for(const item of [{defaultModel:'missing'},{models:[...profile.models,...profile.models]},model({contextWindow:512}),
     model({id:'unexpected\n'}),{protocol:'other'},model({maxTokens:0})])
     assert.throws(()=>validate(item),{status:400})
@@ -37,6 +42,8 @@ test('managed model configuration separates identifiers, destination and protoco
   const post=async(target,options)=>{
     assert.equal(target,url)
     assert.equal(options.redirect,'error')
+    assert.equal(options.method,'POST')
+    assert.equal(options.headers['content-type'],'application/json')
     assert.equal(options.headers.authorization,'Bearer '+key)
     const input=JSON.parse(options.body)
     assert.equal(input.model,profile.defaultModel)
@@ -47,30 +54,64 @@ test('managed model configuration separates identifiers, destination and protoco
   await probeProvider(validate(),key,post)
 })
 
-test('an unsaved connection can list models across pages without probing or saving a model',async()=>{
-  const key=token(),root='http://example.invalid/gateway'
+test('model services reject special addresses, privileged loopback ports and platform ports',()=>{
+  for(const host of ['0.0.0.0','0.1.2.3','169.254.169.254','224.0.0.1','[::]','[fe80::1]','[ff02::1]',
+    '[::ffff:169.254.169.254]','[::ffff:224.0.0.1]'])
+    assert.throws(()=>validate({endpoint:'http://'+host+':8080/v1'}),{status:400},host)
+  for(const endpoint of ['http://127.0.0.1:81','http://localhost','https://[::1]','http://[::ffff:127.0.0.1]:81'])
+    assert.throws(()=>validate({endpoint}),{status:400},endpoint)
+  for(const port of [2375,2376,3080,3090,3091,5432])
+    assert.throws(()=>validate({endpoint:'https://example.invalid:'+port}),{status:400},String(port))
+})
+
+test('model sockets reject mixed DNS answers and implicit loopback before sending a request',async t=>{
+  const local={address:'127.0.0.1',family:4},privateIp={address:'10.1.1.2',family:4}
+  let answers=[privateIp]
+  const lookup=t.mock.method(dns,'lookup',(_host,options,done)=>{
+    assert.equal(options.all,true)
+    queueMicrotask(()=>done(null,answers))
+  })
+  const resolve=promisify(resolveServer)
+  assert.deepEqual(await resolve('models.invalid',{all:true}),[privateIp])
+  answers=[local]
+  await assert.rejects(resolve('models.invalid',{}),/unavailable/)
+  answers=[privateIp,{address:'fe80::1',family:6}]
+  for(const action of ['listModels','test']){
+    const body={...profile,action,key:token(),endpoint:'http://models.invalid:8000/v1'}
+    const before=lookup.mock.callCount()
+    await assert.rejects(manageProvider({},null,body),{status:502})
+    assert(lookup.mock.callCount()>before)
+  }
+})
+
+test('model discovery allows short credential substrings in identifiers, names and pagination',async()=>{
+  const key='1',root='http://example.invalid/gateway'
+  const local={id:'deepseek-r1/v2',name:'内网 1 v2',contextWindow:4096}
   for(const [protocol,endpoint,cursor] of [
     ['openai-completions',root+'/v1/','after'],['anthropic-messages',root,'after_id']
   ]){
     const calls=[]
     const send=async(url,options)=>{
       calls.push({url:new URL(url),...options})
-      return calls.length===1?Response.json({has_more:true,last_id:'report/v2',data:[
+      return calls.length===1?Response.json({has_more:true,last_id:local.id,data:[
         {id:'report/v2',display_name:'报表',context_window:65536,max_output_tokens:4096,owned_by:'internal'},
+        {id:local.id,name:local.name,max_model_len:local.contextWindow},
       ]}):Response.json({data:[{id:'report/v2'},{id:'bad id'},{id:'m2',context_window:-1}]})
     }
-    const body={action:'listModels',protocol,endpoint,key,headers:{'X-Project':'team'}}
+    const body={action:'listModels',protocol,endpoint,key,headers:{'X-Version':'v2'}}
     const result=await manageProvider({},null,body,send)
-    assert.deepEqual(result,{models:[profile.models[0],{id:'m2'}]})
+    assert.deepEqual(result,{models:[profile.models[0],local,{id:'m2'}]})
     assert.equal(calls.length,2)
     assert.equal(calls[0].url.href,root+'/v1/models')
-    assert.equal(calls[1].url.searchParams.get(cursor),'report/v2')
+    assert.equal(calls[1].url.searchParams.get(cursor),local.id)
     for(const {url,method,headers,redirect,body} of calls){
       assert.equal(url.origin+url.pathname,root+'/v1/models')
       assert.equal(method??'GET','GET')
       assert.equal(body,undefined)
       assert.equal(redirect,'error')
-      assert.equal(headers['x-project'],'team')
+      assert.equal(headers['x-version'],'v2')
+      assert.equal(headers.accept,'application/json')
+      assert(!new Headers(headers).has('content-type'))
       if(protocol==='openai-completions')assert.equal(headers.authorization,'Bearer '+key)
       else {
         assert.equal(headers['x-api-key'],key)

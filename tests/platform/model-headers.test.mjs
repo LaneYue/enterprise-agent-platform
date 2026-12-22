@@ -7,7 +7,7 @@ import { token } from '../../apps/platform/src/shared.mjs'
 import { seal } from '../../apps/platform/src/vault.mjs'
 import { modelRelay } from '../../apps/scheduler/src/model-relay.mjs'
 import { checkedReply } from '../../apps/scheduler/src/model-response.mjs'
-import { manageProvider,probeProvider,selectionFor,validateProvider } from '../../apps/scheduler/src/providers.mjs'
+import { manageProvider,probeProvider,resolveManaged,selectionFor,validateProvider } from '../../apps/scheduler/src/providers.mjs'
 
 const key=token(),secret=token(),binding=randomUUID()
 const model={id:'m',name:'合成',contextWindow:65536,maxTokens:4096,
@@ -18,6 +18,7 @@ const validate=headers=>validateProvider({...provider,headers})
 
 test('custom headers reject reserved names, collisions and invalid values without echoing input',()=>{
   for(const name of ['Authorization','X-API-Key','X-Goog-API-Key','Cookie','hOsT','Proxy-Authorization',
+    'Metadata-Flavor','X-Aws-Ec2-Metadata-Token',
     'Transfer-Encoding','Connection','Content-Length','Content-Type','TE','Expect','x-forwarded-for',
     'anthropic-version','anthropic-beta','Accept','Sec-test','x-workthink-route','__proto__','bad name','x\r\ny'])
     assert.throws(()=>validate({[name]:secret}),err=>err.status===400&&!err.message.includes(secret))
@@ -87,6 +88,39 @@ test('listing models only reuses saved credentials at the same target and revisi
   }
   assert.equal(sent.length,1)
   await assert.rejects(list({},'name-'+secret),err=>err.status===502&&!err.message.includes(secret))
+})
+
+test('model discovery rejects exact short secrets and embedded long secrets before following a cursor',async()=>{
+  for(const [credential,header,echo] of [['1','v2','1'],['1','v2','v2'],[key,secret,'m-'+key],[key,secret,'m-'+secret]]){
+    const body={...provider,action:'listModels',key:credential,headers:{'X-Version':header}}
+    for(const page of [{data:[{id:echo}]},{data:[{id:'m',name:echo}]},{data:[{id:'m'}],has_more:true,last_id:echo}]){
+      let calls=0
+      await assert.rejects(manageProvider({},null,body,()=>{calls++;return Response.json(page)}),{status:502})
+      assert.equal(calls,1)
+    }
+  }
+})
+
+test('drafts, saved probes and employee routes all reject protected ports and legacy metadata headers',async t=>{
+  const cfg={adminKey:token(),port:43110,adminPort:43111,relayPort:43112},id=randomUUID()
+  const old={...provider,id,binding,default_model:model.id,sealed:seal(cfg.adminKey,'model:'+id,key)}
+  const pool={options:{port:43113},query:async()=>({rows:[old]})}
+  const route=()=>resolveManaged(cfg,pool,{models:[binding+'/m']},{binding,model:'m',protocol:provider.protocol})
+  assert.equal((await route()).url,provider.endpoint+'/chat/completions')
+  const send=t.mock.fn(()=>Response.error())
+  const reject=body=>assert.rejects(manageProvider(cfg,pool,body,send),{status:400})
+  for(const port of [cfg.port,cfg.adminPort,cfg.relayPort,pool.options.port]){
+    const endpoint='http://127.0.0.1:'+port+'/v1'
+    for(const action of ['listModels','save'])await reject({...provider,action,endpoint,key})
+  }
+  for(const target of [{endpoint:'http://127.0.0.1:'+cfg.relayPort},{endpoint:'http://169.254.169.254'},
+    {endpoint:provider.endpoint,sealed_headers:seal(cfg.adminKey,'model-headers:'+id,{'metadata-flavor':secret})}]){
+    Object.assign(old,target)
+    for(const action of ['test','enable'])await reject({id,revision:1,action})
+    await reject({id,revision:1,action:'listModels',endpoint:old.endpoint,protocol:old.protocol})
+    await route().then(result=>assert.equal(result,undefined),err=>assert.equal(err.status,400))
+  }
+  assert.equal(send.mock.callCount(),0)
 })
 
 test('omitting headers retains saved classifications unless an explicit empty list protects them all',async()=>{

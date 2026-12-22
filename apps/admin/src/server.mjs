@@ -134,7 +134,7 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
       const signal=AbortSignal.any([cancel.signal,AbortSignal.timeout(40000)])
       if(['save','enable'].includes(body.action))await ensureRelay()
       if(res.destroyed)return
-      return send(res,200,await manageProvider(cfg,pool,body,fetch,signal))
+      return send(res,200,await manageProvider(cfg,pool,body,undefined,signal))
     }
     if(path==='/api/review') return send(res,200,await review(pool,body))
     if(path==='/api/department') return send(res,200,await setDepartment(pool,body))
@@ -204,6 +204,7 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
   server.listen(0,'127.0.0.1')
   await once(server,'listening')
   const port=server.address().port
+  cfg.adminPort=port
   origin=adminOrigin(cfg,port)
   await writeFile(join(cfg.state,'admin-port'),String(port),{mode:0o600})
   return server

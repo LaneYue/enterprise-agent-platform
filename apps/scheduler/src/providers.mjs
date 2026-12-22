@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { HttpError } from '../../platform/src/store.mjs'
 import { transaction } from '../../platform/src/shared.mjs'
 import { seal, openSecret } from '../../platform/src/vault.mjs'
+import { validModelTarget,fetchModel } from '../../platform/src/service-network.mjs'
 import { validateCapabilities } from './model-config.mjs'
 
 const protocols=['anthropic-messages','openai-completions']
@@ -22,6 +23,7 @@ const reserved=new Set([
   'anthropic-version','host','accept','accept-encoding','connection','keep-alive','upgrade',
   'content-type','content-length','content-encoding','transfer-encoding','te','trailer','expect',
   'forwarded','via','origin','referer','cookie','set-cookie','user-agent','x-real-ip','x-http-method-override',
+  'metadata','metadata-flavor','x-aws-ec2-metadata-token','x-aws-ec2-metadata-token-ttl-seconds',
   'constructor','__proto__','prototype',
 ])
 function validateHeaders(headers,protocol) {
@@ -43,15 +45,21 @@ function validateHeaders(headers,protocol) {
   return result
 }
 
-function validateConnection({protocol,endpoint,headers,ordinaryHeaders=[]}) {
-  check(protocols.includes(protocol),'请选择接口协议。')
+function validateEndpoint(endpoint,cfg,pool) {
   const hint='请输入 HTTP 或 HTTPS 接口根地址，不含密钥、参数或片段。'
   check(validText(endpoint,512)&&/^https?:\/\/[^/]/i.test(endpoint)&&!/[?#\\\s]/.test(endpoint),hint)
   let target
   try { target=new URL(endpoint) } catch { throw new HttpError(400,hint) }
   check(!target.username&&!target.password,hint)
+  check(validModelTarget(target,cfg,pool),'不能使用特殊网络地址、平台服务端口或本机特权端口。')
   const base=target.href.replace(/\/+$/,'')
-  check(!/\/(messages|chat\/completions)$/i.test(base),'请填接口根地址，去掉末尾的具体请求路径。')
+  check(!/\/(messages|chat\/completions|models)$/i.test(base),'请填接口根地址，去掉末尾的具体请求路径。')
+  return base
+}
+
+function validateConnection({protocol,endpoint,headers,ordinaryHeaders=[]},cfg,pool) {
+  check(protocols.includes(protocol),'请选择接口协议。')
+  const base=validateEndpoint(endpoint,cfg,pool)
   const custom=validateHeaders(headers,protocol)
   check(Array.isArray(ordinaryHeaders)&&ordinaryHeaders.every(name=>typeof name==='string'&&
     Object.hasOwn(custom??{},name.toLowerCase())),'普通请求头必须是已填写的请求头。')
@@ -60,10 +68,10 @@ function validateConnection({protocol,endpoint,headers,ordinaryHeaders=[]}) {
   return {protocol,endpoint:base,headers:custom,ordinaryHeaders:names}
 }
 
-export function validateProvider(body) {
+export function validateProvider(body,cfg,pool) {
   const {label,protocol,models,defaultModel,config}=body
   check(validText(label,48),'请填写供应商名称。')
-  const target=validateConnection(body)
+  const target=validateConnection(body,cfg,pool)
   check(Array.isArray(models)&&models.length>=1&&models.length<=32,'请配置 1 至 32 个模型。')
   const ids=new Set()
   for(const model of models) {
@@ -122,10 +130,13 @@ async function listModels(item,key,send,signal) {
   const url=new URL(upstreamBase(item)+'/models')
   const after=item.protocol==='openai-completions'?'after':'after_id'
   const headers=providerHeaders(item.protocol,key,false,item.headers)
+  delete headers['content-type']
   const secrets=[key]
   for(const [name,value] of Object.entries(item.headers)) {
     if(!item.ordinaryHeaders.includes(name))secrets.push(value)
   }
+  // Local API placeholders and deployment flags often occur inside model names.
+  const echoes=value=>secrets.some(secret=>secret.length<8?value===secret:value.includes(secret))
   const deadline=AbortSignal.timeout(12000)
   const cancel=signal?AbortSignal.any([signal,deadline]):deadline
   const budget={bytes:0},cursors=new Set(),models=new Map()
@@ -148,19 +159,18 @@ async function listModels(item,key,send,signal) {
         if(!validModelId(id)||models.has(id))continue
         const model={id}
         const name=row.display_name??row.name
-        const context=row.context_window??row.context_length
+        const context=row.context_window??row.context_length??row.max_model_len
         const output=row.max_output_tokens??row.max_tokens
         if(validText(name,64))model.name=name
         if(bounded(context,2097152)&&context>1)model.contextWindow=context
         if(bounded(output,393216)&&(!model.contextWindow||output<model.contextWindow))model.maxTokens=output
-        if(secrets.some(secret=>id.includes(secret)||model.name?.includes(secret)))throw Error()
+        if(echoes(id)||(model.name&&echoes(model.name)))throw Error()
         models.set(id,model)
       }
       if(page.has_more===undefined||page.has_more===false)return {models:[...models.values()]}
       // Never follow an upstream-supplied URL or put echoed credentials in a query.
       const cursor=page.last_id??page.data.at(-1)?.id
-      if(page.has_more!==true||!validText(cursor,512)||cursors.has(cursor)||
-        secrets.some(secret=>cursor.includes(secret)))throw Error()
+      if(page.has_more!==true||!validText(cursor,512)||cursors.has(cursor)||echoes(cursor))throw Error()
       cursors.add(cursor)
       url.searchParams.set(after,cursor)
     }
@@ -172,7 +182,7 @@ async function listModels(item,key,send,signal) {
   throw new HttpError(502,'模型列表页数过多，请手动添加模型。')
 }
 
-export async function probeProvider(item,key,send=fetch,signal) {
+export async function probeProvider(item,key,send=fetchModel,signal) {
   const {protocol,defaultModel}=item
   const openai=protocol==='openai-completions'
   const model=item.models.find(m=>m.id===defaultModel)
@@ -225,7 +235,7 @@ function resolveHeaders(cfg,old,item,newTarget) {
   return submitted
 }
 
-export async function manageProvider(cfg,pool,body,send=fetch,signal) {
+export async function manageProvider(cfg,pool,body,send=fetchModel,signal) {
   checkProviderAbort(signal)
   const {id,action,revision}=body
   const draft=['save','test','listModels'].includes(action)
@@ -238,13 +248,15 @@ export async function manageProvider(cfg,pool,body,send=fetch,signal) {
   const current=id??randomUUID()
   let item, key, rotate=false
   if(!['disable','delete'].includes(action)) {
-    if(action==='listModels')item=validateConnection(body)
-    else item=action==='enable'||(action==='test'&&old&&!body.models)
-      ? {...old,defaultModel:old.default_model}:validateProvider(body)
+    if(action==='listModels')item=validateConnection(body,cfg,pool)
+    else if(action==='enable'||(action==='test'&&old&&!body.models)){
+      validateEndpoint(old.endpoint,cfg,pool)
+      item={...old,defaultModel:old.default_model}
+    }else item=validateProvider(body,cfg,pool)
     const newTarget=old&&(old.endpoint!==item.endpoint||old.protocol!==item.protocol)
     if(newTarget) check(!!body.key,'更换接口地址或协议时必须输入新凭据。')
     if(body.headers===undefined&&body.ordinaryHeaders===undefined)item.ordinaryHeaders=old?.ordinary_headers??[]
-    item.headers=resolveHeaders(cfg,old,item,newTarget)
+    item.headers=validateHeaders(resolveHeaders(cfg,old,item,newTarget),item.protocol)
     key=body.key||(old?.sealed?keyFor(cfg,id,old.sealed):null)
     check(validText(key,4096)&&/^[\x21-\x7e]+$/.test(key),'请填写有效的服务端密钥。')
     if(action==='listModels')return listModels(item,key,send,signal)
@@ -321,7 +333,9 @@ export async function resolveManaged(cfg,pool,grant,{binding,model,protocol}) {
   const {rows:[provider]}=await pool.query(connection+' WHERE p.binding=$1 AND p.enabled AND p.protocol=$2',[binding,protocol])
   const profile=provider?.models.find(m=>m.id===model)
   if(!profile||!provider.sealed)return
-  return {key:keyFor(cfg,provider.id,provider.sealed),headers:headersFor(cfg,provider),ordinaryHeaders:provider.ordinary_headers,
+  validateEndpoint(provider.endpoint,cfg,pool)
+  const headers=validateHeaders(headersFor(cfg,provider),protocol)
+  return {key:keyFor(cfg,provider.id,provider.sealed),headers,ordinaryHeaders:provider.ordinary_headers,
     url:upstreamURL(provider),endpoint:provider.endpoint,profile,config:provider.config,
     provider:{id:provider.id,label:provider.label,protocol,binding,revision:provider.revision}}
 }
