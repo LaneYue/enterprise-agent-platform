@@ -328,6 +328,33 @@ test('Writer uses individual page bounds and invalidates the whole tile after re
   assert.equal(changedBand(view.changes, 0, { y: 0, height: 16000 }, 800).height, 800)
 })
 
+test('Calc uses the same pixel scale for the cursor, headers, full tile and partial redraw', async () => {
+  let viewport
+  const view = new NativeView({
+    initialInfo: { width: 18000, height: 32000, parts: [{}] },
+    onEvent(callback) { this.notify = callback },
+    setViewport(area) {
+      viewport = area
+      this.notify({ kind: 'callback', type: 17, payload: '6366, 13464, 1097, 292, 5, 46' })
+    },
+    getValues() { return '{"rows":[],"columns":[]}' },
+    render(area, w, h) {
+      assert.equal(w * area.height, h * area.width)
+      assert.equal(h * viewport.twipSize, area.height * viewport.pixelSize)
+      return { pixels: Buffer.alloc(4 * w * h) }
+    },
+  }, 'xlsx')
+  const request = { x: 0, y: 7610, width: 15844, height: 13900, pixelsX: 950, pixelsY: 834 }
+  const { grid } = await view.render(request)
+  assert.equal(grid.scale, viewport.pixelSize / viewport.twipSize)
+  assert.deepEqual(grid.cell, [6366, 13464, 1097, 292, 5, 46])
+  view.changes.push({ frame: 1, band: [13464, 13756] })
+  const patch = await view.render({ ...request, since: 0 })
+  assert(patch.top > 0 && patch.top <= (13464 - request.y) * grid.scale)
+  assert.equal(patch.top / grid.scale, Math.round(patch.top / grid.scale))
+  await assert.rejects(view.render({ ...request, pixelsX: 3000, pixelsY: 100 }), code(400))
+})
+
 test('incremental paint covers every change since the last displayed frame, falling back for unknown damage', () => {
   const area = { x: 0, y: 1000, width: 3000, height: 5000 }
   const log = [{ frame: 5, band: [1800, 2150] }, { frame: 6, band: [2720, 3000] }]

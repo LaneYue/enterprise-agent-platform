@@ -67,12 +67,16 @@ export function surfaceComponent(React) {
     const [hiddenMark, hideMark] = useState()
     const markId = doc.change && doc.change.reference + '/' + reveal
     const marked = markId && hiddenMark !== markId && doc.change.part === doc.part ? doc.change.rects : []
-    const targets = sheet && doc.cell ? [doc.cell] : doc.selection
+    // Zoom can move the cursor without an edit. A later click can change
+    // the active address without repainting the sheet.
+    const cell = grid.cell?.length === 6 && grid.cell[4] === doc.cell?.[4] && grid.cell[5] === doc.cell[5]
+      ? grid.cell : doc.cell
+    const targets = sheet && cell ? [cell] : doc.selection
     const selected = targets.toSorted((a, b) => a[1] - b[1] || a[0] - b[0])
     const fit = sheet ? 1 / 15 : Math.min((Math.max(width, slides ? 0 : 500) - 16) / doc.width,
       slides ? (height - 16) / doc.height : 1 / 15)
     const scale = zoom > 0 ? zoom / 1500 : Math.max(1 / 150, zoom === -1 ? (width - 16) / doc.width : fit)
-    const caret = sheet ? doc.cell : doc.caret
+    const caret = sheet ? cell : doc.caret
     const bounds = rect => ({
       left: rect[0] * scale, top: rect[1] * scale,
       width: Math.max(1, rect[2] * scale), height: Math.max(2, rect[3] * scale),
@@ -171,6 +175,11 @@ export function surfaceComponent(React) {
       delete canvas.current.dataset.frame
     }, [width, height, scale])
 
+    // The sheet frame is ready when React has committed its headers and cursor.
+    useLayoutEffect(() => {
+      if (grid.tile && grid.tile === picture.current) canvas.current.dataset.frame = String(grid.tile.frame)
+    }, [grid])
+
     // Paint a window, not a full document. A fast scroll or revision change
     // supersedes pending images. Never display a late frame over newer text.
     useEffect(() => {
@@ -187,7 +196,9 @@ export function surfaceComponent(React) {
         const y = Math.max(0, Math.floor((frame.scrollTop - pad) / scale))
         const w = Math.min(doc.width - x, Math.ceil((width + 2 * pad) / scale))
         const h = Math.min(doc.height - y, Math.ceil((height + 2 * pad) / scale))
-        const ratio = Math.min(Math.max(devicePixelRatio, sheet ? 1 : 1.25), 2, 3000 / (scale * Math.max(w, h)),
+        // At 10% a default row can collapse to a single raster pixel.
+        const minRatio = sheet ? Math.max(1, 1 / (75 * scale)) : 1.25
+        const ratio = Math.min(Math.max(devicePixelRatio, minRatio), 2, 3000 / (scale * Math.max(w, h)),
           1960 / (scale * Math.sqrt(w * h)))
         const pixelsX = Math.max(1, Math.round(w * scale * ratio))
         const pixelsY = Math.max(1, Math.round(h * scale * ratio))
@@ -201,14 +212,22 @@ export function surfaceComponent(React) {
           const image = await createImageBitmap(blob)
           if (!disposed) {
             const target = canvas.current
-            if (target.width !== pixelsX) target.width = pixelsX
-            if (target.height !== pixelsY) target.height = pixelsY
-            const tile = { key, frame: version, x, y, w, h }
+            // A partial paint keeps the previous canvas and its padded bounds.
+            const full = since === undefined || !!grid
+            const tile = full ? { key, x, y, w, h, frame: version } : { ...picture.current, frame: version }
+            if (full) {
+              if (target.width !== image.width) target.width = image.width
+              if (target.height !== image.height) target.height = image.height
+            }
+            if (grid?.scale) {
+              tile.w = image.width / grid.scale
+              tile.h = image.height / grid.scale
+            }
             paintTile(target, image, top, doc.pages, tile)
             picture.current = tile
-            target.dataset.frame = String(version)
-            if (grid) setGrid({ ...grid, scale: pixelsX / w })
-            placeTile(target, picture.current, scale)
+            if (grid) setGrid({ ...grid, scale: grid.scale ?? pixelsX / w, tile })
+            else target.dataset.frame = String(version)
+            placeTile(target, tile, scale)
             paintedOnce(true)
             paintError(false)
           }
@@ -280,7 +299,7 @@ export function surfaceComponent(React) {
       observer.observe(element)
       frame.addEventListener('scroll', position, { passive: true })
       return () => { observer.disconnect(); frame.removeEventListener('scroll', position) }
-    }, [doc.selection, doc.cell, prompt, width, height, scale])
+    }, [doc.selection, cell, prompt, width, height, scale])
 
     useLayoutEffect(() => {
       if (!marked.length) return
@@ -425,7 +444,7 @@ export function surfaceComponent(React) {
           className: 'wo-mark', style: bounds(item) })),
         ...doc.selection.map((item, i) => h('span', { key: i, className: 'wo-highlight', style: bounds(item) })),
         doc.object && h('span', { className: 'wo-object', style: bounds(doc.object) }),
-        doc.cell && h('span', { className: 'wo-cell', style: bounds(doc.cell) }),
+        cell && h('span', { className: 'wo-cell', style: bounds(cell) }),
         !sheet && !anchor && doc.caret && h('span', { className: 'wo-caret', style: bounds(doc.caret) }),
         input)),
       prompt && !drag.current && h('div', { className: 'wo-floating', ref: popup }, prompt),

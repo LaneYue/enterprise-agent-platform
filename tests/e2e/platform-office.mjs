@@ -3,7 +3,7 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { fixture, docText, pythonFixture } from './fixtures.mjs'
-import { slides, workbook, xml, pagedTable } from '../office/fixtures.mjs'
+import { slides, workbook, xml, pagedTable, gridWorkbook } from '../office/fixtures.mjs'
 import { checkPagedTable } from './office.mjs'
 import { docker } from '../../apps/scheduler/src/deployment.mjs'
 import { onlyRuntime } from '../../apps/scheduler/src/idle.mjs'
@@ -13,6 +13,7 @@ const doc = 'pilot-a-sales.docx'
 const sheet = 'pilot-a-totals.xlsx'
 const deck = 'pilot-a-report.pptx'
 const table = 'pilot-a-table.docx'
+const grid = 'pilot-a-grid.xlsx'
 const workspace = '/home/workthink/.workthink/workspaces/default-workspace/'
 const run = (id,...args) => docker(['exec',id,...args])
 const native = process.env.WORKTHINK_OFFICE_EDITOR !== 'superdoc'
@@ -27,6 +28,7 @@ export async function prepareOffice(id) {
     "writeFileSync(join(path,'" + sheet + "'),Buffer.from('" + Buffer.from(book).toString('base64') + "','base64'))",
     "writeFileSync(join(path,'" + deck + "'),Buffer.from('" + Buffer.from(slides()).toString('base64') + "','base64'))",
     "writeFileSync(join(path,'" + table + "'),Buffer.from('" + pagedTable().toString('base64') + "','base64'))",
+    "writeFileSync(join(path,'" + grid + "'),Buffer.from('" + Buffer.from(gridWorkbook()).toString('base64') + "','base64'))",
   ].join('\n')
   await docker(['exec','-i',id,'/usr/local/bin/node','--input-type=module'],{input})
 }
@@ -94,6 +96,98 @@ async function closeOffice(page,id,name) {
   await until(async()=>onlyRuntime(await docker(['top',id,'-eo','pid,comm'])),'Office process remained after close',12000)
 }
 
+async function switchPart(page,paper,picker,part) {
+  const response=page.waitForResponse(r=>r.url().endsWith('/office/edit') &&
+    r.request().postDataJSON().event?.op==='part')
+  await picker.selectOption(String(part))
+  const state=await (await response).json()
+  assert.equal(state.part,part)
+  await paper.locator('canvas[data-frame="'+state.frame+'"]').waitFor()
+  return state
+}
+
+async function checkGrid(page,id,openFile,screenshot) {
+  const editor=page.locator('.wo-editor[data-format="xlsx"]:visible')
+  const paper=editor.locator('.wo-paper[data-rendered="true"]')
+  const address=editor.getByLabel('定位单元格')
+  const cell=editor.getByLabel('单元格内容')
+  const zoom=editor.getByLabel('缩放',{exact:true})
+  async function select(name,value=name) {
+    await address.fill(name)
+    await address.press('Enter')
+    await until(async()=>await cell.inputValue()===value,'Wrong value for '+name,8000)
+  }
+  async function inspect() {
+    await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))))
+    await page.waitForFunction(()=>{
+      const canvas=[...document.querySelectorAll('.wo-stage canvas')].find(c=>c.clientWidth)
+      return canvas && canvas.dataset.frame===canvas.closest('.wo-stage').dataset.frame
+    })
+    // Locate F47 by the fill painted inside the PNG, independently of the DOM cursor.
+    const red=await paper.locator('canvas').evaluate(canvas=>{
+      const {width,height}=canvas
+      const {data}=canvas.getContext('2d').getImageData(0,0,width,height)
+      let left=width,right=0,top=height,bottom=0
+      for(let i=0;i<data.length;i+=4) {
+        if(data[i]>190 && data[i+1]<70 && data[i+2]<70) {
+          const x=(i/4)%width,y=Math.floor(i/4/width)
+          left=Math.min(left,x)
+          right=Math.max(right,x+1)
+          top=Math.min(top,y)
+          bottom=Math.max(bottom,y+1)
+        }
+      }
+      if(right<=left || bottom<=top) throw Error('Missing F47 fill')
+      const box=canvas.getBoundingClientRect()
+      return {x:box.left+(left+right)*box.width/width/2,y:box.top+(top+bottom)*box.height/height/2}
+    })
+    const [cursor,row,col]=await editor.evaluate(el=>['.wo-cell','.wo-rows [data-active=true]','.wo-columns [data-active=true]']
+      .map(selector=>el.querySelector(selector).getBoundingClientRect().toJSON()))
+    assert(Math.abs(cursor.x-col.x)<2 && Math.abs(cursor.y-row.y)<2,JSON.stringify({cursor,row,col}))
+    assert(Math.abs(red.x-cursor.x-cursor.width/2)<2 && Math.abs(red.y-cursor.y-cursor.height/2)<2,
+      JSON.stringify({red,cursor}))
+    return red
+  }
+  await openFile(grid)
+  await paper.waitFor()
+  await select('F47')
+  await paper.dispatchEvent('wheel',{ctrlKey:true,deltaY:180,clientX:1000,clientY:450})
+  await zoom.locator('option[value="82"]:checked').waitFor({state:'attached'})
+  await editor.locator('.wo-scroll').evaluate(el=>el.scrollTo(120,430))
+  await inspect()
+  await screenshot(page,'excel-f47-82')
+  const viewport=page.viewportSize()
+  await page.emulateMedia({colorScheme:'dark'})
+  await page.setViewportSize({width:1250,height:760})
+  await editor.locator('.wo-scroll').evaluate(el=>el.scrollTo(160,380))
+  const red=await inspect()
+  await screenshot(page,'excel-f47-dark')
+  await select('F49')
+  await page.mouse.click(red.x,red.y)
+  await until(async()=>await address.inputValue()==='F47' && await cell.inputValue()==='F47','Wrong cell on click',5000)
+  await cell.fill('CHECKED')
+  await cell.press('Enter')
+  await editor.getByRole('button',{name:'保存',exact:true}).click()
+  await editor.getByText('已保存',{exact:true}).waitFor()
+  await closeOffice(page,id,grid)
+  await page.setViewportSize(viewport)
+  await page.emulateMedia({colorScheme:'light'})
+  await openFile(grid)
+  await paper.waitFor()
+  const picker=editor.getByLabel('工作表',{exact:true})
+  await switchPart(page,paper,picker,1)
+  await select('A1','跟进人')
+  await switchPart(page,paper,picker,0)
+  await select('F46')
+  await select('F48')
+  await select('F49')
+  await select('F50')
+  await select('F47','CHECKED')
+  await inspect()
+  await closeOffice(page,id,grid)
+  console.log('XLSX rendered fill, headers, cursor, click and saved cell agree after zoom and scroll')
+}
+
 async function editWorkbook(page,id,openFile,screenshot) {
   const editor=page.locator('.wo-editor[data-format="xlsx"]:visible')
   const address=editor.getByLabel('定位单元格')
@@ -149,15 +243,7 @@ async function editSlides(page,id,openFile,screenshot) {
       return (await r.json()).text.trim()
     },{id,sessionId,action:'selection'})
   }
-  async function switchTo(part) {
-    const response=page.waitForResponse(r=>r.url().endsWith('/office/edit') &&
-      r.request().postDataJSON().event?.op==='part')
-    await picker.selectOption(String(part))
-    const state=await (await response).json()
-    assert.equal(state.part,part)
-    await paper.locator('canvas[data-frame="'+state.frame+'"]').waitFor()
-    return state
-  }
+  const switchTo=part=>switchPart(page,paper,picker,part)
   const original=await savedDoc(id,deck)
   await openFile(deck)
   await paper.waitFor()
@@ -214,6 +300,7 @@ export async function exerciseOffice(a, b, id, other, screenshot) {
       await item.click()
     }
     if (native) {
+      await checkGrid(page,id,openFile,screenshot)
       await openFile(table)
       await checkPagedTable(page,table,name=>screenshot(page,name))
       assert.match(xml(await savedDoc(id,table)),/CHECKED/)
