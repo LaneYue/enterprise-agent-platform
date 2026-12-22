@@ -11,6 +11,7 @@ import {
   modules, project, resolvedWebProfile, runtimeDirectory, settings, startupPatches, verify, webArgs,
 } from '../../dsh/scripts/runtime.mjs'
 import { prepareBrand, replaceOnce } from '../../dsh/scripts/branding.mjs'
+import { managedPresets } from '../../dsh/scripts/managed-presets.mjs'
 
 function testHome(t) {
   const root = realpathSync(tmpdir())
@@ -160,7 +161,73 @@ test('managed startup refuses a concurrent personal edit before replacing a lega
   assert(!readdirSync(dirname(file)).some(name => name.endsWith('.tmp')))
 })
 
-test('managed startup backs up and repairs only unusable saved settings, once',async t=>{
+test('managed session defaults stay below personal choices and off the launch overlay',async t=>{
+  const managed={...testHome(t),personal:true,managedApps:true,bundledPresets:true,host:'172.18.0.2'}
+  initProfile(managed)
+  const profile=await resolvedWebProfile(managed)
+  profile.layers.push({patches:managedPresets()})
+  const plan=await composition(managed,profile)
+  checkComposition(plan.entries,managed)
+  const config=id=>plan.entries.find(row=>row.id===id).config
+  assert.equal(config('permission').defaultPreset,'workspace-write')
+  assert.deepEqual(config('permission').presets['workspace-write'],{sandbox:'workspace-write',approval:'ask'})
+  assert.equal(config('ui-settings').enabled,false)
+  assert.deepEqual(config('ui-chat'),{transcriptView:'compact',collapseTiming:'completion',
+    foldedReplies:'final',performanceUsage:'compact',linkOpening:'sidebar'})
+  assert.doesNotMatch(plan.display,/ui-chat|ui-settings/)
+  assert.deepEqual(plan.repairs,[])
+  profile.patches=[{id:'permission',config:{...config('permission'),defaultPreset:'personal'}},
+    {id:'ui-chat',config:{transcriptView:'detailed',collapseTiming:'next-input',
+      foldedReplies:'all',performanceUsage:'detailed',linkOpening:'sidebar'}}]
+  const custom=await composition(managed,profile)
+  checkComposition(custom.entries,managed)
+  for(const {id,config} of profile.patches)assert.deepEqual(custom.entries.find(row=>row.id===id).config,config)
+  assert.deepEqual(custom.repairs,[])
+  for(const key of Object.keys(config('ui-chat'))){
+    const entries=structuredClone(custom.entries)
+    const chat=entries.find(row=>row.id==='ui-chat').config
+    delete chat[key]
+    assert.throws(()=>checkComposition(entries,managed),/员工显示/,key)
+    chat[key]='invalid'
+    assert.throws(()=>checkComposition(entries,managed),/员工显示/,key)
+  }
+  for(const transcriptView of [null,'normal','expanded']){
+    profile.patches=[{id:'ui-chat',config:{transcriptView,foldedReplies:'all',linkOpening:'new-tab'}}]
+    const legacy=await composition(managed,profile)
+    checkComposition(legacy.entries,managed)
+    assert.deepEqual(legacy.entries.find(row=>row.id==='ui-chat').config,
+      {...config('ui-chat'),transcriptView:transcriptView??'compact',foldedReplies:'all'})
+  }
+})
+
+for(const invalid of ['null','[]','false','invalid','!!js false']){
+  test('managed startup replaces only the last malformed chat config: '+invalid,async t=>{
+    const managed={...testHome(t),personal:true,managedApps:true,bundledPresets:true,host:'172.18.0.2'}
+    initProfile(managed)
+    const file=join(checkProfile(managed),'cordis.patch.yml')
+    const saved=['- id: ui-chat','  config: {foldedReplies: all}',
+      '- id: ui-chat','  config: '+invalid,'- id: ui-chat','  disabled: false',''].join('\n')
+    writeFileSync(file,saved)
+    const profile=await resolvedWebProfile(managed)
+    const defaults=managedPresets()
+    profile.layers.push({patches:defaults})
+    const expected=structuredClone(profile.patches)
+    expected[1].config=defaults.find(row=>row.id==='ui-chat').config
+    const plan=await composition(managed,profile)
+    checkComposition(plan.entries,managed)
+    assert.deepEqual(plan.entries.find(row=>row.id==='ui-chat').config,expected[1].config)
+    assert.equal(readFileSync(file,'utf8'),saved)
+    startupPatches(profile,plan)
+    const copies=readdirSync(dirname(file)).filter(n=>n.endsWith('.before-settings'))
+    assert.equal(copies.length,1)
+    assert.equal(readFileSync(join(dirname(file),copies[0]),'utf8'),saved)
+    const reloaded=await resolvedWebProfile(managed)
+    assert.deepEqual(reloaded.patches,expected)
+    assert.deepEqual((await composition(managed,reloaded)).repairs,[])
+  })
+}
+
+test('managed startup backs up and repairs incomplete or unusable saved settings, once',async t=>{
   const local=testHome(t)
   const managed={...local,personal:true,managedApps:true,bundledPresets:true,host:'172.18.0.2'}
   initProfile(managed)
@@ -181,6 +248,8 @@ test('managed startup backs up and repairs only unusable saved settings, once',a
   assert.equal(plan.entries.find(row=>row.id==='permission').config.defaultPreset,'read-only')
   assert.equal(plan.entries.find(row=>row.id==='agent-preset-registry').config.selectedDefault,'standard')
   assert.equal(plan.entries.find(row=>row.id==='bash-sandbox').config.timeoutMs,60000)
+  assert.deepEqual(plan.entries.find(row=>row.id==='ui-chat').config,{transcriptView:'compact',
+    collapseTiming:'completion',foldedReplies:'all',performanceUsage:'compact',linkOpening:'sidebar'})
   writeFileSync(file,saved.replace('gone','personal'))
   assert.throws(()=>startupPatches(profile,plan),/无法安全修复/)
   writeFileSync(file,saved)
@@ -438,6 +507,9 @@ test('DSH checks both interfaces without rewriting a personal profile root', asy
   assert.throws(() => check('dsh-login', row => row.disabled = { __jsExpr: 'false' }), /登录插件/)
   assert.throws(() => check('ui-sidebar-browser', row => row.disabled = true), /浏览器/)
   assert.throws(() => check('ui-chat', row => row.config.linkOpening = 'new-tab'), /员工显示/)
+  for(const [key,value] of Object.entries({transcriptView:'standard',collapseTiming:'next-input',
+    foldedReplies:'all',performanceUsage:'detailed'}))
+    assert.throws(()=>check('ui-chat',row=>row.config[key]=value),/员工显示/,key)
   assert.throws(() => check('better-sidebar', row => row.config.tabsEnabled.browser = false), /员工显示/)
   assert.throws(() => check('web-startup', row => row.disabled = true), /监听/)
   for (const host of ['0.0.0.0', '192.0.2.99', { __jsExpr: 'ctx.someOtherHost' }]) {

@@ -13,6 +13,13 @@ export function validPersonalValue(ns, field, value, entries) {
     const max = field === 'timeoutMs' ? 600000 : 64 * 1024 * 1024
     return Number.isSafeInteger(value) && value > 0 && value <= max
   }
+  if (ns === 'ui-chat') {
+    if (field === 'transcriptView') return ['compact', 'standard', 'detailed', 'verbose'].includes(value)
+    if (field === 'collapseTiming') return ['completion', 'next-input'].includes(value)
+    if (field === 'foldedReplies') return ['all', 'final'].includes(value)
+    if (field === 'performanceUsage') return ['compact', 'detailed'].includes(value)
+    return false
+  }
   return true
 }
 
@@ -27,6 +34,7 @@ export function createPersonalSettings(ownsSession, entries) {
     ['subagent', ['maxDepth', 'maxActiveSubagents']],
     ['subagent-model-selection-settings', ['enabled', 'allowedModels', 'defaultModel']],
     ['ui-settings', ['enabled']],
+    ['ui-chat', ['transcriptView', 'collapseTiming', 'foldedReplies', 'performanceUsage']],
   ])
   const endpoints = new Set([
     'settings/describe', 'settings/mutate', 'settings/update',

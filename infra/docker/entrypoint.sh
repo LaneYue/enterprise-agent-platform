@@ -1,8 +1,17 @@
 #!/bin/sh
 set -eu
 umask 077
-mkdir -p "$HOME/.local/bin"
-if [ ! -x "$VIRTUAL_ENV/bin/python" ]; then
+# DSH probes and starts the sandbox runner through PATH. Only the tool's
+# shell should search the employee's writable bin directories first.
+if [ "${WORKTHINK_MANAGED:-}" = 1 ]; then
+  export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  export BASH_ENV=/opt/workthink/infra/docker/managed-shell.sh
+else
+  mkdir -p "$HOME/.local/bin"
+fi
+if [ "${WORKTHINK_MANAGED:-}" = 1 ] && { [ -L "$VIRTUAL_ENV" ] || { [ -e "$VIRTUAL_ENV" ] && [ ! -d "$VIRTUAL_ENV" ]; }; }; then
+  echo 'Skipping invalid personal Python directory' >&2
+elif [ ! -x "$VIRTUAL_ENV/bin/python" ]; then
   /usr/local/bin/python3 -m venv "$VIRTUAL_ENV"
 fi
 # Append image defaults after personal packages, including on existing volumes.

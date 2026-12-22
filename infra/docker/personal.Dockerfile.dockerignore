@@ -36,6 +36,7 @@
 !infra/
 !infra/docker/
 !infra/docker/entrypoint.sh
+!infra/docker/managed-shell.sh
 !infra/docker/office-fonts.conf
 !infra/docker/personal.mjs
 !infra/docker/permissions.yml

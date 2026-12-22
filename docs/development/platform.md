@@ -17,12 +17,18 @@
 
 在已安装 Node.js 24.22.3、npm 和 Docker Desktop 的开发机上使用 Linux 容器。需要支持 `gw_priority` 的 Docker Compose，以及本机 Chrome 或 Edge。宿主机要能运行 `docker`，首次构建需要访问 Docker Hub、Debian、npm 和 PyPI。这里使用本地 Docker 引擎。已有部署请从原发布目录核对部署名、端口和版本，再按[升级步骤](#停机备份与升级)操作。
 
+**先检查 Docker 使用的 Linux 内核是否启用了 Landlock。** 托管员工默认使用「工作区内修改」。DSH 在 Linux 上优先探测 Bubblewrap，再探测 Landlock。当前个人镜像未安装 Bubblewrap，因此需要 Landlock。Docker Desktop 和 WSL 环境也要在实际运行容器的引擎上验证。首次安装、升级镜像或更换内核后，运行下方的 `doctor`。
+
 ```powershell
 npm ci
-npm run platform -- up
+npm run platform -- build
+npm run platform -- doctor
+npm run platform -- up --no-build
 npm run platform -- status
 npm run platform -- invite demo
 ```
+
+预检在隔离的临时容器中通过 DSH 运行 Bash，验证工作区和个人技能可写、越界写入被拒绝。`landlock full` 表示当前内核支持 DSH 所需的完整文件限制。`partial` 表示只能限制部分文件操作，部署前应核对内核支持。若检查失败，先核对 Docker 状态和个人镜像版本，再检查 Linux 内核是否支持并启用了 Landlock。没有可用沙箱时，员工仍可登录，受限会话中的 Bash 命令会以 `SANDBOX_UNAVAILABLE` 失败，包括只读命令。请修复宿主环境后重新检查并重启工作区，保留容器的低权限配置。
 
 1. 等待命令显示入口和调度器在线。默认入口为 [本机 3090](http://127.0.0.1:3090/)，仅在本机使用 HTTP。共享版 3080 和手动启动的单人容器独立运行。
 2. 管理员把命令输出路径里的 HTML 文件交给对应员工。首次使用在同一台机器的浏览器中打开这个文件，点击「设置密码并进入个人工作区」，设置 8 至 256 个字符的密码。可使用最长 80 个字符的工作邮箱。短账号以小写字母或数字开头，总长 1 至 32 个字符，可包含下划线或连字符。
@@ -143,6 +149,7 @@ Docker 重启后，即使网关容器健康，本机回环入口也可能无法�
 | 命令 | 效果 |
 |---|---|
 | `npm run platform -- build` | 构建[部署定义](../../apps/scheduler/src/deployment.mjs)指定的个人镜像 `workthink-managed` 和网关镜像 `workthink-control`，不替换正在使用的个人容器 |
+| `npm run platform -- doctor` | 在本地个人镜像中检查 Shell 沙箱，使用临时目录，不连接数据库、不挂载员工卷 |
 | `npm run platform -- up` | 构建镜像，启动数据库，初始化或复核表结构，启动网关，检查本机可达性并启动调度器 |
 | `npm run platform -- up --no-build` | 使用已构建的镜像启动或恢复。调度器已在线时复用它 |
 | `npm run platform -- restart-scheduler` | 更新宿主调度器代码后，只重启调度器。现有容器、网关、数据库和登录保持运行 |
@@ -257,6 +264,7 @@ npm run platform -- status
 ```powershell
 npm run platform -- status
 npm run platform -- build
+npm run platform -- doctor
 npm run platform -- check-upgrade
 npm run platform -- upgrade
 npm run platform -- status

@@ -28,7 +28,7 @@ export function apply(ctx) {
         if(!result('probe'))return yield* call('probe','bash',{
           command:'printf QA_PROBE && (exit 7)',description:'检查命令退出状态'})
         if(!result('make'))return yield* call('make','bash',{
-          command:'printf 123 > data.csv && printf TEST42 > "$HOME/report.txt"'+
+          command:'printf 123 > data.csv'+
             (home?' && printf SYNTHETIC > .wt-qa-config':''),description:'生成合成成果'})
         if(!result('bad'))return yield* call('bad','present',{files:[other,{path:doc}]})
         if(result('bad').isError&&JSON.stringify(result('bad').content).includes('重新调用 present')){
