@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { HttpError } from '../../platform/src/store.mjs'
 import { transaction } from '../../platform/src/shared.mjs'
 import { seal, openSecret } from '../../platform/src/vault.mjs'
+import { validModelTarget,fetchModel } from '../../platform/src/service-network.mjs'
 import { validateCapabilities } from './model-config.mjs'
 
 const protocols=['anthropic-messages','openai-completions']
@@ -12,6 +13,7 @@ const check=(ok,message='请检查供应商配置。',status=400)=>{if(!ok) thro
 const stale='供应商配置已变化，请刷新后重试。'
 const validText=(s,n)=>typeof s==='string'&&s.trim()===s&&s.length>0&&s.length<=n&&s.isWellFormed()&&!/[\0-\x1f\x7f]/.test(s)
 const bounded=(n,max)=>Number.isSafeInteger(n)&&n>=1&&n<=max
+const validModelId=id=>validText(id,128)&&/^[a-zA-Z0-9][a-zA-Z0-9_.:/-]*$/.test(id)
 
 // Deployment headers belong to the upstream connection. The client may
 // contribute only pi-ai's automatic Messages beta marker, and only when the
@@ -21,6 +23,7 @@ const reserved=new Set([
   'anthropic-version','host','accept','accept-encoding','connection','keep-alive','upgrade',
   'content-type','content-length','content-encoding','transfer-encoding','te','trailer','expect',
   'forwarded','via','origin','referer','cookie','set-cookie','user-agent','x-real-ip','x-http-method-override',
+  'metadata','metadata-flavor','x-aws-ec2-metadata-token','x-aws-ec2-metadata-token-ttl-seconds',
   'constructor','__proto__','prototype',
 ])
 function validateHeaders(headers,protocol) {
@@ -42,39 +45,53 @@ function validateHeaders(headers,protocol) {
   return result
 }
 
-export function validateProvider({label,protocol,endpoint,models,defaultModel,config,headers,ordinaryHeaders=[]}) {
-  check(validText(label,48)&&protocols.includes(protocol),'请填写名称并选择接口协议。')
-  const hint='请输入 HTTPS 接口根地址，不含密钥、参数或片段。本机测试可使用 127.0.0.1 的非特权端口。'
-  check(validText(endpoint,512)&&!/[?#\\\s]/.test(endpoint),hint)
+function validateEndpoint(endpoint,cfg,pool) {
+  const hint='请输入 HTTP 或 HTTPS 接口根地址，不含密钥、参数或片段。'
+  check(validText(endpoint,512)&&/^https?:\/\/[^/]/i.test(endpoint)&&!/[?#\\\s]/.test(endpoint),hint)
   let target
   try { target=new URL(endpoint) } catch { throw new HttpError(400,hint) }
-  check(!target.username&&!target.password&&(target.protocol==='https:'||
-    (target.protocol==='http:'&&target.hostname==='127.0.0.1'&&Number(target.port)>=1024)),hint)
+  check(!target.username&&!target.password,hint)
+  check(validModelTarget(target,cfg,pool),'不能使用特殊网络地址、平台服务端口或本机特权端口。')
   const base=target.href.replace(/\/+$/,'')
-  check(!/\/(messages|chat\/completions)$/i.test(base),'请填接口根地址，去掉末尾的具体请求路径。')
+  check(!/\/(messages|chat\/completions|models)$/i.test(base),'请填接口根地址，去掉末尾的具体请求路径。')
+  return base
+}
+
+function validateConnection({protocol,endpoint,headers,ordinaryHeaders=[]},cfg,pool) {
+  check(protocols.includes(protocol),'请选择接口协议。')
+  const base=validateEndpoint(endpoint,cfg,pool)
+  const custom=validateHeaders(headers,protocol)
+  check(Array.isArray(ordinaryHeaders)&&ordinaryHeaders.every(name=>typeof name==='string'&&
+    Object.hasOwn(custom??{},name.toLowerCase())),'普通请求头必须是已填写的请求头。')
+  const names=ordinaryHeaders.map(name=>name.toLowerCase())
+  check(new Set(names).size===names.length,'普通请求头名称不能重复。')
+  return {protocol,endpoint:base,headers:custom,ordinaryHeaders:names}
+}
+
+export function validateProvider(body,cfg,pool) {
+  const {label,protocol,models,defaultModel,config}=body
+  check(validText(label,48),'请填写供应商名称。')
+  const target=validateConnection(body,cfg,pool)
   check(Array.isArray(models)&&models.length>=1&&models.length<=32,'请配置 1 至 32 个模型。')
   const ids=new Set()
   for(const model of models) {
     const {id,name,contextWindow,maxTokens}=model??{}
-    check(validText(id,128)&&/^[a-zA-Z0-9][a-zA-Z0-9_.:/-]*$/.test(id)&&!ids.has(id)&&validText(name,64),
+    check(validModelId(id)&&!ids.has(id)&&validText(name,64),
       '请核对模型标识和名称，同一家供应商不能有重复模型。')
     ids.add(id)
     check(bounded(contextWindow,2097152)&&bounded(maxTokens,393216)&&contextWindow>=maxTokens,
       '请检查上下文和最大输出，输出不能超过上下文。')
   }
   check(ids.has(defaultModel),'请从该供应商选择默认模型。')
-  const custom=validateHeaders(headers,protocol)
-  check(Array.isArray(ordinaryHeaders)&&ordinaryHeaders.every(name=>typeof name==='string'&&
-    Object.hasOwn(custom??{},name.toLowerCase())),'普通请求头必须是已填写的请求头。')
-  const names=ordinaryHeaders.map(name=>name.toLowerCase())
-  check(new Set(names).size===names.length,'普通请求头名称不能重复。')
-  return {label,protocol,endpoint:base,defaultModel,headers:custom,ordinaryHeaders:names,
-    ...validateCapabilities(protocol,config,models)}
+  return {...target,label,defaultModel,...validateCapabilities(protocol,config,models)}
 }
 
-export function upstreamURL({endpoint,protocol}) {
-  if(protocol==='openai-completions') return endpoint+'/chat/completions'
-  return endpoint+(endpoint.endsWith('/v1')?'':'/v1')+'/messages'
+function upstreamBase({endpoint,protocol}) {
+  return protocol==='anthropic-messages'&&!endpoint.endsWith('/v1')?endpoint+'/v1':endpoint
+}
+
+export function upstreamURL(item) {
+  return upstreamBase(item)+(item.protocol==='openai-completions'?'/chat/completions':'/messages')
 }
 
 export function providerHeaders(protocol,key,stream=true,custom={},beta) {
@@ -99,7 +116,73 @@ function checkProviderAbort(signal) {
   signal?.throwIfAborted()
 }
 
-export async function probeProvider(item,key,send=fetch,signal) {
+async function providerJSON(body,budget={bytes:0}) {
+  const chunks=[]
+  for await(const chunk of body) {
+    budget.bytes+=chunk.length
+    if(budget.bytes>1024*1024)throw Error()
+    chunks.push(chunk)
+  }
+  return JSON.parse(Buffer.concat(chunks))
+}
+
+async function listModels(item,key,send,signal) {
+  const url=new URL(upstreamBase(item)+'/models')
+  const after=item.protocol==='openai-completions'?'after':'after_id'
+  const headers=providerHeaders(item.protocol,key,false,item.headers)
+  delete headers['content-type']
+  const secrets=[key]
+  for(const [name,value] of Object.entries(item.headers)) {
+    if(!item.ordinaryHeaders.includes(name))secrets.push(value)
+  }
+  // Local API placeholders and deployment flags often occur inside model names.
+  const echoes=value=>secrets.some(secret=>secret.length<8?value===secret:value.includes(secret))
+  const deadline=AbortSignal.timeout(12000)
+  const cancel=signal?AbortSignal.any([signal,deadline]):deadline
+  const budget={bytes:0},cursors=new Set(),models=new Map()
+  let message='获取模型列表失败，请核对接口地址、协议和网络，或手动添加模型。'
+  try {
+    for(let n=1;n<=20;n++) {
+      cancel.throwIfAborted()
+      const response=await send(url.href,{method:'GET',headers,redirect:'error',signal:cancel})
+      if(!response.ok) {
+        await response.body?.cancel()
+        if([401,403].includes(response.status))message='供应商拒绝访问模型列表，请核对密钥、请求头和权限。'
+        if([404,405].includes(response.status))message='未找到模型列表接口，请核对接口根地址或手动添加模型。'
+        throw Error()
+      }
+      const page=await providerJSON(response.body,budget)
+      cancel.throwIfAborted()
+      if(!Array.isArray(page?.data)||page.error||page.type==='error')throw Error()
+      for(const row of page.data) {
+        const id=row?.id
+        if(!validModelId(id)||models.has(id))continue
+        const model={id}
+        const name=row.display_name??row.name
+        const context=row.context_window??row.context_length??row.max_model_len
+        const output=row.max_output_tokens??row.max_tokens
+        if(validText(name,64))model.name=name
+        if(bounded(context,2097152)&&context>1)model.contextWindow=context
+        if(bounded(output,393216)&&(!model.contextWindow||output<model.contextWindow))model.maxTokens=output
+        if(echoes(id)||(model.name&&echoes(model.name)))throw Error()
+        models.set(id,model)
+      }
+      if(page.has_more===undefined||page.has_more===false)return {models:[...models.values()]}
+      // Never follow an upstream-supplied URL or put echoed credentials in a query.
+      const cursor=page.last_id??page.data.at(-1)?.id
+      if(page.has_more!==true||!validText(cursor,512)||cursors.has(cursor)||echoes(cursor))throw Error()
+      cursors.add(cursor)
+      url.searchParams.set(after,cursor)
+    }
+  } catch {
+    if(deadline.aborted)throw new HttpError(504,'获取模型列表超时，请重试或手动添加模型。')
+    checkProviderAbort(signal)
+    throw new HttpError(502,message)
+  }
+  throw new HttpError(502,'模型列表页数过多，请手动添加模型。')
+}
+
+export async function probeProvider(item,key,send=fetchModel,signal) {
   const {protocol,defaultModel}=item
   const openai=protocol==='openai-completions'
   const model=item.models.find(m=>m.id===defaultModel)
@@ -112,14 +195,7 @@ export async function probeProvider(item,key,send=fetch,signal) {
         messages:[{role:'user',content:'Reply with OK.'}],
       })})
     if(!response.ok){await response.body?.cancel();throw Error()}
-    const chunks=[]
-    let size=0
-    for await(const chunk of response.body) {
-      size+=chunk.length
-      if(size>1024*1024) throw Error()
-      chunks.push(chunk)
-    }
-    const answer=JSON.parse(Buffer.concat(chunks))
+    const answer=await providerJSON(response.body)
     if(answer?.error || !(openai ? answer?.choices?.[0]?.message?.role==='assistant' :
       answer?.type==='message'&&Array.isArray(answer.content))) throw Error()
   } catch {
@@ -159,11 +235,12 @@ function resolveHeaders(cfg,old,item,newTarget) {
   return submitted
 }
 
-export async function manageProvider(cfg,pool,body,send=fetch,signal) {
+export async function manageProvider(cfg,pool,body,send=fetchModel,signal) {
   checkProviderAbort(signal)
   const {id,action,revision}=body
-  check(['save','test','enable','disable','delete'].includes(action))
-  check(id==null?(action==='save'||action==='test'):typeof id==='string'&&uuid.test(id)&&bounded(revision,2147483647))
+  const draft=['save','test','listModels'].includes(action)
+  check(draft||['enable','disable','delete'].includes(action))
+  check(id==null?draft:typeof id==='string'&&uuid.test(id)&&bounded(revision,2147483647))
   const old=id?(await pool.query(connection+' WHERE p.id=$1 AND p.revision=$2',[id,revision])).rows[0]:null
   if(id) check(old,stale,409)
   const toggle=action==='enable'||action==='disable'
@@ -171,14 +248,18 @@ export async function manageProvider(cfg,pool,body,send=fetch,signal) {
   const current=id??randomUUID()
   let item, key, rotate=false
   if(!['disable','delete'].includes(action)) {
-    item=action==='enable'||(action==='test'&&old&&!body.models)
-      ? {...old,defaultModel:old.default_model}:validateProvider(body)
+    if(action==='listModels')item=validateConnection(body,cfg,pool)
+    else if(action==='enable'||(action==='test'&&old&&!body.models)){
+      validateEndpoint(old.endpoint,cfg,pool)
+      item={...old,defaultModel:old.default_model}
+    }else item=validateProvider(body,cfg,pool)
     const newTarget=old&&(old.endpoint!==item.endpoint||old.protocol!==item.protocol)
     if(newTarget) check(!!body.key,'更换接口地址或协议时必须输入新凭据。')
     if(body.headers===undefined&&body.ordinaryHeaders===undefined)item.ordinaryHeaders=old?.ordinary_headers??[]
-    item.headers=resolveHeaders(cfg,old,item,newTarget)
+    item.headers=validateHeaders(resolveHeaders(cfg,old,item,newTarget),item.protocol)
     key=body.key||(old?.sealed?keyFor(cfg,id,old.sealed):null)
     check(validText(key,4096)&&/^[\x21-\x7e]+$/.test(key),'请填写有效的服务端密钥。')
+    if(action==='listModels')return listModels(item,key,send,signal)
     await probeProvider(item,key,send,signal)
     checkProviderAbort(signal)
     if(action==='test') return {ok:true}
@@ -252,7 +333,9 @@ export async function resolveManaged(cfg,pool,grant,{binding,model,protocol}) {
   const {rows:[provider]}=await pool.query(connection+' WHERE p.binding=$1 AND p.enabled AND p.protocol=$2',[binding,protocol])
   const profile=provider?.models.find(m=>m.id===model)
   if(!profile||!provider.sealed)return
-  return {key:keyFor(cfg,provider.id,provider.sealed),headers:headersFor(cfg,provider),ordinaryHeaders:provider.ordinary_headers,
+  validateEndpoint(provider.endpoint,cfg,pool)
+  const headers=validateHeaders(headersFor(cfg,provider),protocol)
+  return {key:keyFor(cfg,provider.id,provider.sealed),headers,ordinaryHeaders:provider.ordinary_headers,
     url:upstreamURL(provider),endpoint:provider.endpoint,profile,config:provider.config,
     provider:{id:provider.id,label:provider.label,protocol,binding,revision:provider.revision}}
 }

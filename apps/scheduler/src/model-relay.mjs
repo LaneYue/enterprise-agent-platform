@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { pipeline } from 'node:stream/promises'
 import { derive } from '../../platform/src/shared.mjs'
+import { fetchModel } from '../../platform/src/service-network.mjs'
 import { modelSelection,modelOrder } from '../../platform/src/model-grants.mjs'
 import { UsageTap, beginUsage, finishUsage, modelFamily } from './usage.mjs'
 import { beginTrace,traceWriter } from './relay-diagnostics.mjs'
@@ -137,7 +138,7 @@ function configureUpstream(payload,openai,{config,profile}) {
   }
 }
 
-export function modelRelay(authorize,send=fetch,pool,catalog,diagnostics) {
+export function modelRelay(authorize,send,pool,catalog,diagnostics) {
   return createServer(async (req,res)=>{
     const controller = new AbortController()
     let usage, status=0, tap, trace, deadline, stage='relay_error'
@@ -214,7 +215,8 @@ export function modelRelay(authorize,send=fetch,pool,catalog,diagnostics) {
       if(trace)deadline.addEventListener('abort',timedOut,{once:true})
       stage='upstream_before_headers'
       trace?.sent()
-      const upstream = await send(identity.url??destination,{
+      const dispatch=send??(identity.url?fetchModel:fetch)
+      const upstream = await dispatch(identity.url??destination,{
         method:'POST',headers,body,duplex:'half',redirect:'error',
         signal:AbortSignal.any([controller.signal,deadline]),
       })
@@ -302,7 +304,8 @@ export async function reserveRelayPort(cfg) {
 export async function startRelay(cfg,pool) {
   const port=await relayPort(cfg)
   if (!port) return
-  const server = modelRelay((access,request)=>authorizeModel(cfg,pool,access,true,request),fetch,pool,
+  cfg.relayPort=port
+  const server = modelRelay((access,request)=>authorizeModel(cfg,pool,access,true,request),undefined,pool,
     access=>workspaceCatalog(cfg,pool,access),traceWriter(cfg.state))
   server.listen(port,relayHost(cfg))
   await once(server,'listening')

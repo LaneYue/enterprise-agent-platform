@@ -1,28 +1,11 @@
 // Remote MCP connections are server-side only. A fresh session per operation
 // keeps provider state, cookies and capabilities out of employee containers.
 import { Client,StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
-import { lookup } from 'node:dns'
-import { BlockList,isIP } from 'node:net'
+import { isIP } from 'node:net'
 import { Agent,fetch } from 'undici'
 import { digest } from '../../apps/platform/src/shared.mjs'
 import { HttpError } from '../../apps/platform/src/store.mjs'
-
-const blocked=new BlockList()
-for(const [address,bits] of [['0.0.0.0',8],['127.0.0.0',8],['169.254.0.0',16],['224.0.0.0',3],
-  ['::',128],['::1',128],['fe80::',10],['ff00::',8]]) {
-  blocked.addSubnet(address,bits,isIP(address)===6?'ipv6':'ipv4')
-}
-
-// Validate resolved addresses on the socket's own lookup (no second DNS
-// resolution). Intranet HTTPS is allowed. No redirects or credential in URL.
-function resolveServer(host,options,done) {
-  lookup(host,{...options,all:true},(err,addresses)=>{
-    if(err||!addresses?.length||addresses.some(a=>blocked.check(a.address,a.family===6?'ipv6':'ipv4')))
-      return done(Error('MCP address unavailable'))
-    if(options.all) return done(null,addresses)
-    done(null,addresses[0].address,addresses[0].family)
-  })
-}
+import { resolveServer } from '../../apps/platform/src/service-network.mjs'
 
 export function validateEndpoint(cfg,endpoint) {
   const invalid=()=>new HttpError(400,'请填写可信的 HTTPS 服务完整地址，不含账号、参数或片段。')

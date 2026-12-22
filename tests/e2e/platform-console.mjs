@@ -158,16 +158,26 @@ await withLab(async lab=>{
     await click('添加供应商')
     assert.equal(await dialog.getByText(/单价|人民币/).count(),0)
     const profile=service.profile
-    for(const [label,value] of Object.entries({'供应商名称':profile.label,'接口根地址':profile.endpoint,
-      '服务端密钥':profile.key,'模型标识':profile.defaultModel,'显示名称':'月报助手','上下文长度':'131072',
-      '最大输出':'16384'}))await formInput(label).fill(value)
+    await formInput('接口根地址').fill(profile.endpoint)
+    await formInput('服务端密钥').fill(profile.key)
+    const discover=async()=>{
+      const response=await wait('provider',()=>click('获取可用模型',dialog))
+      assert.deepEqual(await response.json(),{models:profile.models})
+    }
+    await discover()
+    await formInput('模型标识').click()
+    await dialog.getByRole('listbox').getByRole('option').click()
+    await formInput('供应商名称').fill(profile.label)
     await wait('provider',()=>click('测试连接',dialog))
     await dialog.getByText(/默认模型连接正常/).waitFor()
     assert.equal((await providerList(pool)).length,0)
     await saved('测试并保存')
     await click('编辑')
     assert.equal(await formInput('服务端密钥').inputValue(),'')
+    await discover()
+    assert.equal(await formInput('服务端密钥').inputValue(),'')
     await formInput('服务端密钥').fill(token())
+    await dialog.getByText(/请重新获取模型/).waitFor()
     await wait('provider',()=>click('测试并保存',dialog),502)
     await dialog.getByText(/原配置保持不变/).waitFor()
     await click('取消',dialog)
