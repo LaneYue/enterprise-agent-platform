@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
 import { initProfile, settings } from '../../dsh/scripts/runtime.mjs'
 import { startWeb } from '../../dsh/scripts/start.mjs'
+import { managedSandbox } from '../../dsh/scripts/managed-sandbox.mjs'
 
 // Never infer the personal permission profile from a user-supplied host or
 // the UI mode. Only this image entrypoint opts in, never the shared server.
@@ -33,7 +34,9 @@ if(process.env.WORKTHINK_MANAGED==='1'){
   const generated=join(mkdtempSync('/tmp/workthink-runtime-'),'personal.yml')
   const adapters=readFileSync(new URL('./managed-models.yml',import.meta.url),'utf8')
     .replace('{RELAY_PORT}',String(port))
-  writeFileSync(generated,base.trimEnd()+'\n'+adapters,{flag:'wx',mode:0o600})
+  const sandbox=config.managedApps && config.mode==='employee'
+    ? '\n- id: sandbox-policy\n  config: '+JSON.stringify(managedSandbox(process.env.HOME))+'\n' : ''
+  writeFileSync(generated,base.trimEnd()+'\n'+adapters+sandbox,{flag:'wx',mode:0o600})
   config.localOverlay=generated
 }
 await startWeb(config)

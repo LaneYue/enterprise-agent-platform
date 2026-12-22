@@ -39,9 +39,10 @@ export async function checkSaved(id) {
 
 export async function checkTools(id,other) {
   assert.equal(await run(id,'wt-sum'),'WT_TOTAL=100')
-  assert.equal(await run(id,'cat','/home/workthink/result.txt'),'WT_TOTAL=100')
+  assert.equal(await run(id,'cat',workspace+'result.txt'),'WT_TOTAL=100')
+  await run(id,'sh','-ec','test ! -e "$HOME/result.txt" && test ! -e "$WORKTHINK_HOME/profiles/wt-denied"')
   await run(other,'sh','-ec','test ! -f "$HOME/result.txt" && ! command -v wt-sum')
-  for (const name of [doc,sheet]) await run(other,'test','!','-e',workspace+name)
+  for (const name of [doc,sheet,'result.txt','.wt-npm']) await run(other,'test','!','-e',workspace+name)
 }
 
 async function rewriteTitle(page,id,screenshot) {
@@ -288,7 +289,7 @@ export async function exerciseOffice(a, b, id, other, screenshot) {
   const finished = page.getByText('汇总已完成，合计为 87。',{exact:true}).first()
   const blocked = page.locator('[data-approval-key]:visible').or(page.getByText('工具测试未完成。',{exact:true}))
   await finished.or(blocked).first().waitFor({timeout:35000})
-  assert(await finished.isVisible(),'Native Bash should run the fixed offline pip and Python test without a command prompt')
+  assert(await finished.isVisible(),'Native Bash should install offline pip and npm packages within policy without a command prompt')
   await page.locator('[data-presented-file]').filter({hasText:'pilot-a-summary.csv'}).first().waitFor()
   const csv = await run(id,'cat','/home/workthink/.workthink/workspaces/default-workspace/pilot-a-summary.csv')
   assert.equal(csv.replaceAll('\r',''),'记录数,数量合计\n3,87')

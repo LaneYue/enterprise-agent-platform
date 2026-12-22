@@ -27,6 +27,8 @@ for(const [location,cwd] of [
     await installAdapter(lab,workspace,'delivery')
     await restartConfiguredWorkspace(cfg,pool,workspace)
     const active=await row(name)
+    // The session may read this source outside its workspace, but cannot create it there.
+    await docker(['exec',active.container_id,'sh','-ec','printf TEST42 > "$HOME/report.txt"'])
     // The isolated account has room for the three-byte CSV but not the second file.
     await pool.query('UPDATE runtime_policy SET archive_mib=1')
     const filler=Buffer.alloc(1024*1024-4)
@@ -43,6 +45,7 @@ for(const [location,cwd] of [
       throw err
     })
     assert.equal(await response.innerText(),'两份成果已重新提交')
+    assert.equal(await page.locator('[data-approval-key]:visible').count(),0)
     await until(async()=>{
       const s=await row(name)
       return s.archive_error&&s.archive_pending===1

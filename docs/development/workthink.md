@@ -102,6 +102,10 @@ docker compose -f infra/docker/compose.yaml port workthink 3080
 | `/home/workthink` | 每人独立的持久卷，包括 `.workthink` 中的会话和文件、`.venv` 中的 Python 依赖、`.local` 中的 CLI 和 npm 全局包。 |
 | [个人镜像](../../infra/docker/personal.Dockerfile) | 使用普通 Linux 用户。默认 `python` 与 `pip` 指向个人虚拟环境。可直接 `pipx install`、`npm install -g` 或为项目另建 `venv`。系统级库随镜像维护。 |
 
+托管员工在「工作区内修改」下可以直接写入当前会话目录、临时目录和[指定的个人工具目录](../../dsh/scripts/managed-sandbox.mjs)。额外目录包括 `$DSH_HOME/skills`、`~/.venv`、`~/.local/bin`、`~/.local/lib/node_modules`、pipx 的数据、状态及手册目录和 `~/.config/matplotlib`。这些权限支持在对话中创建个人技能、安装依赖和绘图。Bash 中 pip、npm 和 XDG 缓存写入 `/tmp/workthink-cache`，无需保留到下次唤醒。
+
+启动时只为真实目录授权，路径上存在符号链接等异常时跳过该项。这些额外目录不包含整个主目录或 DSH 配置目录，在「仅可查看」模式下均不额外授权。交付文件应放在当前工作区内。跨目录写入受 DSH 原生审批约束，定时任务应避免依赖现场审批。部署前按[平台手册](platform.md#从空目录启动)验证 Shell 沙箱。
+
 个人镜像提供 `file`、`zip`、`unzip`、Fontconfig 和 Poppler 命令。内置 Noto CJK、文泉驿微米黑、文鼎楷体和明体、Liberation、Carlito、Caladea、DejaVu、Noto 和 OpenSymbol。原字体缺失时，Fontconfig 将宋体、楷体、仿宋等映射到 Noto Serif CJK SC，黑体、微软雅黑、等线等映射到 Noto Sans CJK SC，Aptos 和 Segoe UI 映射到 Carlito。替代字体可能改变字宽，特殊符号和分页仍需在目标阅读器核对。
 
 DSH 预览文档和导出 PDF 时通过 [Office Kit 个人预设](../../infra/docker/personal-presets.yml) 应用字体替代规则。独立调用 LibreOffice Kit 的 SDK 或命令行不会读取该预设。`fontFallbacks` 会整体替换上游配置，升级时须核对新版默认组，并在个人容器测试中检查 PDF 的实际字体。

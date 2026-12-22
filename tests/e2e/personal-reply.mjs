@@ -6,15 +6,28 @@ import { fileURLToPath } from 'node:url'
 
 const script = fileURLToPath(new URL('./sales.py',import.meta.url))
 const sales = existsSync(script)
+const resultFile = sales ? 'result.txt' : '"$HOME/result.txt"'
 const command = [
   'set -eu',
   'test "$(id -u)" = 1000',
   'test "$(command -v python)" = "$VIRTUAL_ENV/bin/python"',
   'python -m pip install --no-index --disable-pip-version-check --quiet "$HOME"/wt_probe-1.0-py3-none-any.whl',
   'python -c "import wt_probe; assert wt_probe.total() == 100"',
-  'wt-sum > "$HOME/result.txt"',
-  'cat "$HOME/result.txt"',
-  ...(sales ? ['python "' + script + '"'] : []),
+  'wt-sum > ' + resultFile,
+  'cat ' + resultFile,
+  ...(sales ? [
+    'mkdir -p .wt-npm/pkg',
+    'echo "{}" > .wt-npm/package.json',
+    `echo '{"name":"wt-probe","version":"1.0.0"}' > .wt-npm/pkg/package.json`,
+    '(cd .wt-npm && npm install --offline --no-save --no-audit --no-fund --ignore-scripts ./pkg)',
+    'node - <<\\JS',
+    'const assert=require("node:assert/strict")',
+    'assert.equal(require("./.wt-npm/node_modules/wt-probe/package.json").version,"1.0.0")',
+    'for(const file of [process.env.DSH_HOME+"/profiles/wt-denied",process.env.HOME+"/result.txt"])',
+    '  assert.throws(()=>require("node:fs").writeFileSync(file,"denied",{flag:"wx"}),/EACCES|EPERM|EROFS/)',
+    'JS',
+    'python "' + script + '"',
+  ] : []),
 ].join('\n')
 
 function* call(tools,name,id,params) {

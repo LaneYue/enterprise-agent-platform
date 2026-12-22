@@ -214,6 +214,18 @@ async function run([action, arg, source, option, ...rest]) {
   }
   if (action === 'budget') throw Error('已停止按金额设置预算。请用 model-scope 设置模型范围或暂停调用。')
   if (action === 'build') return build()
+  if (action === 'doctor') {
+    try {
+      const result=await docker(['run','--rm','--pull=never','--network','none','--read-only','--user','workthink',
+        '--cap-drop','ALL','--security-opt','no-new-privileges:true','--tmpfs','/tmp:mode=1777',
+        '--tmpfs','/home/workthink:uid=1000,gid=1000,mode=0700','--entrypoint','/usr/local/bin/node',
+        managedImage,'dsh/scripts/managed-sandbox.mjs'])
+      console.log('托管工作区 Shell 沙箱检查通过',result)
+    } catch {
+      throw Error('托管工作区 Shell 沙箱检查失败。请确认 Docker 正常、已构建当前个人镜像，并在 Docker 使用的 Linux 内核中启用 Landlock。')
+    }
+    return
+  }
   if (['upgrade','rollback','check-upgrade'].includes(action)) {
     const {upgrade,rollback,preflightUpgrade}=await import('./upgrade.mjs')
     const cfg=deployment()
@@ -244,7 +256,7 @@ async function run([action, arg, source, option, ...rest]) {
     console.log('npm run platform -- admin | model-scope <账号> <all|flash|pro> <active|paused>')
     console.log('npm run platform -- backup | verify-backup <编号> | restore <编号> <新部署名> <端口>')
     console.log('npm run platform -- check-upgrade | upgrade | rollback <升级备份编号>')
-    console.log('npm run platform -- build | up [--no-build] | status | invite <账号> | disable <账号> | enable <账号> | model <账号> local-dsh|platform|off [--restart] | restart-scheduler | stop')
+    console.log('npm run platform -- build | doctor | up [--no-build] | status | invite <账号> | disable <账号> | enable <账号> | model <账号> local-dsh|platform|off [--restart] | restart-scheduler | stop')
     return
   }
   const cfg = deployment(process.env, action === 'up')

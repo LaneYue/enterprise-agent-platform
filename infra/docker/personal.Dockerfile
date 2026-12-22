@@ -51,6 +51,7 @@ COPY --chmod=755 skills/common/wt-office /usr/local/bin/wt-office
 COPY infra/docker/personal.mjs ./infra/docker/personal.mjs
 COPY infra/docker/permissions.yml ./infra/docker/permissions.yml
 COPY infra/docker/managed-models.yml ./infra/docker/managed-models.yml
+COPY infra/docker/managed-shell.sh ./infra/docker/managed-shell.sh
 COPY --chmod=755 infra/docker/entrypoint.sh ./infra/docker/entrypoint.sh
 USER workthink
 EXPOSE 3080
