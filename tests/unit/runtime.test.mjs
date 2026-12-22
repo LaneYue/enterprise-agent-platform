@@ -182,6 +182,13 @@ test('managed session defaults stay below personal choices and off the launch ov
   checkComposition(custom.entries,managed)
   for(const {id,config} of profile.patches)assert.deepEqual(custom.entries.find(row=>row.id===id).config,config)
   assert.deepEqual(custom.repairs,[])
+  for(const transcriptView of [null,'normal','expanded']){
+    profile.patches=[{id:'ui-chat',config:{transcriptView,foldedReplies:'all',linkOpening:'new-tab'}}]
+    const legacy=await composition(managed,profile)
+    checkComposition(legacy.entries,managed)
+    assert.deepEqual(legacy.entries.find(row=>row.id==='ui-chat').config,
+      {...config('ui-chat'),transcriptView:transcriptView??'compact',foldedReplies:'all'})
+  }
 })
 
 test('managed startup backs up and repairs incomplete or unusable saved settings, once',async t=>{

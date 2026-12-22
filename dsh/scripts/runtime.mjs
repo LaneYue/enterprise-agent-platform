@@ -240,6 +240,12 @@ function displayOverrides(entries, patches) {
 const legacyCommand = row => row.name === '@deepseek-ai/dsh-mcp-manager/server' &&
   row.config?.transport === 'stdio' && row.id === 'mcp-server-' + row.config.serverName && row.disabled !== true
 
+function validStoredChat(field, value) {
+  if (field === 'linkOpening') return value === 'sidebar'
+  if (field === 'transcriptView' && ['normal', 'expanded'].includes(value)) return true
+  return validPersonalValue('ui-chat', field, value)
+}
+
 // Earlier managed images accepted these values before checking that the
 // workspace could use them. Never repair an unknown permission into full access.
 function personalRepairs(patches, entries, chatDefaults) {
@@ -260,7 +266,7 @@ function personalRepairs(patches, entries, chatDefaults) {
   const index = patches.findLastIndex(row => row.id === 'ui-chat' && row.config)
   const chat = patches[index]?.config
   if (chat) for (const [field, fallback] of Object.entries(chatDefaults)) {
-    if (!Object.hasOwn(chat, field)) repairs.push({ index, field, fallback })
+    if (!validStoredChat(field, chat[field])) repairs.push({ index, field, fallback })
   }
   return repairs
 }
@@ -461,7 +467,7 @@ export function checkComposition(entries, options) {
   const codeView = row('ui-settings')?.config?.enabled
   const editable = useApps(options) && options.bundledPresets
   const view = row('ui-chat').config?.transcriptView
-  const personalView = editable && (validPersonalValue('ui-chat', 'transcriptView', view) || ['normal', 'expanded'].includes(view))
+  const personalView = editable && validStoredChat('transcriptView', view)
   if (mode === 'employee' && ((view !== 'compact' && !personalView) ||
       row('ui-chat').config?.linkOpening !== 'sidebar' || (codeView !== false && !(editable && codeView === true)) ||
       row('ui-sidebar-terminal')?.disabled !== true || row('ui-plugin-manager')?.disabled !== !useApps(options) ||

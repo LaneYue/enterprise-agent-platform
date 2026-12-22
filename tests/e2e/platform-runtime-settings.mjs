@@ -231,6 +231,7 @@ await withLab(async lab=>{
       const file=process.env.WORKTHINK_HOME+'/profiles/web/cordis.patch.yml'
       const doc=parseDocument(readFileSync(file,'utf8'))
       for (const [id,key,value] of [['permission','defaultPreset','missing'],
+        ['ui-chat','transcriptView',null],['ui-chat','linkOpening','new-tab'],
         ['agent-preset-registry','selectedDefault','missing'],['bash-sandbox','timeoutMs',0]]) {
         const i=doc.contents.items.findLastIndex(item=>item.get('id')===id)
         doc.setIn([i,'config',key],value)
@@ -240,6 +241,7 @@ await withLab(async lab=>{
     page=await user.open()
     const repaired=await readSettings(page)
     assert.equal(repaired.permission.defaultPreset,'read-only')
+    assert.deepEqual(repaired['ui-chat'],{...current['ui-chat'],transcriptView:'compact',linkOpening:'sidebar'})
     assert.equal(repaired['agent-preset-registry'].selectedDefault,'standard')
     assert.equal(repaired['bash-sandbox'].timeoutMs,60000)
     assert.equal(repaired['bash-sandbox'].maxOutputBytes,56000)
