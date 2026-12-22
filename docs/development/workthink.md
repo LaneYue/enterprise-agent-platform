@@ -155,7 +155,7 @@ npm start
 
 ### 两种显示模式
 
-`employee` 在原生插件加载后叠加两份显示配置。默认收起技术步骤，简化侧栏和插件入口，保留原生任务交互与输出文件。`developer` 跳过这两份配置，继续加载 workthink 品牌和办公示例。切换模式需重启，影响该实例所有账号。管理员和普通账号各自仍受登录插件的角色规则限制。
+`employee` 在原生插件加载后叠加两份显示配置。默认收起技术步骤，简化侧栏和插件入口，保留原生任务交互与输出文件。`developer` 跳过这两份配置，继续加载 workthink 品牌与浮岛视觉壳层。切换模式需重启，影响该实例所有账号。管理员和普通账号各自仍受登录插件的角色规则限制。
 
 DSH 会整段替换同一条目的 `config`。启动器先读取原有偏好，合并员工模式管理的字段和 `tabsEnabled` 中的指定标签。仅当其他偏好需要保留时，在运行目录生成 `workthink-display.generated.yml`。它只含显示配置，属于本地运行数据，重启时可重新生成。个性化设置应改在原偏好中。
 
@@ -196,7 +196,7 @@ npm start
 ## 品牌与兼容补丁
 
 - 通过 `ui-sidebar-browser` 启用 DSH 内置的网页标签。员工配置将 `ui-chat.linkOpening` 设为 `sidebar`。网页在客户端内嵌框架中打开，沿用上游默认沙箱。切回标签时可能重新加载网页，页内表单和滚动位置可能丢失。需登录或限制嵌入的页面可转到系统浏览器访问。
-- `plugins/office-ui/cordis.patch.yml` 关闭原品牌插件，使用官方 `sidebar.brand.mark`、`sidebar.brand.name` 和 `conversation.hero.brand.mark` 插槽。空白会话的 `conversation.input.dock` 提供三个办公示例。输入框已有文字时不展示建议。点击只插入草稿，用户可撤销或继续修改。
+- `plugins/office-ui/cordis.patch.yml` 关闭原品牌插件，使用官方 `sidebar.brand.mark`、`sidebar.brand.name` 和 `conversation.hero.brand.mark` 插槽；`plugins/office-ui/client.js` 在不依赖上游 CSS Module 哈希类名的前提下，通过语义标注器与 `workthink-shell.css` 注入极窄左侧图标导航轨、浮岛分栏、悬浮磨砂玻璃底栏和纯灰阶层级；`conversation.input.dock` 仅挂载隐藏的 `ComposerBridge` 以供 3090 技能库向当前对话插入技能命令，不再在空白页渲染办公示例按钮。
 - 网页标题、登录模板、首次使用提示和 PWA 资源有部分内容由上游构建时写入。`dsh/scripts/branding.mjs` 只处理当前安装目录中已核对的文件。保留原有登录表单、接口和模型提供商名称。
 - `dsh/patches/dsh-better-sidebar-0.34.1-docx.patch` 让同一会话的文件树和交付卡以相同地址打开 Office 文档。3090 的 Linux x64 托管容器优先用 `workthink:office` 编辑 DOCX、XLSX 和 PPTX，Word 保留 SuperDoc 回退。3080 默认使用 SuperDoc，可在支持的主机上[启用原生编辑](office-editor.md)。保存会写回当前文件，正式文件须独立备份。
 - 如需只读预览，在 Better Sidebar 的 `viewersEnabled` 中将 `workthink:office` 和 `superdoc:docx` 均设为 `false`。这只改变界面，写权限仍由服务端策略决定。保留 SuperDoc 插件以满足组件检查。

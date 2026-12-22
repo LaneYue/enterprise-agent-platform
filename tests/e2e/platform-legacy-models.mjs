@@ -31,7 +31,7 @@ async function turn(user,service,other) {
   try {
     const click=name=>page.getByRole('button',{name,exact:true}).first().click()
     await click('新建会话')
-    await page.locator('[data-workthink-starters]:visible').first().waitFor()
+    await page.locator('[data-content-phase="hero"]:not([data-conversation-variant="embedded"]) [data-composer-input]:visible').first().waitFor()
     await page.getByText(service.profile.models[0].name,{exact:true}).first().waitFor()
     const before=service.state.completed,unrelated=other.state.turns
     await page.locator('[data-composer-input]:visible').click()

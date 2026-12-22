@@ -166,7 +166,8 @@ for family, names in [('Carlito', ['Aptos','Aptos Display','Segoe UI']), ('OpenS
     const button = box.getByRole('button', {name:title === '开始使用' ? '关闭' : '继续', exact:true})
     if (await button.waitFor({timeout:1500}).then(() => true).catch(() => false)) await button.click()
   }
-  await page.getByRole('button', {name:'分析数据',exact:true}).click()
+  await page.locator('[data-composer-input]:visible').click()
+  await page.keyboard.insertText('请分析这份表格')
   await page.getByRole('button', {name:'发送消息',exact:true}).click()
   const completion = page.getByText('汇总已完成，合计为 100。', {exact:true}).first()
   const blocked = page.locator('[data-approval-key]:visible').or(page.getByText('工具测试未完成。', {exact:true}))

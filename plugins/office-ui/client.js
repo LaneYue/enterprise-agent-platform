@@ -7,11 +7,6 @@ window.__ModuleLoader__.load({
     const workspacePath = location.protocol==='https:' &&
       /^(\/w-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})(?:\/|$)/.exec(location.pathname)?.[1]
     const base = workspacePath ? workspacePath + '/' : '/'
-    const starters = [
-      ['分析数据', '请分析这份表格，先核对列名和统计口径，再比较主要指标的变化，列出依据并生成汇总表。'],
-      ['整理表格', '请检查重复行、缺失值和格式不一致的地方，先告诉我每项会影响多少行。确认后另存一份清洗结果，保留原表。'],
-      ['撰写文档', '请根据我提供的材料起草一份 Word 文档。先确认读者和用途，列出提纲，再按反馈完善正文。'],
-    ]
 
     function Mark({ size }) {
       return h('svg', {
@@ -209,42 +204,262 @@ window.__ModuleLoader__.load({
         // fallback only while the workspace needs to be reopened.
         resume && action(failed ? '退出失败，点击重试' : '退出登录','M9 4H4v16h5M9 12h12m-5-5 5 5-5 5', signOut))
     }
-    function Suggestions({ context, sessionId, inputActions, useInput }) {
-      const {useEffect,useRef}=require('react')
-      const entry=useRef(null)
-      const state=useInput(input=>input.phase!=='plain'?'busy':!input.draft.length?'empty':
-        input.draft.trimStart().startsWith('/')?'slash':'draft')
-      useEffect(()=>{
-        const node=entry.current
-        composers.set(node,item=>{
-          if(!item) return sessionId
-          const binding=context.sessions.binding(sessionId)
-          if(!binding || state==='busy') throw Error('请先回到可编辑的对话。')
-          if(state==='slash') throw Error('草稿里已有命令，请先确认原来的内容。')
-          const input=context.conversation.input.for(binding.ctx)
-          const prompt=item.instruction??('/'+item.name+' '+(item.prefix??'')+(state==='empty'?item.prompt??'':''))
-          const span={...inputActions.captureInsertion(),start:0,end:0}
-          if(!inputActions.insertText(prompt,span)) throw Error('草稿已变化，请再试一次。')
-          requestAnimationFrame(()=>input.focus())
+    function ComposerBridge({ context, sessionId, inputActions, useInput }) {
+      const { useEffect, useRef } = require('react')
+      const entry = useRef(null)
+      const state = useInput(input => input.phase !== 'plain' ? 'busy' : !input.draft.length ? 'empty' :
+        input.draft.trimStart().startsWith('/') ? 'slash' : 'draft')
+      useEffect(() => {
+        const node = entry.current
+        composers.set(node, item => {
+          if (!item) return sessionId
+          const binding = context.sessions.binding(sessionId)
+          if (!binding || state === 'busy') throw Error('请先回到可编辑的对话。')
+          if (state === 'slash') throw Error('草稿里已有命令，请先确认原来的内容。')
+          const input = context.conversation.input.for(binding.ctx)
+          const prompt = item.instruction ?? ('/' + item.name + ' ' + (item.prefix ?? '') + (state === 'empty' ? item.prompt ?? '' : ''))
+          const span = { ...inputActions.captureInsertion(), start: 0, end: 0 }
+          if (!inputActions.insertText(prompt, span)) throw Error('草稿已变化，请再试一次。')
+          requestAnimationFrame(() => input.focus())
         })
-        return ()=>{composers.delete(node)}
-      },[sessionId,context,inputActions,state])
-      if (state!=='empty') return h('span',{ref:entry,hidden:true})
-      return h('div', { ref:entry,'data-workthink-starters': '', role: 'group', 'aria-label': '办公示例' },
-        ...starters.map(([name, prompt]) => h('button', {
-          key: name, type: 'button', title: prompt,
-          // Insert at the captured revision. Never submit, clear attachments,
-          // or replace edits made while a suggestion was being selected.
-          onClick() {
-            const binding = context.sessions.binding(sessionId)
-            if (!binding) return
-            const input = context.conversation.input.for(binding.ctx)
-            if (inputActions.insertText(prompt, inputActions.captureInsertion())) input.focus()
-          },
-        }, name)))
+        return () => { composers.delete(node) }
+      }, [sessionId, context, inputActions, state])
+      return h('span', { ref: entry, hidden: true })
+    }
+
+    function installShell(ctx) {
+      if (typeof document === 'undefined' || !document.body) return
+      const ATTR = 'data-wt-part'
+      const LOCAL = /^[a-z][A-Za-z0-9]*$/
+      const localName = token => {
+        const sep = token.lastIndexOf('_')
+        if (sep <= 0 || sep === token.length - 1) return null
+        const tail = token.slice(sep + 1)
+        return LOCAL.test(tail) ? tail : null
+      }
+      const regions = [
+        {
+          within: '[data-slot="root"]',
+          rootParts: new Map([['frame', 'frame']]),
+          parts: new Map([
+            ['sidebarCol', 'sidebar-col'],
+            ['centerCol', 'center-col'],
+            ['mainPanel', 'main-panel'],
+            ['bottomRow', 'bottom-row'],
+          ]),
+        },
+        {
+          within: '[data-slot="sidebar"]',
+          rootParts: new Map([['root', 'sidebar-root'], ['collapsed', 'sidebar-collapsed']]),
+          parts: new Map([
+            ['logoRow', 'logo-row'],
+            ['brand', 'sidebar-brand'],
+            ['toggle', 'sidebar-toggle'],
+            ['newSessionRow', 'new-session-row'],
+            ['newSession', 'new-session'],
+            ['newSessionContent', 'new-session-content'],
+            ['newSessionLabel', 'new-session-label'],
+            ['newSessionShortcut', 'new-session-shortcut'],
+            ['scrollRegion', 'scroll-region'],
+            ['scrollArea', 'scroll-area'],
+            ['scrollFade', 'sidebar-scroll-fade'],
+            ['panelList', 'panel-list'],
+            ['panelEntry', 'panel-entry'],
+            ['panelEntryActive', 'panel-entry-active'],
+            ['panelRow', 'panel-row'],
+            ['panelTitle', 'panel-title'],
+            ['panelTrailing', 'panel-trailing'],
+            ['panelUnpin', 'panel-unpin'],
+            ['regionArea', 'region-area'],
+            ['footArea', 'foot-area'],
+            ['footerActions', 'footer-actions'],
+            ['settingsArea', 'settings-area'],
+          ]),
+        },
+        {
+          within: '[data-slot="sidebar.settings"]',
+          rootParts: null,
+          parts: new Map([
+            ['noticeRow', 'settings-notice-row'],
+            ['triggerRow', 'settings-trigger-row'],
+            ['trigger', 'settings-trigger'],
+            ['label', 'settings-trigger-label'],
+            ['triggerLabel', 'settings-trigger-label'],
+          ]),
+        },
+        {
+          within: '[data-slot="conversation.header"]',
+          rootParts: null,
+          parts: new Map([['header', 'conversation-header'], ['headerBlank', 'conversation-header-blank']]),
+        },
+        {
+          within: '[data-composer-card]',
+          rootParts: null,
+          parts: new Map([['primary', 'composer-primary']]),
+        },
+      ]
+      const anchors = regions.map(r => r.within).join(',')
+      const active = new WeakMap()
+      const inheritedOf = el => {
+        for (let p = el.parentElement; p; p = p.parentElement) {
+          const hit = active.get(p)
+          if (hit) return hit
+        }
+        return []
+      }
+      const write = (el, list) => {
+        if (!el.classList.length || !list.length) {
+          if (el.hasAttribute(ATTR)) el.removeAttribute(ATTR)
+          return
+        }
+        let found = null
+        for (const region of list) {
+          const direct = region.rootParts && el.parentElement?.matches(region.within)
+          for (const token of el.classList) {
+            const local = localName(token)
+            if (!local) continue
+            const part = region.parts.get(local) ?? (direct ? region.rootParts.get(local) : undefined)
+            if (!part) continue
+            found ??= new Set()
+            found.add(part)
+          }
+        }
+        const value = found ? [...found].sort().join(' ') : null
+        if (!value) {
+          if (el.hasAttribute(ATTR)) el.removeAttribute(ATTR)
+        } else {
+          if (el.getAttribute(ATTR) !== value) el.setAttribute(ATTR, value)
+        }
+      }
+      const mark = (el, inherited) => {
+        const list = inherited.slice()
+        if (el.matches(anchors)) {
+          for (const region of regions) {
+            if (!list.includes(region) && el.matches(region.within)) list.push(region)
+          }
+        }
+        write(el, list)
+        active.set(el, list)
+        for (const child of el.children) mark(child, list)
+      }
+      const setManagedTip = (el, enabled) => {
+        if (enabled) {
+          if (!el.hasAttribute('title') || el.hasAttribute('data-wt-tip')) {
+            const tip = el.getAttribute('aria-label') || el.textContent?.trim()
+            if (tip) {
+              if (el.getAttribute('title') !== tip) el.setAttribute('title', tip)
+              if (!el.hasAttribute('data-wt-tip')) el.setAttribute('data-wt-tip', '')
+            }
+          }
+        } else if (el.hasAttribute('data-wt-tip')) {
+          el.removeAttribute('title')
+          el.removeAttribute('data-wt-tip')
+        }
+      }
+      const syncTips = () => {
+        const frame = document.querySelector('[data-wt-part~="frame"]')
+        const sidebar = document.querySelector('[data-wt-part~="sidebar-root"]')
+        const drawer = frame?.hasAttribute('data-sidebar-drawer') ?? false
+        const collapsed = sidebar ? (sidebar.getAttribute(ATTR)?.split(' ').includes('sidebar-collapsed') ?? false) : false
+        const desktopExpandedRail = !drawer && !collapsed
+        const desktopRail = !drawer
+        for (const el of document.querySelectorAll('[data-wt-part~="new-session"], [data-wt-part~="panel-row"]')) {
+          setManagedTip(el, desktopExpandedRail)
+        }
+        for (const el of document.querySelectorAll('[data-wt-part~="settings-trigger-row"] [data-wt-part~="settings-trigger"][aria-haspopup="menu"]')) {
+          setManagedTip(el, desktopRail)
+        }
+      }
+      const syncRightHandle = () => {
+        const rightHandle = document.querySelector('[data-wt-part~="frame"] > [data-side="rightbar"]')
+        const frame = rightHandle?.parentElement
+        const center = frame?.querySelector('[data-wt-part~="center-col"]')
+        const rightbar = frame?.querySelector('[data-rightbar-col]')
+        if (!rightHandle || !frame || !center || !rightbar) return
+        const rightRect = rightbar.getBoundingClientRect()
+        if (rightRect.width <= 0) {
+          rightHandle.style.removeProperty('--wt-handle-offset')
+          return
+        }
+        const cbLeft = frame.getBoundingClientRect().left + (parseFloat(getComputedStyle(frame).paddingLeft) || 0)
+        const centerRight = center.getBoundingClientRect().right
+        const gutterCenter = (centerRight + rightRect.left) / 2 - cbLeft
+        const handleLeft = parseFloat(rightHandle.style.left)
+        if (!Number.isFinite(handleLeft)) return
+        const offset = `${(gutterCenter - handleLeft).toFixed(2)}px`
+        if (rightHandle.style.getPropertyValue('--wt-handle-offset') !== offset) {
+          rightHandle.style.setProperty('--wt-handle-offset', offset)
+        }
+      }
+      ctx.effect(() => {
+        document.body.setAttribute('data-workthink-shell', '')
+        const observedResize = new Set()
+        let observedHandle = null
+        const resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(syncRightHandle) : null
+        const handleStyleObserver = new MutationObserver(syncRightHandle)
+        const bindObservers = () => {
+          if (resizeObserver) {
+            const targets = new Set(document.querySelectorAll(
+              '[data-wt-part~="frame"], [data-wt-part~="center-col"], [data-rightbar-col]'))
+            for (const el of observedResize) {
+              if (!targets.has(el)) { resizeObserver.unobserve(el); observedResize.delete(el) }
+            }
+            for (const el of targets) {
+              if (!observedResize.has(el)) { resizeObserver.observe(el); observedResize.add(el) }
+            }
+          }
+          const rightHandle = document.querySelector('[data-wt-part~="frame"] > [data-side="rightbar"]')
+          if (rightHandle !== observedHandle) {
+            handleStyleObserver.disconnect()
+            observedHandle = rightHandle
+            if (observedHandle) {
+              handleStyleObserver.observe(observedHandle, { attributes: true, attributeFilter: ['style'] })
+            }
+          }
+        }
+        const syncAll = () => {
+          bindObservers()
+          syncTips()
+          syncRightHandle()
+        }
+        mark(document.body, [])
+        syncAll()
+        const observer = new MutationObserver(records => {
+          for (const record of records) {
+            if (record.type === 'childList') {
+              for (const node of record.addedNodes) {
+                if (node instanceof Element) mark(node, inheritedOf(node))
+              }
+            } else if (record.type === 'attributes' && record.target instanceof Element) {
+              mark(record.target, inheritedOf(record.target))
+            }
+          }
+          syncAll()
+        })
+        observer.observe(document.body, {
+          subtree: true,
+          childList: true,
+          attributes: true,
+          attributeFilter: ['class', 'data-slot', 'data-composer-card', 'data-sidebar-drawer', 'data-sidebar-collapsed'],
+        })
+        return () => {
+          observer.disconnect()
+          resizeObserver?.disconnect()
+          handleStyleObserver.disconnect()
+          document.body.removeAttribute('data-workthink-shell')
+          for (const el of document.querySelectorAll('[' + ATTR + ']')) el.removeAttribute(ATTR)
+          for (const el of document.querySelectorAll('[data-wt-tip]')) {
+            el.removeAttribute('title'); el.removeAttribute('data-wt-tip')
+          }
+          for (const el of document.querySelectorAll('[data-side="rightbar"]')) {
+            el.style.removeProperty('--wt-handle-offset')
+          }
+        }
+      }, 'workthink: floating islands shell')
     }
 
     function apply(ctx) {
+      installShell(ctx)
       function put(name, view, options = {}) {
         ctx.slots.inject(name, () => ctx.slots.register({ name, ...options }, view))
       }
@@ -265,8 +480,8 @@ window.__ModuleLoader__.load({
             children:{'plugins.item':{kind:'list',scope:'root'}}})
       }
       put('conversation.hero.brand.mark', Mark)
-      put('conversation.input.dock', props => h(Suggestions, { ...props, context: ctx }),
-        { id: 'workthink.starters', order: 100 })
+      put('conversation.input.dock', props => h(ComposerBridge, { ...props, context: ctx }),
+        { id: 'workthink.composer', order: 100 })
       const office = document.querySelector('link[data-workthink-office]')
       if (office) {
         const formats = office.dataset.workthinkOffice
@@ -419,7 +634,6 @@ window.__ModuleLoader__.load({
             position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
             overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
           }
-          [data-workthink-starters] {display: none}
           [data-workthink-download] {
             display: inline-flex; align-items: center; gap: 4px; padding: 5px 8px; font-size: 13px;
             border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; color: inherit;
@@ -456,21 +670,613 @@ window.__ModuleLoader__.load({
           [data-workthink-history] li div {flex:1;min-width:0}
           [data-workthink-history] b {display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
           [data-workthink-history] small {font-size:12px;color:var(--dsw-alias-label-secondary)}
-          [data-content-phase="hero"]:not([data-conversation-variant="embedded"]) [data-workthink-starters] {
-            display: flex; align-items: center; justify-content: center; flex-wrap: wrap;
-            gap: 8px; order: 10; padding: 8px 12px 0;
+        `,
+      },
+      'workthink-shell.css': {
+        text: () => `
+          /* WorkThink spatial shell: floating islands + frosted glass bottom composer.
+             Pure monochrome neutral surfaces; no extra chrome, text, or accent colors. */
+          body[data-workthink-shell] {
+            --wt-canvas: #ececee;
+            --wt-island: #ffffff;
+            --wt-border: rgba(0, 0, 0, 0.085);
+            --wt-divider: rgba(0, 0, 0, 0.06);
+            --wt-island-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+            --wt-gap: 5px;
+            --wt-rail: 46px;
+            --wt-radius: 14px;
+            --wt-composer-radius: 20px;
+            --wt-glass-bg: rgba(255, 255, 255, 0.68);
+            --wt-glass-blur: blur(20px) saturate(150%);
+            --wt-glass-border: rgba(0, 0, 0, 0.11);
+            --wt-glass-border-focus: rgba(0, 0, 0, 0.22);
+            --wt-glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+            --wt-glass-shadow:
+              0 2px 6px rgba(0, 0, 0, 0.04),
+              0 12px 32px -8px rgba(0, 0, 0, 0.1);
+            --dsw-alias-bg-base: var(--wt-island);
+            --dsw-specific-sidebar-fill: var(--wt-island);
+            /* Monochrome grayscale hierarchy replacing DSH brand blue */
+            --dsw-alias-state-business-primary: #18181b;
+            --dsw-alias-state-business-tertiary: #ededf0;
+            --dsw-alias-brand-primary-new-colorprimary-new-color: #18181b;
+            --dsw-alias-button-info-fill: #18181b;
+            --dsw-alias-button-info-hover: #333338;
+            --dsw-specific-bubble: #f2f2f4;
+            --dsw-specific-bubble-highlight: #e7e7eb;
+            --dsw-specific-sidebar-nav-item-active-accent: #ededf0;
+            --dsw-specific-sidebar-right-flash: #52525b;
+            --dsw-alias-label-deep-diving: #52525b;
+            --dsw-alias-label-deep-diving-shimmer: #a1a1aa;
+            --dsw-alias-label-primary-bluish: #3f3f46;
+            --dsw-alias-link: #27272a;
+            --dsw-alias-toast-action: #d4d4d8;
+            --dsw-alias-trajectory-accent: #52525b;
+            --dsw-alias-bg-document-selection: rgba(24, 24, 27, 0.16);
+            background-color: var(--wt-canvas) !important;
           }
-          [data-workthink-starters] button {
-            min-height: 34px; padding: 5px 14px; border-radius: 20px; cursor: pointer;
-            color: var(--dsw-alias-label-secondary); background: transparent;
-            border: 1px solid var(--dsw-alias-border-l2); font: inherit; font-size: 13px;
+
+          body[data-workthink-shell][data-ds-dark-theme] {
+            --wt-canvas: #0c0c0d;
+            --wt-island: #161618;
+            --wt-border: rgba(255, 255, 255, 0.085);
+            --wt-divider: rgba(255, 255, 255, 0.065);
+            --wt-island-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
+            --wt-glass-bg: rgba(28, 28, 31, 0.64);
+            --wt-glass-blur: blur(22px) saturate(150%);
+            --wt-glass-border: rgba(255, 255, 255, 0.13);
+            --wt-glass-border-focus: rgba(255, 255, 255, 0.24);
+            --wt-glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+            --wt-glass-shadow:
+              0 2px 8px rgba(0, 0, 0, 0.35),
+              0 14px 36px -8px rgba(0, 0, 0, 0.58);
+            --dsw-alias-bg-base: var(--wt-island);
+            --dsw-specific-sidebar-fill: var(--wt-island);
+            /* Monochrome grayscale hierarchy replacing DSH brand blue (dark) */
+            --dsw-alias-state-business-primary: #e4e4e7;
+            --dsw-alias-state-business-tertiary: #2a2a2e;
+            --dsw-alias-brand-primary-new-colorprimary-new-color: #e4e4e7;
+            --dsw-alias-button-info-fill: #f4f4f5;
+            --dsw-alias-button-info-hover: #dcdce0;
+            --dsw-specific-bubble: #26262a;
+            --dsw-specific-bubble-highlight: #323238;
+            --dsw-specific-sidebar-nav-item-active-accent: #2a2a2e;
+            --dsw-specific-sidebar-right-flash: #a1a1aa;
+            --dsw-alias-label-deep-diving: #a1a1aa;
+            --dsw-alias-label-deep-diving-shimmer: #f4f4f5;
+            --dsw-alias-label-primary-bluish: #d4d4d8;
+            --dsw-alias-link: #e4e4e7;
+            --dsw-alias-toast-action: #f4f4f5;
+            --dsw-alias-trajectory-accent: #a1a1aa;
+            --dsw-alias-bg-document-selection: rgba(244, 244, 245, 0.22);
+            background-color: var(--wt-canvas) !important;
           }
-          [data-workthink-starters] button:hover {
-            color: var(--dsw-alias-label-primary); background: color-mix(in srgb, currentColor 5%, transparent);
+
+          /* Invert send/stop icon inside the light porcelain button in dark mode
+             without altering --dsw-alias-label-on-color used by red error badges. */
+          body[data-workthink-shell][data-ds-dark-theme] [data-wt-part~="composer-primary"] {
+            color: #111113;
           }
-          [data-workthink-starters] button:focus-visible {outline: 2px solid currentColor; outline-offset: 2px}
-          @media (max-width: 480px) {
-            [data-workthink-starters] button {min-height: 40px; padding: 6px 10px}
+
+          /* Keep inline markdown links clearly recognizable without blue hue. */
+          body[data-workthink-shell] [data-chat-flow] a[href] {
+            text-decoration: underline;
+            text-decoration-color: color-mix(in srgb, currentColor 34%, transparent);
+            text-underline-offset: 3px;
+          }
+          body[data-workthink-shell] [data-chat-flow] a[href]:hover {
+            text-decoration-color: currentColor;
+          }
+
+          /* ---- 1. Floating Islands Shell ---- */
+          body[data-workthink-shell] [data-wt-part~="frame"] {
+            background: var(--wt-canvas);
+            padding: var(--wt-gap);
+            gap: 0 var(--wt-gap);
+          }
+
+          /* Absorb dead grid gap when the right column or drawer sidebar track is 0px. */
+          body[data-workthink-shell] [data-wt-part~="frame"][data-rightbar-collapsed] [data-wt-part~="center-col"] {
+            margin-right: calc(-1 * var(--wt-gap));
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"][data-sidebar-drawer] [data-wt-part~="center-col"] {
+            margin-left: calc(-1 * var(--wt-gap));
+          }
+
+          /* Left Sidebar: 46px icon rail on outer canvas + separate rounded Session/Workspace Island. */
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-col"] {
+            box-sizing: border-box;
+            background: transparent;
+            border: 0;
+            border-radius: 0;
+            box-shadow: none;
+            overflow: hidden;
+          }
+          body[data-workthink-shell] [data-wt-part~="sidebar-root"] {
+            background: transparent;
+          }
+          body[data-workthink-shell] [data-wt-part~="sidebar-scroll-fade"] {
+            background: linear-gradient(to bottom, transparent, var(--wt-island));
+          }
+
+          /* Desktop expanded split: Col 1 = 46px rail (toggle, sparkle new-chat, panels;
+             bottom: skills/files, more/settings); Col 2 = independent rounded island
+             (Mark + WorkThink wordmark + workspaces/sessions + optional settings notices). */
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) {
+            display: grid;
+            grid-template-columns: var(--wt-rail) minmax(0, 1fr);
+            grid-template-rows: 48px 42px minmax(0, 1fr) auto auto;
+            column-gap: var(--wt-gap);
+            padding: 0;
+            position: relative;
+            isolation: isolate;
+            overflow: hidden;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"])::after {
+            content: '';
+            position: absolute;
+            z-index: -1;
+            inset: 0 0 0 calc(var(--wt-rail) + var(--wt-gap));
+            background: var(--wt-island);
+            border: 1px solid var(--wt-border);
+            border-radius: var(--wt-radius);
+            box-shadow: var(--wt-island-shadow);
+            pointer-events: none;
+          }
+          /* Only flatten stateless wrappers; keep scroll-region (container-type: size) and
+             scroll-area (scrollHandoff viewport ref) as real boxes for drag auto-scroll. */
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) :is(
+            [data-wt-part~="logo-row"],
+            [data-wt-part~="foot-area"],
+            [data-wt-part~="settings-area"],
+            [data-wt-part~="settings-area"] > [data-slot="sidebar.settings"]
+          ) {
+            display: contents;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="scroll-region"] {
+            grid-area: 2 / 1 / 6 / 3;
+            z-index: 1;
+            margin-top: 0;
+            display: flex;
+            flex-direction: column;
+            min-height: 0;
+            position: relative;
+            container-type: size;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="scroll-area"] {
+            display: grid;
+            grid-template-columns: var(--wt-rail) minmax(0, 1fr);
+            grid-template-rows: 42px minmax(0, 1fr);
+            column-gap: var(--wt-gap);
+            align-content: stretch;
+            margin: 0;
+            padding: 0;
+            flex: 1;
+            min-height: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            container-type: normal;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="scroll-area"]::before,
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="scroll-area"]::after {
+            content: none;
+            display: none;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="sidebar-scroll-fade"] {
+            display: none;
+          }
+
+          /* Rail top: collapse toggle + custom sparkle new-chat button */
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="sidebar-toggle"] {
+            grid-area: 1 / 1;
+            place-self: center;
+            width: 36px;
+            height: 36px;
+            border-radius: 10px;
+            margin-top: 4px;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="new-session-row"] {
+            grid-area: 2 / 1;
+            z-index: 2;
+            align-self: center;
+            margin: 2px 0 4px;
+            justify-content: center;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="new-session"] {
+            flex: none;
+            width: 36px;
+            height: 36px;
+            padding: 0;
+            border-radius: 10px;
+            border: 1px solid var(--wt-border);
+            background: var(--wt-island);
+            box-shadow: var(--wt-island-shadow);
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="new-session"]:hover {
+            background: var(--dsw-alias-button-floating-hover);
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="new-session-content"] {
+            width: auto;
+            gap: 0;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) :is(
+            [data-wt-part~="new-session-label"],
+            [data-wt-part~="new-session-shortcut"],
+            [data-wt-part~="panel-title"]
+          ) {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            padding: 0;
+            margin: -1px;
+            clip: rect(0 0 0 0);
+            clip-path: inset(50%);
+            overflow: hidden;
+            white-space: nowrap;
+            border: 0;
+          }
+
+          /* Rail navigation panels (自动化任务 / 应用) inside scroll-area Col 1 */
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="panel-list"] {
+            grid-area: 2 / 1;
+            align-self: start;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 100%;
+            max-height: 100%;
+            overflow-y: auto;
+            scrollbar-width: none;
+            gap: 4px;
+            margin: 4px 0 0;
+            padding: 0 0 132px;
+            box-sizing: border-box;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="panel-list"]::-webkit-scrollbar {
+            display: none;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="panel-entry"] {
+            display: grid;
+            place-items: center;
+            width: 36px;
+            height: 36px;
+            margin: 0;
+            padding: 0;
+            border: 0;
+            border-radius: 10px;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="panel-entry-active"] {
+            background: var(--dsw-alias-interactive-bg-hover);
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="panel-row"] {
+            display: grid !important;
+            place-items: center !important;
+            width: 36px !important;
+            height: 36px !important;
+            min-height: 36px !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            border: 0 !important;
+            border-radius: 10px;
+            gap: 0 !important;
+            color: var(--dsw-alias-label-secondary);
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) :is(
+            [data-wt-part~="panel-row"]:hover,
+            [data-wt-part~="panel-entry-active"] [data-wt-part~="panel-row"],
+            [data-wt-part~="panel-row"][aria-current="page"]
+          ) {
+            color: var(--dsw-alias-label-primary);
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) :is(
+            [data-wt-part~="panel-trailing"],
+            [data-wt-part~="panel-unpin"]
+          ) {
+            display: none;
+          }
+
+          /* Rail bottom managed tools (技能库 / 文件记录 on 3090), matching collapsed rail */
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="footer-actions"] {
+            grid-area: 4 / 1;
+            z-index: 2;
+            align-self: end;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 100%;
+            padding: 0 0 6px;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="footer-actions"]:empty {
+            display: none;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="footer-actions"] > [data-slot="sidebar.footer.action"] > div {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 4px;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="footer-actions"] > [data-slot="sidebar.footer.action"] > div::after {
+            content: '';
+            width: 20px;
+            height: 1px;
+            background: var(--wt-border);
+            margin-top: 2px;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"] [data-workthink-account] {
+            width: 36px;
+            height: 36px;
+            min-height: 36px;
+            padding: 0;
+            justify-content: center;
+            gap: 0;
+            font-size: 0;
+            line-height: 0;
+            border-radius: 10px;
+            color: var(--dsw-alias-label-secondary);
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"] [data-workthink-account]:hover {
+            color: var(--dsw-alias-label-primary);
+            background: var(--dsw-alias-interactive-bg-hover);
+          }
+
+          /* Rail bottom: settings / more trigger isolated from Col 2 noticeRow */
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="settings-notice-row"] {
+            grid-area: 5 / 2;
+            align-self: end;
+            z-index: 3;
+            padding: 0 8px;
+            min-width: 0;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="settings-trigger-row"] {
+            grid-area: 5 / 1;
+            z-index: 2;
+            align-self: end;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 4px;
+            width: 100%;
+            margin: 0;
+            padding-bottom: 8px;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="settings-trigger-row"] [data-wt-part~="settings-trigger"] {
+            width: 36px !important;
+            height: 36px !important;
+            min-width: 36px !important;
+            flex: none !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            border: 0 !important;
+            border-radius: 10px !important;
+            justify-content: center !important;
+            gap: 0 !important;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="settings-trigger-row"] [data-wt-part~="settings-trigger-label"] {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            clip: rect(0 0 0 0);
+            clip-path: inset(50%);
+            overflow: hidden;
+            white-space: nowrap;
+          }
+
+          /* Workspace / Session Island (Col 2): full WorkThink brand mark + cursive wordmark + sessions tree */
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="sidebar-brand"] {
+            grid-area: 1 / 2;
+            height: 48px;
+            padding: 6px 14px 0;
+            align-items: center;
+            justify-content: flex-start;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"]:not([data-wt-part~="sidebar-collapsed"]) [data-wt-part~="region-area"] {
+            grid-area: 1 / 2 / 3 / 3;
+            min-height: 0;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            padding: 0 8px;
+            box-sizing: border-box;
+          }
+
+          /* Desktop collapsed rail sits directly on outer canvas matching expanded rail */
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"][data-wt-part~="sidebar-collapsed"] {
+            padding: 8px 5px 8px;
+            align-items: center;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"]:not([data-sidebar-drawer]) [data-wt-part~="sidebar-root"][data-wt-part~="sidebar-collapsed"] [data-wt-part~="footer-actions"] > [data-slot="sidebar.footer.action"] > div {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 4px;
+            margin-bottom: 4px;
+          }
+
+          /* Narrow / mobile floating drawer. */
+          body[data-workthink-shell] [data-wt-part~="frame"][data-sidebar-drawer] [data-wt-part~="sidebar-col"] {
+            inset: var(--wt-gap) auto var(--wt-gap) var(--wt-gap);
+            background: var(--wt-island);
+            border: 1px solid var(--wt-border);
+            border-radius: var(--wt-radius);
+            box-shadow: 0 12px 36px rgba(0, 0, 0, 0.18);
+            overflow: hidden;
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"][data-sidebar-drawer][data-sidebar-collapsed] [data-wt-part~="sidebar-col"] {
+            transform: translateX(calc(-100% - var(--wt-gap) - 4px));
+          }
+          body[data-workthink-shell] [data-wt-part~="frame"][data-sidebar-drawer] [data-shell-leading] {
+            top: calc(11px + var(--wt-gap));
+            left: calc(12px + var(--wt-gap));
+          }
+          body[data-workthink-shell] [data-sidebar-mask] {
+            backdrop-filter: blur(4px);
+          }
+
+          /* Center Conversation Island. */
+          body[data-workthink-shell] [data-wt-part~="center-col"] {
+            box-sizing: border-box;
+            background: var(--wt-island);
+            border: 1px solid var(--wt-border);
+            border-radius: var(--wt-radius);
+            box-shadow: var(--wt-island-shadow);
+            overflow: hidden;
+            margin-bottom: calc(var(--dsh-sidebar-height, 0px) + min(var(--dsh-sidebar-height, 0px), var(--wt-gap)));
+          }
+          body[data-workthink-shell] [data-wt-part~="main-panel"],
+          body[data-workthink-shell] [data-phase] {
+            background: transparent;
+          }
+          body[data-workthink-shell] [data-wt-part~="conversation-header"] {
+            border-bottom-color: var(--wt-divider);
+          }
+          body[data-workthink-shell] [data-wt-part~="conversation-header-blank"] {
+            border-bottom-color: transparent;
+          }
+          body[data-workthink-shell] [data-conversation-scroll] {
+            margin-right: 0;
+          }
+
+          /* Right Workbench Island (Files / Word Editor / Browser). */
+          body[data-workthink-shell] [data-rightbar-col] {
+            background: transparent;
+          }
+          body[data-workthink-shell] [data-sidebar-right-panel][data-sidebar-right-open]:not([data-sidebar-right-panel="fullscreen"]) {
+            box-sizing: border-box;
+            width: 100% !important;
+            max-width: 100% !important;
+            min-width: 0;
+            background: var(--wt-island);
+            border: 1px solid var(--wt-border);
+            border-radius: var(--wt-radius);
+            box-shadow: var(--wt-island-shadow);
+            overflow: clip;
+          }
+          body[data-workthink-shell] [data-sidebar-right-panel][data-sidebar-right-panel="fullscreen"][data-sidebar-right-open] {
+            position: fixed;
+            inset: var(--wt-gap);
+            width: auto !important;
+            height: auto !important;
+            max-width: none !important;
+            max-height: none !important;
+            background: var(--wt-island);
+            border: 1px solid var(--wt-border);
+            border-radius: var(--wt-radius);
+            overflow: clip;
+            z-index: 78;
+          }
+
+          /* Keep column resize handles centered on the exact 5px island gutters.
+             Upstream .handle uses grid-area: 1/1/2/-1, so left:0 starts at padding-left (+5px);
+             --wt-handle-offset live-compensates when track 3 clamps on tighter viewports. */
+          body[data-workthink-shell] [data-side="sidebar"] {
+            width: 10px;
+            margin-left: calc(-5px + 0.5 * var(--wt-gap));
+          }
+          body[data-workthink-shell] [data-side="rightbar"] {
+            width: 10px;
+            margin-left: calc(-5px + var(--wt-handle-offset, calc(-2.5 * var(--wt-gap))));
+          }
+
+          /* Better Sidebar bottom dock island alignment (without body:has() invalidation). */
+          body[data-workthink-shell] #root [data-dsh-center-col] {
+            margin-bottom: 0;
+          }
+          body[data-workthink-shell] [data-dsh-bottom-panel] {
+            box-sizing: border-box;
+            margin: 0;
+            bottom: var(--wt-gap);
+            background: var(--wt-island);
+            border: 1px solid var(--wt-border);
+            border-radius: var(--wt-radius);
+            box-shadow: var(--wt-island-shadow);
+          }
+
+          /* ---- 2. Floating Frosted Glass Bottom Bar ---- */
+          body[data-workthink-shell] [data-phase="active"] [data-composer-seat],
+          body[data-workthink-shell] [data-content-phase="active"] [data-composer-seat] {
+            background: none !important;
+            padding-bottom: 6px;
+          }
+
+          /* Soft full-width feather only across the narrow strip below the
+             floating glass card so scrolling text dissolves cleanly behind
+             the compact status dock without obscuring the card's frost. */
+          body[data-workthink-shell] [data-phase="active"] [data-composer-seat]::after,
+          body[data-workthink-shell] [data-content-phase="active"] [data-composer-seat]::after {
+            content: '';
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            height: 44px;
+            z-index: 0;
+            pointer-events: none;
+            background: linear-gradient(
+              180deg,
+              transparent 0%,
+              color-mix(in srgb, var(--wt-island) 82%, transparent) 38%,
+              var(--wt-island) 92%
+            );
+            -webkit-backdrop-filter: blur(10px);
+            backdrop-filter: blur(10px);
+            -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 36%);
+            mask-image: linear-gradient(180deg, transparent 0%, #000 36%);
+          }
+
+          body[data-workthink-shell] [data-composer-card],
+          body[data-workthink-shell] [data-composer-card]::after {
+            border-radius: var(--wt-composer-radius);
+          }
+
+          body[data-workthink-shell] [data-composer-card] {
+            position: relative;
+            z-index: 8;
+            isolation: isolate;
+            background: none !important;
+            border: 1px solid var(--wt-glass-border);
+            box-shadow: var(--wt-glass-shadow);
+            transition: border-color 140ms ease, box-shadow 140ms ease;
+          }
+
+          body[data-workthink-shell] [data-composer-card]:focus-within {
+            border-color: var(--wt-glass-border-focus);
+          }
+
+          /* Put backdrop-filter on ::before rather than the card itself so popup
+             menus and slash/mention overlays anchored inside the card keep
+             their own blur cleanly (avoiding an ancestor backdrop root). */
+          body[data-workthink-shell] [data-composer-card]::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            z-index: -1;
+            border-radius: inherit;
+            background: var(--wt-glass-bg);
+            box-shadow: var(--wt-glass-edge);
+            -webkit-backdrop-filter: var(--wt-glass-blur);
+            backdrop-filter: var(--wt-glass-blur);
+            pointer-events: none;
+          }
+
+          /* Keep compact usage/status dock above the bottom feather strip. */
+          body[data-workthink-shell] [data-phase="active"] [data-composer-dock],
+          body[data-workthink-shell] [data-content-phase="active"] [data-composer-dock] {
+            position: relative;
+            z-index: 9;
+          }
+
+          @media (prefers-reduced-transparency: reduce) {
+            body[data-workthink-shell] {
+              --wt-glass-bg: var(--wt-island);
+              --wt-glass-blur: none;
+            }
+          }
+          @media (prefers-reduced-motion: reduce) {
+            body[data-workthink-shell] [data-composer-card] {
+              transition: none;
+            }
           }
         `,
       },

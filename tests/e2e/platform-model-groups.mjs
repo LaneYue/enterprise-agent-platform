@@ -129,7 +129,7 @@ await withLab(async lab=>{
     assert.equal(services[0].state.turns,0)
     await chat.getByText('分析服务 已核实 34。',{exact:true}).nth(1).waitFor()
     await click(chat,'新建会话')
-    await chat.locator('[data-workthink-starters]:visible').first().waitFor()
+    await chat.locator('[data-content-phase="hero"]:not([data-conversation-variant="embedded"]) [data-composer-input]:visible').first().waitFor()
     await chat.getByText('默认服务模型',{exact:true}).first().waitFor()
     await insert(chat,'新会话使用管理员指定的模型')
     await click(chat,'发送消息')
@@ -219,7 +219,7 @@ await withLab(async lab=>{
     // but allow an alternative. Its history must not reach either provider.
     await until(async()=>(await current()).preferred===first,'Original source not restored')
     await click(chat,'新建会话')
-    await chat.locator('[data-workthink-starters]:visible').first().waitFor()
+    await chat.locator('[data-content-phase="hero"]:not([data-conversation-variant="embedded"]) [data-composer-input]:visible').first().waitFor()
     await chat.getByText('默认服务模型',{exact:true}).first().waitFor()
     await insert(chat,'记录当前会话的模拟模型')
     await click(chat,'发送消息')

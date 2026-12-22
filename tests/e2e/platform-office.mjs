@@ -249,8 +249,9 @@ export async function exerciseOffice(a, b, id, other, screenshot) {
     await until(()=>checkSaved(id),'DOCX edits did not reach the personal volume',12000)
     await screenshot(page,native?'word':'word-superdoc')
     if (native) {
-      // The starter only appears before the first turn. Inline edits must keep its draft.
-      await page.getByRole('button',{name:'分析数据',exact:true}).click()
+      // Inline edits must keep any existing composer draft.
+      await page.locator('[data-composer-input]:visible').click()
+      await page.keyboard.insertText('请分析这份表格')
       await rewriteTitle(page,id,screenshot)
       // A permission failure must never suggest switching to another editor.
       assert.deepEqual([...a.traffic.failures],[])
@@ -283,7 +284,10 @@ export async function exerciseOffice(a, b, id, other, screenshot) {
     buffer:Buffer.from('月份,数量\n一月,25\n二月, 75 \n退款,-13\n')}})
   await page.locator('div[title="pilot-a-data.csv"]').getByText(/^CSV /).waitFor()
   if (native) assert.match(await draft.innerText(),/请分析这份表格/)
-  else await page.getByRole('button',{name:'分析数据',exact:true}).click()
+  else {
+    await draft.click()
+    await page.keyboard.insertText('请分析这份表格')
+  }
   await page.getByRole('button',{name:'发送消息',exact:true}).click()
   const finished = page.getByText('汇总已完成，合计为 87。',{exact:true}).first()
   const blocked = page.locator('[data-approval-key]:visible').or(page.getByText('工具测试未完成。',{exact:true}))

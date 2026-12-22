@@ -224,7 +224,7 @@ await withLab(async lab=>{
     console.log('Removed effort was reselected in the original conversation')
 
     await button(page,'新建会话').click()
-    await page.locator('[data-workthink-starters]:visible').first().waitFor()
+    await page.locator('[data-content-phase="hero"]:not([data-conversation-variant="embedded"]) [data-composer-input]:visible').first().waitFor()
     await draft.click()
     await page.keyboard.type('/model',{delay:70})
     await page.getByText('选择本会话使用的模型',{exact:false}).first().click()
