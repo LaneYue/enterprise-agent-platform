@@ -37,6 +37,7 @@ npm run start:office
 | 任务 | 操作 |
 |---|---|
 | 缩放 Word、Excel 和 PPT | 把鼠标指向要核对的内容，按住 Ctrl 向上滚动放大、向下滚动缩小，松开 Ctrl 后照常滚动。右下角实时显示比例，可在 10% 到 300% 之间缩放。用同一菜单可恢复默认或自动缩放。文档边界处或整页已放入视口时，内容可能无法一直停在鼠标下。 |
+| 核对 Word 跨页表格 | 相邻纸张之间有灰色间隔。沿页脚和下一页的表头核对行号，宽表可在右下角选择「适应宽度」。 |
 | 修改 Word | 单击定位，拖选文字，键入、粘贴、设置字号或段落对齐。支持撤销、重做和缩放。 |
 | 直接改写 | 选中文字，在选区旁的输入框写下要求，按回车或点右侧圆形勾选键发送。Shift+Enter 换行，Esc 收起。发送后可点「取消改写」收回本次写入授权。 |
 | 结合对话改写 | 在浮框里按 Ctrl+Enter（Mac 上按 Cmd+Enter），当前聊天草稿会加入「文档选区」引用和已填写的改写要求。要求留空时只带入选区。可补充要求后发送。仅放入草稿不会改文件。 |
@@ -66,7 +67,7 @@ npm run start:office
 |---|---|
 | `npm test` | 安装与配置回归，原生模式开关、请求、权限、文件、重绘和模型异常 |
 | `npm run test:office` | 三种文件、真实原生进程并发、原文保护、选区失效和历史恢复 |
-| `npm run test:office:web` | Chrome 与隔离测试账号，模拟模型，真实工作区和原生编辑器。截图在 `output/workthink-office/` |
+| `npm run test:office:web` | Chrome 与隔离测试账号，模拟模型，真实工作区和原生编辑器。含长表翻页、页间残影、选区和保存检查。截图在 `output/workthink-office/` |
 | `npm run test:e2e` | 默认模式、SuperDoc、只读回退、登录、提问与审批 |
 | `npm run bench:office` | 同时打开 1、3、6 份多页 Word，每份做 6 次修改和绘制，检查保存内容。输出 `output/workthink-office/bench.json` |
 

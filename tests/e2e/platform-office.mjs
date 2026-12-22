@@ -3,7 +3,8 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { fixture, docText, pythonFixture } from './fixtures.mjs'
-import { slides, workbook, xml } from '../office/fixtures.mjs'
+import { slides, workbook, xml, pagedTable } from '../office/fixtures.mjs'
+import { checkPagedTable } from './office.mjs'
 import { docker } from '../../apps/scheduler/src/deployment.mjs'
 import { onlyRuntime } from '../../apps/scheduler/src/idle.mjs'
 import { until } from './platform-lab.mjs'
@@ -11,6 +12,7 @@ import { until } from './platform-lab.mjs'
 const doc = 'pilot-a-sales.docx'
 const sheet = 'pilot-a-totals.xlsx'
 const deck = 'pilot-a-report.pptx'
+const table = 'pilot-a-table.docx'
 const workspace = '/home/workthink/.workthink/workspaces/default-workspace/'
 const run = (id,...args) => docker(['exec',id,...args])
 const native = process.env.WORKTHINK_OFFICE_EDITOR !== 'superdoc'
@@ -24,6 +26,7 @@ export async function prepareOffice(id) {
     "writeFileSync(join(path,'" + doc + "'),Buffer.from('" + Buffer.from(fixture()).toString('base64') + "','base64'))",
     "writeFileSync(join(path,'" + sheet + "'),Buffer.from('" + Buffer.from(book).toString('base64') + "','base64'))",
     "writeFileSync(join(path,'" + deck + "'),Buffer.from('" + Buffer.from(slides()).toString('base64') + "','base64'))",
+    "writeFileSync(join(path,'" + table + "'),Buffer.from('" + pagedTable().toString('base64') + "','base64'))",
   ].join('\n')
   await docker(['exec','-i',id,'/usr/local/bin/node','--input-type=module'],{input})
 }
@@ -211,6 +214,13 @@ export async function exerciseOffice(a, b, id, other, screenshot) {
       await item.click()
     }
     if (native) {
+      await openFile(table)
+      await checkPagedTable(page,table,name=>screenshot(page,name))
+      assert.match(xml(await savedDoc(id,table)),/CHECKED/)
+      await closeOffice(page,id,table)
+      await openFile(table)
+      await page.locator('.wo-paper[data-rendered="true"] .wo-page').nth(30).waitFor()
+      await closeOffice(page,id,table)
       await editWorkbook(page,id,openFile,screenshot)
       await editSlides(page,id,openFile,screenshot)
     }

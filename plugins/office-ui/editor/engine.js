@@ -108,9 +108,11 @@ export class NativeView {
   get dirty() { return this.saved !== this.doc.revision }
 
   state() {
-    const { part, width, height, parts } = this.info
+    const { part, width, height, parts, rectangles } = this.info
+    const pages = this.format === 'docx' ? rectangles?.split(';').map(rect)
+      .filter(r => r && r[2] > 0 && r[3] > 0) : undefined
     return {
-      format: this.format, part, width, height, parts: parts.map(p => p.name),
+      format: this.format, part, width, height, parts: parts.map(p => p.name), pages,
       dirty: this.dirty, sequence: this.sequence, revision: this.doc.revision, frame: this.frame,
       selection: this.highlight, caret: this.caretVisible ? this.caret : undefined,
       object: this.object, cell: this.cell,
@@ -245,10 +247,12 @@ export class NativeView {
     const mutates = op === 'text' || op === 'cut' || (op === 'command' && !moves.has(action.command) && action.command !== 'GoToCell') ||
       (op === 'key' && ['Enter', 'Backspace', 'Delete'].includes(action.key))
     if (mutates) this.saved = -1
+    const previousPages = this.info.rectangles
     if (op !== 'part' && (op !== 'pointer' || action.type === 1)) this.info = await doc.getInfo()
-    if (mutates || start !== doc.revision || this.damage.length || op === 'part') {
+    const repaginated = this.format === 'docx' && previousPages !== this.info.rectangles
+    if (repaginated || mutates || start !== doc.revision || this.damage.length || op === 'part') {
       let band
-      if (op !== 'part' && this.damage.length && this.damage.every(item => item && item[3] > 0)) {
+      if (!repaginated && op !== 'part' && this.damage.length && this.damage.every(item => item && item[3] > 0)) {
         band = [Math.min(...this.damage.map(r => r[1])), Math.max(...this.damage.map(r => r[1] + r[3]))]
       }
       this.changes.push({ frame: ++this.frame, band })
