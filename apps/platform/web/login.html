@@ -10,43 +10,132 @@
   <script src="/platform/ui.js" defer></script>
 </head>
 <body>
-  <canvas id="antigravity" aria-hidden="true"></canvas>
-  <main>
-    <header class="brand" aria-label="WorkThink">
-      <div class="brand-row">
-        <img class="brand-logo" src="/platform/logo.png" width="40" height="40" alt="" aria-hidden="true">
-        <div class="wordmark">WorkThink</div>
+  <div class="swiss-grid">
+    <!-- Row 1: Architectural hairline top bar -->
+    <header class="bar-row" aria-label="WorkThink">
+      <div class="bar-left">
+        <a class="brand" href="/login">
+          <svg class="brand-mark" viewBox="0 0 192 192" width="24" height="24" fill="none" aria-hidden="true">
+            <path d="M80.3 51.1C86.7 43.8 104 24.2 114 36.1C118.9 41.8 118.3 49.9 120.5 56.5C123.5 54.4 126.5 52.5 129.9 51.1C152.5 42.3 153.6 63 156.7 78C167 78 179.4 81 182.7 92.2C184 96.5 185.1 115.3 179 116.2C173.4 116.9 176.8 105.6 171.9 100.8C166 95.1 157.1 97.7 150.1 98.2C149.8 94.5 149.6 90.8 148.6 87.3C145.6 76.4 134.7 73.5 124.6 76.1C120.2 77.2 116.2 79.5 112 80.7C111.7 77.5 111.5 74.1 110.9 70.8C106.3 45.5 84.1 73.5 75.6 78.9C74.4 73.3 75.6 53.6 72.7 50.7C69.5 47.6 64.1 52.4 61.6 54.5C57 58.3 52.9 62.8 49 67.3C45.2 71.8 41.9 76.9 37.1 80.2C36.3 75 35.1 66.5 36.3 61.4C37.8 54.4 51.4 38.5 56.7 33.2C60.3 29.7 68.6 21.3 74.1 23.5C82.4 26.8 80.5 44.2 80.3 51.1Z" fill="#83ca41"/>
+            <path d="M71.7 169.2C43.5 169.2 4.3 148.8 8.3 115.6C10.7 95.2 27.7 81.6 47.9 83.3C53.1 83.7 58.7 85 62.9 88.2C71.4 94.7 68.9 109.7 59.2 113.9C50.2 117.8 46.8 108 39.7 110.8C36.9 111.9 34.9 114.4 34.2 117.3C31 129.3 43.7 138.1 52.8 142.5C79.7 155.6 113.1 153.8 140 141.9C150.5 137.3 159.7 130.9 167.7 122.7C169.6 120.7 173.4 114.7 176.9 116.7C179.9 118.6 175.6 123 174.3 124.7C169.1 131.6 162.8 137.8 156.1 143.2C132.9 161.8 101 169.2 71.7 169.2Z" fill="#ff8621"/>
+          </svg>
+          <svg class="brand-wordmark" viewBox="0 0 122 28" width="102" height="23" fill="none" aria-label="WorkThink">
+            <g transform="translate(3.2,0) skewX(-7.5)">
+              <g stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M1.8 6.8 L4.6 19.3 C5.0 21.0 6.5 21.0 7.1 19.3 L9.9 10.8 C10.3 9.7 11.3 9.7 11.7 10.8 L14.4 19.3 C15.0 21.0 16.4 21.0 17.0 19.2 L20.5 6.5"/>
+                <ellipse cx="27.9" cy="15.9" rx="4.9" ry="5.3"/>
+                <path d="M37.4 10.8 V21.1 M37.6 14.7 C38.1 11.8 40.3 10.6 43.1 10.9"/>
+                <path d="M46.8 5.9 V21.1 M54.2 10.8 L47.2 16.0 M49.9 14.2 C51.5 16.5 53.0 19.0 54.7 21.1"/>
+                <path d="M58.8 7.0 Q64.8 5.8 71.0 6.7 M64.7 6.5 V21.1"/>
+                <path d="M74.2 5.9 V21.1 M74.4 14.8 C74.8 11.7 76.8 10.6 79.4 10.6 C82.0 10.6 83.6 12.2 83.6 15.0 V21.1"/>
+                <path d="M88.6 11.0 V21.1"/>
+                <path d="M93.5 10.8 V21.1 M93.7 14.8 C94.1 11.7 96.1 10.6 98.7 10.6 C101.3 10.6 102.9 12.2 102.9 15.0 V21.1"/>
+                <path d="M107.6 5.9 V21.1 M115.0 10.8 L108.0 16.0 M110.7 14.2 C112.3 16.5 113.8 19.0 115.4 21.1"/>
+              </g>
+              <path d="M88.6 5.1 C90.2 5.1 90.9 6.5 90.0 7.7 C89.4 8.5 87.8 8.5 87.3 7.6 C86.6 6.4 87.4 5.1 88.6 5.1 Z" fill="#83ca41" transform="rotate(14 88.6 6.7)"/>
+            </g>
+            <path d="M60.2 25.0 C75.0 23.2 95.5 23.1 113.8 24.8 C95.5 24.4 75.0 24.5 60.2 25.0 Z" fill="#ff8621" opacity="0.92"/>
+          </svg>
+        </a>
+      </div>
+      <div class="bar-right" aria-hidden="true">
+        <span class="reg-mark reg-top"></span>
       </div>
     </header>
-    <section class="entry" aria-labelledby="title">
-      <div class="card">
-        <div class="card-head">
-          <h1 id="title">登录 WorkThink</h1>
-          <p class="hint" id="hint"></p>
+
+    <!-- Row 2: Diptych gallery stage (Full-bleed S1 Gyroid + Claude-inspired light copy) + frameless underline sign-in -->
+    <div class="stage-row">
+      <aside class="gallery-pane" aria-hidden="true">
+        <div class="fractal-bleed" id="fractalStage">
+          <canvas id="fractalCanvas"></canvas>
+          <div class="fractal-scrim"></div>
         </div>
-        <form id="auth" method="post" action="/platform/login">
-          <label><span>账号</span><input id="username" name="username" placeholder="请输入工作账号" autocomplete="username"
-            autocapitalize="off" spellcheck="false" required></label>
-          <label><span id="passwordLabel">密码</span><input type="password" id="password" name="password"
-            placeholder="请输入密码" autocomplete="current-password" required></label>
-          <label hidden id="activationLabel"><span>个人启用码</span><input type="password" id="activationCode"
-            placeholder="粘贴管理员发给你的启用码" autocomplete="one-time-code"></label>
-          <label hidden id="newPasswordLabel"><span>新密码</span><input type="password" id="newPassword"
-            placeholder="8 至 256 个字符" autocomplete="new-password"></label>
-          <label hidden id="confirmLabel"><span>确认密码</span><input type="password" id="confirm" placeholder="请再次输入密码"
-            autocomplete="new-password"></label>
-          <p id="error" role="alert"></p>
-          <button id="submit" type="submit">登录</button>
-        </form>
-        <div id="loading" hidden>
-          <div class="track" aria-hidden="true"></div>
-          <p role="status" id="progress">正在连接个人工作区…</p>
-          <button id="retry" type="button" hidden>重新进入</button>
-          <button id="logout" type="button" class="secondary">退出登录</button>
+
+        <div class="gallery-copy">
+          <div class="gallery-headline">深思笃行</div>
+          <p class="gallery-sub">助您把想法化为成果的思考伙伴</p>
         </div>
-        <a id="existing" href="/login" hidden>已有账号，返回登录</a>
+      </aside>
+
+      <main class="auth-pane">
+        <section class="auth-inner" aria-labelledby="title">
+          <div class="auth-head">
+            <h1 id="title">登录 WorkThink</h1>
+            <p class="hint" id="hint"></p>
+          </div>
+
+          <form id="auth" method="post" action="/platform/login">
+            <div class="fields">
+              <label class="field" id="usernameLabel">
+                <span class="field-caption">账号</span>
+                <input id="username" name="username" placeholder="工作账号" autocomplete="username" autocapitalize="off" spellcheck="false" required>
+              </label>
+
+              <label class="field" id="passwordField">
+                <span class="field-head">
+                  <span class="field-caption" id="passwordLabel">密码</span>
+                  <button type="button" class="toggle-pw" id="togglePw" aria-label="显示密码">显示</button>
+                </span>
+                <input type="password" id="password" name="password" placeholder="请输入密码" autocomplete="current-password" required>
+              </label>
+
+              <label class="field" hidden id="activationLabel">
+                <span class="field-caption">个人启用码</span>
+                <input type="password" id="activationCode" placeholder="输入管理员提供的启用码" autocomplete="one-time-code">
+              </label>
+
+              <label class="field" hidden id="newPasswordLabel">
+                <span class="field-caption">新密码</span>
+                <input type="password" id="newPassword" placeholder="8 至 256 个字符" autocomplete="new-password">
+              </label>
+
+              <label class="field" hidden id="confirmLabel">
+                <span class="field-caption">确认密码</span>
+                <input type="password" id="confirm" placeholder="再次输入密码" autocomplete="new-password">
+              </label>
+            </div>
+
+            <p id="error" role="alert"></p>
+
+            <button id="submit" class="pill-submit" type="submit">
+              <span class="submit-text" id="submitText">进入工作区</span>
+              <span class="submit-badge" aria-hidden="true">
+                <svg class="submit-arrow" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3.25 8h9.5m-4-4L12.75 8l-4 4"/>
+                </svg>
+                <span class="submit-spinner"></span>
+              </span>
+            </button>
+          </form>
+
+          <div id="loading" hidden>
+            <div class="track" aria-hidden="true"></div>
+            <p role="status" id="progress">正在连接个人工作区…</p>
+            <div class="loading-actions">
+              <button id="retry" class="pill-submit" type="button" hidden>
+                <span class="submit-text">重新进入</span>
+                <span class="submit-badge" aria-hidden="true">
+                  <svg class="submit-arrow" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3.25 8h9.5m-4-4L12.75 8l-4 4"/>
+                  </svg>
+                </span>
+              </button>
+              <button id="logout" class="ghost-btn" type="button">退出登录</button>
+            </div>
+          </div>
+
+          <a id="existing" href="/login" hidden>已有账号，返回登录</a>
+        </section>
+      </main>
+    </div>
+
+    <!-- Row 3: Pure silent architectural framing rule -->
+    <footer class="foot-row" aria-hidden="true">
+      <div class="foot-left"></div>
+      <div class="foot-right">
+        <span class="reg-mark reg-bottom"></span>
       </div>
-    </section>
-  </main>
+    </footer>
+  </div>
 </body>
 </html>
