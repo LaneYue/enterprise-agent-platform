@@ -49,6 +49,7 @@ const icons = {
   italic: 'M10 4h9M5 20h9M14 4l-4 16',
   underline: 'M6 3v8a6 6 0 1 0 12 0V3M4 21h16',
   more: 'M5 12a1 1 0 1 0 0 .1Zm7 0a1 1 0 1 0 0 .1Zm7 0a1 1 0 1 0 0 .1Z',
+  down: 'm6 9 6 6 6-6',
   saved: 'm4 12 5 5L20 6',
   close: 'm6 6 12 12m0-12L6 18',
   reload: 'M20 4v6h-6m6-1a8.5 8.5 0 1 0 0 6',
@@ -101,7 +102,7 @@ export function createEditor(React, ctx, bindChange) {
       className: primary ? 'wo-primary' : '' }, title)
   }
 
-  function More({ loadVersions, download, reload, disabled }) {
+  function ToolbarMenu({ name, label, disabled, mode, children }) {
     const [open, toggle] = useState(false)
     const root = useRef()
     const trigger = useRef()
@@ -111,12 +112,12 @@ export function createEditor(React, ctx, bindChange) {
       document.addEventListener('pointerdown', close, true)
       return () => document.removeEventListener('pointerdown', close, true)
     }, [open])
-    function item(name, label, run) {
-      return h('button', { type: 'button', onClick: () => {
+    function item(icon, text, run, props) {
+      return h('button', { type: 'button', key: text, ...props, onClick: () => {
         toggle(false)
         trigger.current.focus({ preventScroll: true })
         run()
-      } }, glyph(name), label)
+      } }, glyph(icon), text)
     }
     return h('div', { className: 'wo-more', ref: root,
       onBlur: e => { if (!e.currentTarget.contains(e.relatedTarget)) toggle(false) },
@@ -126,12 +127,20 @@ export function createEditor(React, ctx, bindChange) {
         toggle(false)
         trigger.current.focus({ preventScroll: true })
       } },
-      h('button', { type: 'button', 'aria-label': '更多', title: '更多', 'aria-expanded': open,
-        disabled, ref: trigger, onClick: () => toggle(!open) }, glyph('more')),
-      open && !disabled && h('div', { className: 'wo-options', role: 'group', 'aria-label': '文档操作' },
-        item('history', '历史版本', loadVersions),
-        item('download', '下载草稿', download),
-        item('reload', '重新载入', reload)))
+      h('button', { type: 'button', 'aria-label': name, title: mode ? label : name, 'aria-expanded': open,
+        'data-tracking': mode?.tracking, disabled, ref: trigger, onClick: () => toggle(!open) },
+        mode && name, glyph(mode ? 'down' : 'more')),
+      open && !disabled && h('div', { className: 'wo-options', role: 'group', 'aria-label': label }, children(item)))
+  }
+
+  function RevisionMenu({ mode, change, disabled }) {
+    const { tracking, show } = mode
+    return h(ToolbarMenu, { name: tracking ? '修订模式' : '直接编辑', label: '编辑模式', mode, disabled }, item => [
+      item('saved', '直接编辑', () => change(false, show), { 'aria-pressed': !tracking }),
+      item('saved', '修订模式', () => change(true, !tracking || show), { 'aria-pressed': tracking }),
+      item('saved', '显示修订标记', () => change(tracking, !show), { role: 'switch', 'aria-checked': show }),
+      h('small', { key: 'hint' }, '切换后保留修改，清除选区和撤销记录。'),
+    ])
   }
 
   function Prompt({ review, send, sessionId, title, warn, dismiss, box, sequence }) {
@@ -259,6 +268,8 @@ export function createEditor(React, ctx, bindChange) {
     const [doc, setDoc] = useState()
     const [error, setError] = useState()
     const [saving, setSaving] = useState(false)
+    const [switching, setSwitching] = useState(false)
+    const [noticeHidden, hideNotice] = useState()
     const [history, showHistory] = useState()
     const [zoom, setZoom] = useState(0)
     const [version, restart] = useState(0)
@@ -277,19 +288,23 @@ export function createEditor(React, ctx, bindChange) {
     const focus = () => editor.current?.focus({ preventScroll: true })
     const warn = e => setError(current => current?.status === 410 ? current : e)
     const interrupted = error?.status === 410
-    const locked = Boolean(interrupted || doc?.review || history)
+    const revisions = doc?.revisions
+    const readOnly = revisions?.readOnly
+    const locked = Boolean(interrupted || doc?.review || history || readOnly || switching)
     const disabled = locked || saving
+    const modeDisabled = disabled || count > 0 || doc?.external
     const dirty = doc?.dirty || cellDraft
     const changed = dirty || count > 0
     const ref = doc?.change?.reference
+    const canLocate = Boolean(doc?.change?.rects.length)
     function revealChange() {
       if (!doc?.change || disabled) return
       if (doc.part !== doc.change.part) edit({ op: 'part', part: doc.change.part })
       locate(value => value + 1)
     }
     useEffect(() => {
-      if (ref && !changed && !disabled) return bindChange(ref, { path, sessionId, locate: revealChange })
-    }, [ref, sessionId, path, changed, disabled, doc?.part])
+      if (ref && canLocate && !changed && !disabled) return bindChange(ref, { path, sessionId, locate: revealChange })
+    }, [ref, canLocate, sessionId, path, changed, disabled, doc?.part])
 
     useEffect(() => {
       const connection = connect(sessionId)
@@ -367,6 +382,21 @@ export function createEditor(React, ctx, bindChange) {
       setSaving(true)
       try { await send('save') } finally { setSaving(false) }
     }
+    async function changeRevisions(tracking, show) {
+      if (modeDisabled || (tracking === revisions.tracking && show === revisions.show)) return
+      // Reopening the native view releases its selection and the floating prompt.
+      if (box.current?.value) {
+        box.current.focus({ preventScroll: true })
+        return warn(new Error('请先发送或清空选区中的改写要求，再切换修订设置。'))
+      }
+      setSwitching(true)
+      try {
+        if (await send('revisions', { tracking, show })) {
+          if (tracking) hideNotice(doc.id)
+          setError(null)
+        }
+      } finally { setSwitching(false) }
+    }
     async function download() {
       const file = await send('download')
       if (!file) return
@@ -386,13 +416,14 @@ export function createEditor(React, ctx, bindChange) {
       try {
         if (await send(id ? 'restore' : 'reload', { version: id })) {
           showHistory(null)
+          hideNotice(undefined)
           remount(n => n + 1)
         }
       } finally { setSaving(false) }
     }
     const sheet = doc?.format === 'xlsx'
     const word = doc?.format === 'docx'
-    const canUndoRewrite = ref && !dirty
+    const canUndoRewrite = ref && !dirty && !readOnly
     const selection = doc && [doc.id, generation, doc.epoch, doc.sequence].join('/')
     function ask() {
       if (disabled) return
@@ -410,7 +441,7 @@ export function createEditor(React, ctx, bindChange) {
     }
     // A drag or repeated Shift+Arrow can leave intermediate selection
     // responses in flight. Expose only the final, actionable selection.
-    const showPrompt = doc?.review || (!sheet && doc?.selection.length && !count && dismissed !== selection && !disabled)
+    const showPrompt = !readOnly && (doc?.review || (!sheet && doc?.selection.length && !count && dismissed !== selection && !disabled))
     const prompt = showPrompt ? h(Prompt, {
       key: selection, review: doc.review, send, sessionId, title, warn, box, sequence: doc.sequence,
       dismiss() { hidePrompt(selection); focus() },
@@ -433,13 +464,13 @@ export function createEditor(React, ctx, bindChange) {
       } },
       error && h('div', { className: 'wo-error', role: 'alert' },
         h('span', null, error.message),
-        doc && error.status === 409 && action('重新载入', () => reload()),
+        doc && error.status === 409 && action('重新载入', () => reload(), switching),
         !opened.current && [413, 500].includes(error.status) && fallback && action('用 SuperDoc 打开', fallback),
         (!doc || error.status === 410) ? action('重新打开', () => restart(n => n + 1))
           : icon('close', '关闭提示', () => setError(null))),
       !error && doc?.external && h('div', { className: 'wo-error', role: 'alert' },
         h('span', null, changed ? '原文件已经变化。重新载入会将当前内容保留为历史草稿。' : '原文件已经变化，可载入最新内容。'),
-        action('载入最新内容', () => reload(), saving)),
+        action('载入最新内容', () => reload(), saving || switching)),
       !error && doc?.recovery && !doc.external && !locked && h('div', { className: 'wo-row wo-recovery', role: 'status' },
         h('span', { className: 'wo-space' }, '历史版本中有一份未保存的草稿。'),
         action('恢复为草稿', () => reload(doc.recovery), saving)),
@@ -447,6 +478,12 @@ export function createEditor(React, ctx, bindChange) {
         h('span', { className: 'wo-space' }, doc.message), icon('close', '关闭提示', () => send('acknowledge'))),
       loading && h('div', { className: 'wo-loading', role: 'status' }, '正在打开 ' + title + '…'),
       doc && !interrupted && h(React.Fragment, null,
+        readOnly ? h('div', { className: 'wo-recovery', role: 'status' }, readOnly) :
+          revisions?.sourceTracking && !revisions.tracking && noticeHidden !== doc.id &&
+          h('div', { className: 'wo-row wo-recovery', role: 'status' },
+            h('span', { className: 'wo-space' }, '原文档已开启修订，当前为直接编辑。'),
+            action('继续修订', () => changeRevisions(true, true), modeDisabled),
+            icon('close', '关闭修订提示', () => hideNotice(doc.id))),
         h('div', { className: 'wo-row wo-tools', role: 'group', 'aria-label': '编辑工具' },
           canUndoRewrite && h('button', { className: 'wo-revert', type: 'button', disabled: disabled || changed || doc.external,
             onClick: undoChange }, glyph('undo'), '撤销改写'),
@@ -460,10 +497,16 @@ export function createEditor(React, ctx, bindChange) {
             sheet && action('AI 编辑', ask, disabled || !doc.cell),
             doc.format === 'pptx' && action('复制本页', () => format('DuplicatePage'), disabled)),
           h('span', { className: 'wo-space' }),
-          dirty && !saving ? action('保存', save, disabled, true) :
+          word && revisions && !readOnly && h(RevisionMenu, { mode: revisions, change: changeRevisions, disabled: modeDisabled }),
+          readOnly ? h('span', { className: 'wo-sub', role: 'status' }, '只读') :
+          dirty && !saving && !switching ? action('保存', save, disabled, true) :
             h('span', { className: 'wo-row wo-sub', role: 'status' },
-              !saving && glyph('saved'), saving ? '处理中…' : '已保存'),
-          h(More, { loadVersions, download, reload: () => reload(), disabled })),
+              !saving && !switching && glyph('saved'), saving || switching ? '处理中…' : '已保存'),
+          h(ToolbarMenu, { name: '更多', label: '文档操作', disabled: readOnly ? saving : disabled }, item => [
+            !readOnly && item('history', '历史版本', loadVersions),
+            item('download', readOnly ? '下载原件' : '下载草稿', download),
+            item('reload', '重新载入', () => reload()),
+          ])),
         sheet && !locked && h(SheetBar, { doc, edit, cellInput, focus, save, onDraft: changeCellDraft }),
         panel,
         h(Surface, { key: generation, doc, client: client.current, zoom, setZoom, locked, editor, edit, save, ask, warn, cellInput,

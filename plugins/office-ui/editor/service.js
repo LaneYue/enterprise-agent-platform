@@ -186,6 +186,7 @@ export class EditorService {
         const previous = await file.save(snapshot.bytes, authorize, grant.checkPlatform)
         check(previous, 409, '文件内容未改变。')
         view.saved = snapshot.revision
+        if (view.revisions) view.revisions.sourceTracking = view.revisions.tracking
         record.change = { reference, part: view.info.part, rects, version: draft ?? previous }
         record.external = false
         delete record.recovery
@@ -196,7 +197,7 @@ export class EditorService {
           // Reconstruct from the pre-edit bytes. An engine-level Undo need
           // not cover a multi-run replacement, especially in Impress.
           await view.close()
-          record.view = await this.create(this.ctx.officeKit, file, backup.bytes, this.stopped.signal)
+          record.view = await this.create(this.ctx.officeKit, file, backup.bytes, this.stopped.signal, view.revisions)
           if (backup.dirty) record.view.saved = -1
           record.epoch = (record.epoch ?? 0) + 1
         }
@@ -218,7 +219,7 @@ export class EditorService {
       await this.exclusive(file, async () => {
         await file.verify()
         const bytes = await file.version(change.version)
-        const next = await this.create(this.ctx.officeKit, file, bytes, this.stopped.signal)
+        const next = await this.create(this.ctx.officeKit, file, bytes, this.stopped.signal, view.revisions)
         try {
           if (file.format !== 'docx' && change.part) await next.edit({ op: 'part', part: change.part })
           await file.save(bytes, authorize, checkPlatform)
@@ -241,6 +242,11 @@ export class EditorService {
 
   async operate(record, data, authorize, checkPlatform) {
     const { view, file } = record
+    const readOnly = view.revisions?.readOnly
+    if (readOnly) {
+      check(['status', 'render', 'download', 'history', 'reload', 'acknowledge'].includes(data.action), 403, readOnly)
+      if (data.action === 'download') return { bytes: (await file.verify()).bytes, format: file.format }
+    }
     switch (data.action) {
       case 'status':
         if (record.grant && Date.now() >= record.grant.expires) {
@@ -291,10 +297,12 @@ export class EditorService {
         if (record.review?.reference === data.reference) invalidate(record)
         break
       case 'save': {
+        if (view.revisions && !view.dirty) break
         await this.exclusive(file, async () => {
           const snapshot = await view.snapshot()
           await file.save(snapshot.bytes, authorize, checkPlatform)
           view.saved = snapshot.revision
+          if (view.revisions) view.revisions.sourceTracking = view.revisions.tracking
           delete record.recovery
           record.external = false
         })
@@ -302,18 +310,39 @@ export class EditorService {
       }
       case 'download': return { bytes: (await view.snapshot()).bytes, format: file.format }
       case 'history': return { versions: await file.history() }
+      case 'revisions':
       case 'restore':
       case 'reload': {
+        const switching = data.action === 'revisions'
+        const { tracking, show } = data
+        if (switching) {
+          check(file.format === 'docx' && view.revisions && typeof tracking === 'boolean' && typeof show === 'boolean')
+          check(!record.review, 409, '请先完成或取消选区改写。')
+          if (tracking === view.revisions.tracking && show === view.revisions.show) break
+          if (checkPlatform) permitted(await checkPlatform())
+        }
         // Open the new document before releasing the old one. A bad version,
         // failed import or failed backup must leave unsaved input usable.
         check(this.records.size + this.replacing < 8, 429, busy)
         this.replacing++
         try {
-          const { bytes, digest, version } = data.action === 'reload' ? await file.read() :
-            { bytes: await file.version(data.version), digest: file.digest, version: file.signature }
-          const next = await this.create(this.ctx.officeKit, file, bytes, this.stopped.signal)
+          // Writer reads tracking and display settings at open time. Switch on
+          // a working copy without writing the original or clearing a draft.
+          const source = switching ? (view.dirty ? await view.snapshot() : await file.verify()) :
+            data.action === 'reload' ? await file.read() : { bytes: await file.version(data.version) }
+          const mode = switching ? { tracking, show } : undefined
+          const next = await this.create(this.ctx.officeKit, file, source.bytes, this.stopped.signal, mode)
           try {
-            if (view.dirty) await this.backup(record)
+            if (data.action !== 'reload') check(!next.revisions?.readOnly, 403, next.revisions?.readOnly)
+            if (switching) {
+              await next.snapshot()
+              next.revisions.sourceTracking = view.revisions.sourceTracking
+              if (view.dirty) {
+                next.saved = -1
+                if (view.checkpoint) next.checkpoint = { id: view.checkpoint.id, frame: -1 }
+              }
+              if (checkPlatform) permitted(await checkPlatform())
+            } else if (view.dirty) await this.backup(record)
             authorize()
           } catch (error) {
             await next.close()
@@ -322,12 +351,21 @@ export class EditorService {
           if (data.action === 'restore') next.saved = -1
           invalidate(record)
           record.view = next
-          delete record.change
-          delete record.message
-          delete record.recovery
-          file.digest = digest
-          file.signature = version
-          if (data.action === 'reload') record.external = false
+          if (switching) {
+            record.epoch = (record.epoch ?? 0) + 1
+            // Showing deletions can reflow the page. Only the undo version
+            // remains valid when the old highlight no longer has a location.
+            if (record.change && show !== view.revisions.show) record.change.rects = []
+          } else {
+            delete record.change
+            delete record.message
+            delete record.recovery
+          }
+          if (data.action === 'reload') {
+            file.digest = source.digest
+            file.signature = source.version
+            record.external = false
+          }
           await view.close()
         } finally {
           this.replacing--
