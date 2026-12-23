@@ -135,6 +135,8 @@ test('malformed configs, credentials, reserved proxy hosts, CIDR and :port bypas
     JSON.stringify({ url: 'http://10.200.0.10:8080', noProxy: ['10.200.1.20:8081'] }),
     JSON.stringify({ url: 'http://10.200.0.10:8080', noProxy: ['api.corp.local:443'] }),
     JSON.stringify({ url: 'http://10.200.0.10:8080', noProxy: ['[fd00::1]:8080'] }),
+    JSON.stringify({ url: 'http://10.200.0.10:8080', noProxy: ['fe80::1%eth0'] }),
+    JSON.stringify({ url: 'http://10.200.0.10:8080', noProxy: [`[fe80::1%25${secretMarker}]`] }),
     JSON.stringify({ url: 'http://10.200.0.10:8080', noProxy: ['.10.200.1.20'] }),
   ]
   for (const payload of invalidPayloads) {
@@ -215,6 +217,20 @@ test('generated proxy env emits dual-form IPv6, handles dual-stack bridges and r
       assert.equal(route.proxy, 'http://10.200.0.10:8080')
     }
   })
+})
+
+test('DSH bypasses a hostname and its subdomains only at label boundaries', async t => {
+  for (const entry of ['api.corp.test', '.api.corp.test', '*.api.corp.test']) {
+    const config = parseWorkspaceProxy(JSON.stringify({ url: 'http://proxy.test', noProxy: [entry] }))
+    await withInstalledProxy(t, workspaceProxyEnv(config), () => {
+      for (const host of ['api.corp.test', 'sub.api.corp.test', 'a.b.api.corp.test']) {
+        assert.equal(proxyRouteFor(new URL('https://' + host)).proxied, false, entry + ' → ' + host)
+      }
+      for (const host of ['corp.test', 'other.corp.test', 'notapi.corp.test', 'api.corp.test.example']) {
+        assert.equal(proxyRouteFor(new URL('https://' + host)).proxied, true, entry + ' → ' + host)
+      }
+    })
+  }
 })
 
 test('scheme-specific http-only and https-only configs behave as documented under dsh-http-proxy', async t => {

@@ -17,6 +17,7 @@ const controlOrSpace = /[\x00-\x20\x7f]/
 const failure = message => Object.assign(new Error(message), { code: 'network_config', publicMessage: message })
 
 function canonicalIPv6(raw) {
+  if (raw.includes('%')) throw failure('不支持带区域标识的 IPv6 地址（如 fe80::1%eth0）。')
   return new URL('http://[' + raw + ']').hostname.slice(1, -1)
 }
 
