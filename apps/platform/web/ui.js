@@ -461,19 +461,15 @@ function enter({ destination, ticket }) {
   form.submit()
 }
 
-function showLoadingCard() {
+async function connect(initialEnsure) {
+  if (loading) return
+  loading = true
   setCardMode(false, true)
   el('auth').hidden = el('existing').hidden = el('retry').hidden = true
   el('loading').hidden = document.querySelector('.track').hidden = false
   el('title').textContent = '正在进入工作区'
   el('hint').textContent = el('username').value
   el('progress').textContent = '正在连接个人工作区…'
-}
-
-async function connect(initialEnsure) {
-  if (loading) return
-  loading = true
-  showLoadingCard()
   try {
     let status = await (initialEnsure ?? api('workspace/ensure', {}))
     let started
@@ -559,21 +555,16 @@ el('auth').addEventListener('submit', async event => {
     ensurePromise.catch(() => {})
     const colors = matchMedia('(prefers-color-scheme: dark)').matches ? SILVER_DARK : SILVER_LIGHT
     const sweepWork = new Promise(resolve => setTimeout(resolve, 260))
-    const swept = window.WorkThinkGlass?.runOpticalSweep?.(el('submit'), {
-      from: 'center',
-      colors,
-      work: sweepWork,
-      change: () => {
-        showLoadingCard()
-      },
-    })
-    if (swept) {
+    // Only connect updates the card, even if the transition resumes after the timeout.
+    await new Promise(resolve => {
+      const swept = window.WorkThinkGlass?.runOpticalSweep?.(el('submit'), {
+        from: 'center', colors, work: sweepWork, change: () => resolve(),
+      })
+      if (!swept) return resolve()
       setSubmitState('success', '已就绪', true)
-      await new Promise(resolve => setTimeout(resolve, 760))
-      await connect(ensurePromise)
-    } else {
-      await connect(ensurePromise)
-    }
+      setTimeout(resolve, 760)
+    })
+    await connect(ensurePromise)
   } catch (error) {
     el('error').textContent = error.message
     el('submit').disabled = false

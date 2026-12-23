@@ -1,6 +1,30 @@
 /* WorkThink 3090 WebGL2 Liquid Glass & Optical Distortion Wave (strict-CSP, zero React)
- * Includes MIT-licensed Liquid Glass UI (https://github.com/bilalgursen/liquid-glass)
- * and Distortion Waves (https://github.com/Jakubantalik/Libraries.dev, Copyright (c) 2026 Jakub Antalik). */
+ * Liquid Glass UI https://github.com/bilalgursen/liquid-glass
+ * Distortion Waves https://github.com/Jakubantalik/Libraries.dev
+ *
+ * MIT License
+ *
+ * Copyright (c) 2026 Bilal Abdullah Gürşen
+ * Copyright (c) 2026 Jakub Antalik
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
 (()=>{function At(t,e,{omega:a,zeta:i},r){let s=t.x-e;if(i>.9995){let c=t.v+a*s,h=Math.exp(-a*r);t.x=e+(s+c*r)*h,t.v=(t.v-a*c*r)*h}else{let c=a*Math.sqrt(1-i*i),h=(t.v+i*a*s)/c,w=Math.exp(-i*a*r),m=Math.cos(c*r),v=Math.sin(c*r),S=(s*m+h*v)*w;t.x=e+S,t.v=w*c*(h*m-s*v)-i*a*S}let d=Math.max(1,Math.abs(e)),l=Math.abs(t.x-e)<5e-4*d&&Math.abs(t.v)<.005*d;return l&&(t.x=e,t.v=0),!l}var Mn={amount:3.55,stack:3,select:.45,selectReach:1.6,selectSpread:1.2,selectLeave:.5,reach:1.65,spread:3,hold:.2,riseSpeed:60,fadeSpeed:5.5,spreadSpeed:5,cover:.9,coverUntil:.1,coverFadeSpeed:10,halo:.35},ge={line:1,band:.7,depth:.58,fall:1,soft:1,gain:1.8,dim:.65,under:.08,underFull:.24,reach:.55,reachMin:24,reachMax:96,near:.25,mid:.35,far:.4,bounce:.6,tint:1,fade:600},oa={...Mn,reach:.7,spread:.7,riseSpeed:24,coverUntil:.5},Gr={hold:.05,riseSpeed:90,fadeSpeed:11,spreadSpeed:10},_a={...Mn,stack:3.5,hold:.5},Yo={...oa,stack:_a.stack,hold:_a.hold},ct={on:!0,strength:.3,strengthDark:.16,press:1,size:.9,sizeMin:36,sizeMax:180,rise:.24,riseBounce:.2,fade:.42},Vt={press:{omega:16,zeta:.6},hoverX:{omega:17,zeta:.42},hoverY:{omega:12,zeta:.34},dropletOut:{omega:5,zeta:.72},dropletIn:{omega:13,zeta:.7},budBody:{omega:9,zeta:.6},budOut:{omega:10.8,zeta:.75},budIn:{omega:31.46,zeta:1},slide:{omega:14,zeta:.75},drag:{omega:40,zeta:.999}},Ce={on:!0,smallUntil:72,smallReach:4,smallReachPerPx:.15,reach:3,reachPerPx:.04,reachMax:10,resistance:.55,follow:.18,followPerPx:5e-4,release:.5,releaseBounce:.42,stretch:.5,stretchPerSpeed:7e-5,stretchPerDrift:5e-5,smallStretchMax:.2,stretchMax:.12,driftIn:12,driftOut:10},Bt={on:!0,reach:1.2,reachMin:2,reachMax:6,light:.07,lightFade:1};function ia(t){return Bt.on?Math.min(Math.max(Bt.reach*t,Bt.reachMin),Math.max(Bt.reachMin,Bt.reachMax)):0}var ra=new WeakSet;function za(t,e,a=.55){return e>0?Math.sign(t)*e*(1-1/(Math.abs(t)*a/e+1)):0}var yt=(t,e,a)=>t+(e-t)*a,F=(t,e=0,a=1)=>Math.max(e,Math.min(a,t)),It=(t,e,a)=>{let i=F((a-t)/(e-t));return i*i*(3-2*i)},Yt=(t,e,a)=>[yt(t[0],e[0],a),yt(t[1],e[1],a),yt(t[2],e[2],a)];var _r=t=>!!t&&t!=="transparent"&&!/rgba\(.*,\s*0\)$/.test(t)&&!/\/\s*0\)$/.test(t);function Kt(t){for(let e=t;e;e=e.parentElement){let a=getComputedStyle(e).backgroundColor;if(_r(a))return a}return getComputedStyle(document.documentElement).colorScheme.includes("dark")?"black":"white"}var Sn=120,Ua=["uDrops[0]","uDrops[1]","uDrops[2]","uDrops[3]"],zr=`#version 300 es
 in vec2 a;
 void main() { gl_Position = vec4(a, 0.0, 1.0); }
