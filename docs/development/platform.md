@@ -201,6 +201,22 @@ npm run platform -- invite trial-01
 
 如果后台出现网络容量提示，可先补充网段，再从原工作区重试。无需清理其他项目的网络或修改 Docker 全局设置。主机负载过高后，同时核对员工入口、`npm run platform -- status` 的调度器状态和管理端可用性。若调度器已退出，确认没有维护操作后在相同版本及部署下执行 `npm run platform -- up --no-build`，随后复核工作区、模型和历史下载。
 
+### 个人容器出站代理
+
+默认个人容器不配置出站代理，沿用宿主机直连网络。若宿主机处于受限出口环境、需要让员工容器的 `web_fetch`、Python 或命令行工具经企业 HTTP(S) 代理访问外部网站，可在 `.local/platform/<stack>/workspace-proxy.json` 放置宿主级配置（仅宿主维护，不接受网页输入，也不随加密备份跨机迁移）：
+
+```json
+{
+  "url": "http://10.200.0.10:8080",
+  "noProxy": ["10.200.1.20", "10.200.1.21", ".corp.internal"]
+}
+```
+
+- 也可分别设置 `http` 与 `https`（不能与 `url` 同时使用）；仅支持无用户名密码的 `http://` 或 `https://` 地址，拒绝 SOCKS、本机回环地址与嵌入式凭据。若仅设 `http`，DSH 的 HTTPS 请求仍会按其代理策略回退到该代理，建议直接使用 `url` 保持 DSH 与子进程一致。
+- 调度器会自动把 `localhost`、`127.0.0.1`、`::1`、`[::1]`、`host.docker.internal`、`gateway.docker.internal`、平台网关主机名（`<project>-gateway-1`）、宿主模型网桥 IP、个人工作区网桥 IP 及内网入口 IP 并入 `NO_PROXY` / `no_proxy`，保障模型中继与内部归档接口直连。
+- **`noProxy` 禁止使用 CIDR 网段（如 `192.168.0.0/16`）和 `*`。** DSH 内置的 `@deepseek-ai/dsh-http-proxy` 不匹配 CIDR，必须逐项列出个人需要直连的内网 MCP 精确 IP、主机名或域名后缀（如 `.corp.local`）。若代理服务器本身未限制内网转发，请评估内网 ACL 风险并在正式生产环境中优先改用受控出口网关。
+- 调度器启动、执行 `npm run platform -- check-upgrade` 与新建容器时均会校验该文件，格式错误会以 `network_config` 拒绝。配置修改或移走后，新建容器立即生效；已创建过的旧容器须在空闲窗口执行 `npm run platform -- check-upgrade` 与 `npm run platform -- upgrade`（或停服后按升级流程重建）以刷新环境变量，旧容器在重建前仍保持兼容运行。
+
 ## 登录与恢复
 
 - 如果 Docker 巡检暂时失败，平台撤下路由并保留运行名额。后续巡检核对原容器、启动时间、卷和私网后恢复路由。停用账号后即使马上恢复，也会先完成原进程的停止。
@@ -289,7 +305,7 @@ npm run platform -- status
 | `account_check` | 内部普通员工或会话检查失败。核对个人卷、部署密钥和 DSH 版本，避免重新初始化旧数据 |
 | `image_missing` | 本机缺少个人镜像，运行 `npm run platform -- build` 后重试进入工作区 |
 | `image_changed` | 容器 ID 与登记记录不符，且镜像与当前版本也不符。先核对部署版本和备份，再在维护窗口处理 |
-| `network_config`、`network_capacity` | 核对[专用网段](#个人网络容量)的地址和空闲容量，修复后重试 |
+| `network_config`、`network_capacity` | 核对[专用网段](#个人网络容量)与[出站代理](#个人容器出站代理)配置及空闲容量，修复后重试 |
 | `startup_timeout`、`docker_failed` | 核对 Docker 资源、私网和启动日志，再从入口选择重试 |
 
 ## 验收与尚未覆盖的范围

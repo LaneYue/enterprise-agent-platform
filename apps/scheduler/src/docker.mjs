@@ -5,6 +5,7 @@ import { internalPassword, internalUsername } from '../../platform/src/internal-
 import { availableModels } from '../../platform/src/model-grants.mjs'
 import { officialAccess, relayPort, workspaceModelAccess } from './model-relay.mjs'
 import { createWorkspaceNetwork } from './network-pool.mjs'
+import { proxyArgs, readWorkspaceProxy, workspaceProxyEnv } from './workspace-proxy.mjs'
 import { compose, docker, managedImage } from './deployment.mjs'
 
 const bootstrapSource = readFileSync(new URL('./bootstrap.mjs', import.meta.url), 'utf8')
@@ -122,6 +123,7 @@ export class RuntimeHost {
       if (bridge?.Driver!=='bridge' || !bridge.IPAM.Config.some(net=>net.Gateway===this.cfg.relayBridge))
         throw problem('network_config')
     }
+    await readWorkspaceProxy(this.cfg.state)
     this.gateway = await compose(this.cfg, ['ps', '-q', 'gateway'])
     if (!/^[a-f0-9]{12,64}$/.test(this.gateway)) throw problem('gateway_missing')
   }
@@ -156,14 +158,18 @@ export class RuntimeHost {
       const current = await compose(this.cfg, ['ps', '-q', 'gateway'])
       if (!/^[a-f0-9]{12,64}$/.test(current)) throw problem('gateway_missing')
       this.gateway = current
-      if (!net.Containers?.[current]) await docker(['network','connect',spec.network,current])
+      if (!net.Containers?.[current]) {
+        await docker(['network','connect',spec.network,current])
+        net = await inspect('network', spec.network)
+      }
     }
+    return net
   }
 
   async wake(row, register) {
     const spec = resources(this.cfg.project, row, this.cfg.relayBridge)
     await this.volume(row, spec, register)
-    await this.network(spec)
+    const net = await this.network(spec)
     let container = await inspect('container', spec.name)
     if (container) {
       verifyContainer(container, spec)
@@ -173,6 +179,14 @@ export class RuntimeHost {
     } else {
       const port=await relayPort(this.cfg)
       if(!port)throw problem('account_check')
+      const proxyConfig = await readWorkspaceProxy(this.cfg.state)
+      const workspaceBridge = net.IPAM?.Config?.find(item => item?.Gateway)?.Gateway
+      const proxy = proxyArgs(workspaceProxyEnv(proxyConfig, {
+        project: this.cfg.project,
+        relayBridge: this.cfg.relayBridge,
+        workspaceBridge,
+        lanIP: this.cfg.lanIP,
+      }))
       const oauthOrigin = this.cfg.lanIP
         ? this.cfg.origin + '/w-' + row.id
         : 'http://w-' + row.id + '.localhost:' + this.cfg.port
@@ -181,7 +195,7 @@ export class RuntimeHost {
         ...(this.cfg.project===process.env.WORKTHINK_OFFLINE_LAB && /^wt-qa[a-f0-9]{18}$/.test(this.cfg.project)
           ? ['-e','WORKTHINK_OFFLINE_LAB=1'] : []),
         '-e','WORKTHINK_CONNECTOR_OWNER='+internalUsername(row),
-        '-e','WORKTHINK_OAUTH_ORIGIN='+oauthOrigin,args.at(-1)]),this.cfg.relayBridge)
+        '-e','WORKTHINK_OAUTH_ORIGIN='+oauthOrigin,...proxy,args.at(-1)]),this.cfg.relayBridge)
       container = await inspect('container', spec.name)
       verifyContainer(container, spec)
       if (container.Image !== image) throw problem('image_changed')
@@ -207,13 +221,14 @@ export class RuntimeHost {
     if (current.Id !== id) throw problem('identity_mismatch')
     const address = current.NetworkSettings.Networks[spec.network]?.IPAddress
     if (!address || !current.State.Running) throw problem('start_failed')
+    const directProbeEnv = ['-e', 'HTTP_PROXY=', '-e', 'http_proxy=', '-e', 'HTTPS_PROXY=', '-e', 'https_proxy=']
     // Test availability from inside the container, before exposing a route.
     const probe = 'fetch("http://' + address + ':3080/login",{redirect:"error",signal:AbortSignal.timeout(1500)})' +
       '.then(r=>process.exit(r.ok?0:1),()=>process.exit(1))'
     const deadline = Date.now() + 60000
     for (;;) {
       try {
-        await docker(['exec', current.Id, '/usr/local/bin/node', '-e', probe], {timeout:4000})
+        await docker(['exec', ...directProbeEnv, current.Id, '/usr/local/bin/node', '-e', probe], {timeout:4000})
         break
       } catch {
         if (!(await inspect('container', id))?.State.Running) throw problem('start_failed')
@@ -233,7 +248,7 @@ export class RuntimeHost {
         password:internalPassword(this.cfg.adminKey,row,true)}}),
     }
     try {
-      const reply = await docker(['exec','-i',current.Id,'/usr/local/bin/node','--input-type=module','-e',bootstrapSource],
+      const reply = await docker(['exec','-i',...directProbeEnv,current.Id,'/usr/local/bin/node','--input-type=module','-e',bootstrapSource],
         {input:JSON.stringify(data), timeout:30000})
       if (reply !== 'ready') {
         if (/^unavailable \d{3}(,\d{3}){0,9}$/.test(reply)) console.error('DSH bootstrap',reply)

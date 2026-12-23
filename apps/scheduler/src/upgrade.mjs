@@ -6,6 +6,7 @@ import { database,compose,docker,managedImage,gatewayImage } from './deployment.
 import { inspect,resources,verifyContainer,RuntimeHost } from './docker.mjs'
 import { onlyRuntime } from './idle.mjs'
 import { keepImage,previousGateway } from './image-history.mjs'
+import { readWorkspaceProxy } from './workspace-proxy.mjs'
 import { backup,verifyBackup } from './recovery.mjs'
 import { stopStack,up } from './cli.mjs'
 import { withDeploymentLock } from './deployment-lock.mjs'
@@ -18,6 +19,7 @@ export async function preflightUpgrade(cfg) {
   const target=await inspect('image',managedImage)
   const nextGateway=await inspect('image',gatewayImage)
   requireState(target && nextGateway,'请先执行 platform build。')
+  await readWorkspaceProxy(cfg.state)
   const gateway=await compose(cfg,['ps','-q','gateway'])
   const old=await inspect('container',gateway)
   requireState(old?.State.Running && old.Config.Labels?.['com.docker.compose.project']===cfg.project,'原网关未运行。')
