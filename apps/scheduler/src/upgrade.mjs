@@ -113,6 +113,7 @@ export function rollback(cfg,id) {
 
 async function rollbackLocked(cfg,id) {
   await verifyBackup(cfg,id)
+  await readWorkspaceProxy(cfg.state)
   const path=join(cfg.state,'backups',id,'upgrade.json')
   requireState(existsSync(path),'缺少原版本记录。')
   const plan=JSON.parse(await readFile(path,'utf8'))

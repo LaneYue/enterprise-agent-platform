@@ -2,33 +2,58 @@ import { readFile } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { join } from 'node:path'
 
-// Optional, host-local outbound HTTP(S) proxy for personal containers.
+// Optional, deployment-local outbound HTTP(S) proxy for personal containers.
 // Never accepts browser input or embedded credentials. Existing containers
 // keep their launch environment until recreated or upgraded.
 export const proxyFile = 'workspace-proxy.json'
 
 const allowedKeys = new Set(['url', 'http', 'https', 'noProxy'])
-const loopbackNoProxy = ['localhost', '127.0.0.1', '::1', '[::1]']
+const loopbackNoProxy = ['localhost', '127.0.0.1', '::1']
 const dockerHosts = ['host.docker.internal', 'gateway.docker.internal']
-const octet = '(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)'
-const loopbackV4 = new RegExp(`^127\\.${octet}\\.${octet}\\.${octet}$`)
 const hostnameLabel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i
 const controlOrSpace = /[\x00-\x20\x7f]/
 
-const failure = message => Object.assign(new Error(message), { code: 'network_config' })
+// All messages below are fixed static strings without raw user input or secrets.
+const failure = message => Object.assign(new Error(message), { code: 'network_config', publicMessage: message })
 
-function isLoopbackOrUnspecified(hostname) {
-  const host = hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase()
-  if (host === 'localhost' || host.endsWith('.localhost')) return true
-  if (host === '::1' || host === '::' || host === '0.0.0.0') return true
-  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host)
-  if (mapped) {
-    const hi = Number.parseInt(mapped[1], 16)
-    const lo = Number.parseInt(mapped[2], 16)
-    return (hi >>> 8) === 127 || (hi === 0 && lo === 0)
+function canonicalIPv6(raw) {
+  return new URL('http://[' + raw + ']').hostname.slice(1, -1)
+}
+
+function isDisallowedIPv4(ip) {
+  const [a, b] = ip.split('.').map(Number)
+  return a === 0 || a === 127 || (a === 169 && b === 254)
+}
+
+function isDisallowedProxyHost(hostname) {
+  const bare = hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase()
+  if (bare === 'localhost' || bare.endsWith('.localhost')) return true
+  const version = isIP(bare)
+  if (version === 4) return isDisallowedIPv4(bare)
+  if (version === 6) {
+    const canon = canonicalIPv6(bare)
+    if (canon === '::' || canon === '::1') return true
+    if (/^fe[89ab][0-9a-f]:/.test(canon) || /^fe[89ab][0-9a-f]$/.test(canon)) return true
+    const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(canon)
+    if (mapped) {
+      const hi = Number.parseInt(mapped[1], 16)
+      const lo = Number.parseInt(mapped[2], 16)
+      const ip = [(hi >>> 8) & 0xff, hi & 0xff, (lo >>> 8) & 0xff, lo & 0xff].join('.')
+      return isDisallowedIPv4(ip)
+    }
+    return false
   }
-  const bare = host.startsWith('::ffff:') ? host.slice(7) : host
-  return bare === '0.0.0.0' || loopbackV4.test(bare)
+  return false
+}
+
+function validHostname(host) {
+  const clean = host.replace(/\.$/, '')
+  if (!clean || clean.length > 253) return false
+  const labels = clean.split('.')
+  if (labels.some(label => !hostnameLabel.test(label))) return false
+  // Reject all-numeric last label that is not a valid IPv4 (e.g. 10.200.1.999).
+  if (/^\d+$/.test(labels.at(-1))) return false
+  return true
 }
 
 function parseProxyUrl(value) {
@@ -46,26 +71,15 @@ function parseProxyUrl(value) {
   if ((parsed.pathname && parsed.pathname !== '/') || parsed.search || parsed.hash) {
     throw failure('代理地址仅接受协议、主机与端口，不得附带路径或参数。')
   }
-  if (!parsed.hostname || isLoopbackOrUnspecified(parsed.hostname)) {
-    throw failure('个人容器代理地址不能指向本机回环或未指定地址。')
+  if (parsed.port === '0') throw failure('代理端口无效。')
+  const bare = parsed.hostname.replace(/^\[|\]$/g, '')
+  if (!bare || (isIP(bare) === 0 && !validHostname(bare))) {
+    throw failure('代理主机名或 IP 格式无效。')
+  }
+  if (isDisallowedProxyHost(parsed.hostname)) {
+    throw failure('个人容器代理地址不能指向回环、未指定或链路本地地址。')
   }
   return parsed.origin
-}
-
-function validPort(text) {
-  if (!/^[1-9]\d{0,4}$/.test(text)) return false
-  const port = Number(text)
-  return port >= 1 && port <= 65535
-}
-
-function validHostname(host) {
-  const clean = host.replace(/\.$/, '')
-  if (!clean || clean.length > 253) return false
-  const labels = clean.split('.')
-  if (labels.some(label => !hostnameLabel.test(label))) return false
-  // Reject all-numeric last label that is not a valid IPv4 (e.g. 192.168.1.999).
-  if (/^\d+$/.test(labels.at(-1))) return false
-  return true
 }
 
 function parseNoProxyEntry(value) {
@@ -80,35 +94,29 @@ function parseNoProxyEntry(value) {
     throw failure('noProxy 不支持 CIDR 网段（如 192.168.0.0/16），请改写为具体 IP、主机名或域名后缀。')
   }
 
-  let hostPart = raw
-  let portPart
   if (raw.startsWith('[')) {
     const close = raw.indexOf(']')
     if (close < 2) throw failure('noProxy 中的 IPv6 地址格式无效。')
     const inner = raw.slice(1, close)
     const rest = raw.slice(close + 1)
-    if (rest && (!rest.startsWith(':') || !validPort(rest.slice(1)))) {
-      throw failure('noProxy 端口无效。')
+    if (rest.startsWith(':')) {
+      throw failure('noProxy 不支持限定端口，请仅填写主机名、域名后缀或具体 IP。')
     }
-    if (isIP(inner) !== 6) throw failure('noProxy 中的 IPv6 地址格式无效。')
-    const canonical = new URL('http://[' + inner + ']').hostname
-    return rest ? canonical + rest : canonical
+    if (rest || isIP(inner) !== 6) throw failure('noProxy 中的 IPv6 地址格式无效。')
+    return canonicalIPv6(inner)
   }
 
   const firstColon = raw.indexOf(':')
   if (firstColon !== -1) {
     if (raw.indexOf(':', firstColon + 1) === -1) {
-      hostPart = raw.slice(0, firstColon)
-      portPart = raw.slice(firstColon + 1)
-      if (!validPort(portPart)) throw failure('noProxy 端口无效。')
-    } else {
-      if (isIP(raw) !== 6) throw failure('noProxy 中的 IPv6 地址格式无效。')
-      return new URL('http://[' + raw + ']').hostname
+      throw failure('noProxy 不支持限定端口，请仅填写主机名、域名后缀或具体 IP。')
     }
+    if (isIP(raw) !== 6) throw failure('noProxy 中的 IPv6 地址格式无效。')
+    return canonicalIPv6(raw)
   }
 
   let prefix = ''
-  let bare = hostPart
+  let bare = raw
   if (bare.startsWith('*.')) {
     prefix = '.'
     bare = bare.slice(2)
@@ -119,13 +127,11 @@ function parseNoProxyEntry(value) {
 
   if (prefix) {
     if (isIP(bare) || !validHostname(bare)) throw failure('noProxy 域名后缀无效。')
-    return (prefix + bare.replace(/\.$/, '')).toLowerCase() + (portPart ? ':' + portPart : '')
+    return (prefix + bare.replace(/\.$/, '')).toLowerCase()
   }
-  if (isIP(bare) === 4) {
-    return bare + (portPart ? ':' + portPart : '')
-  }
+  if (isIP(bare) === 4) return bare
   if (!validHostname(bare)) throw failure('noProxy 主机名或 IP 无效。')
-  return bare.replace(/\.$/, '').toLowerCase() + (portPart ? ':' + portPart : '')
+  return bare.replace(/\.$/, '').toLowerCase()
 }
 
 export function parseWorkspaceProxy(text) {
@@ -185,19 +191,32 @@ export function workspaceProxyEnv(config, { project, relayBridge, workspaceBridg
   if (!config) return {}
   const bypass = []
   const seen = new Set()
-  const add = entry => {
-    if (!entry) return
+  const addLiteral = entry => {
     const key = entry.toLowerCase()
     if (!seen.has(key)) {
       seen.add(key)
       bypass.push(entry)
     }
   }
+  // Emit both bare and bracketed IPv6 forms so curl, Python requests/pip,
+  // Python urllib, undici and dsh-http-proxy all match the bypass entry.
+  const add = entry => {
+    if (!entry) return
+    const bare = entry.replace(/^\[|\]$/g, '')
+    if (isIP(bare) === 6) {
+      const canon = canonicalIPv6(bare)
+      addLiteral(canon)
+      addLiteral('[' + canon + ']')
+      return
+    }
+    addLiteral(entry)
+  }
+
   for (const entry of loopbackNoProxy) add(entry)
   for (const entry of dockerHosts) add(entry)
   if (project) add(project + '-gateway-1')
   if (relayBridge) add(relayBridge)
-  if (workspaceBridge) add(workspaceBridge)
+  for (const bridge of Array.isArray(workspaceBridge) ? workspaceBridge : [workspaceBridge]) add(bridge)
   if (lanIP) add(lanIP)
   for (const entry of config.noProxy ?? []) add(entry)
 

@@ -123,7 +123,6 @@ export class RuntimeHost {
       if (bridge?.Driver!=='bridge' || !bridge.IPAM.Config.some(net=>net.Gateway===this.cfg.relayBridge))
         throw problem('network_config')
     }
-    await readWorkspaceProxy(this.cfg.state)
     this.gateway = await compose(this.cfg, ['ps', '-q', 'gateway'])
     if (!/^[a-f0-9]{12,64}$/.test(this.gateway)) throw problem('gateway_missing')
   }
@@ -180,7 +179,7 @@ export class RuntimeHost {
       const port=await relayPort(this.cfg)
       if(!port)throw problem('account_check')
       const proxyConfig = await readWorkspaceProxy(this.cfg.state)
-      const workspaceBridge = net.IPAM?.Config?.find(item => item?.Gateway)?.Gateway
+      const workspaceBridge = (net.IPAM?.Config ?? []).map(item => item?.Gateway).filter(Boolean)
       const proxy = proxyArgs(workspaceProxyEnv(proxyConfig, {
         project: this.cfg.project,
         relayBridge: this.cfg.relayBridge,

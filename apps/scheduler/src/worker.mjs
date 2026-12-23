@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { transaction, event } from '../../platform/src/shared.mjs'
 import { database, deployment } from './deployment.mjs'
 import { RuntimeHost, resources, inspect, verifyContainer } from './docker.mjs'
+import { readWorkspaceProxy } from './workspace-proxy.mjs'
 import { startRelay, reserveRelayPort } from './model-relay.mjs'
 import { startMaintenance,pauseForMaintenance } from '../../admin/src/maintenance.mjs'
 import { startAdmin } from '../../admin/src/server.mjs'
@@ -64,7 +65,7 @@ async function startOne(pool, host, row) {
         failure=$3,updated_at=now() WHERE ` + owned, [...identity, code])
       if (result.rowCount) await event(db, row.owner_id, code, row.generation)
     })
-    console.error('Workspace start failed', row.id, code)
+    console.error('Workspace start failed', row.id, error.publicMessage || code)
   } finally {
     clearInterval(extend)
   }
@@ -144,6 +145,7 @@ async function serve() {
   try {
     if (!(await lock.query('SELECT pg_try_advisory_lock(803105) AS ok')).rows[0].ok) return
     await host.initialize()
+    await readWorkspaceProxy(cfg.state)
     await reserveRelayPort(cfg)
     relay = await startRelay(cfg,pool).catch(error=>{
       console.error('Model relay unavailable:',error.code ?? 'configuration_error')
@@ -212,7 +214,7 @@ async function serve() {
 
 if (import.meta.main) {
   serve().catch(error => {
-    console.error('Scheduler stopped:', error.code || 'startup_failure')
+    console.error('Scheduler stopped:', error.publicMessage || error.code || 'startup_failure')
     process.exitCode = 1
   })
 }
