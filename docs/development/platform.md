@@ -201,6 +201,24 @@ npm run platform -- invite trial-01
 
 如果后台出现网络容量提示，可先补充网段，再从原工作区重试。无需清理其他项目的网络或修改 Docker 全局设置。主机负载过高后，同时核对员工入口、`npm run platform -- status` 的调度器状态和管理端可用性。若调度器已退出，确认没有维护操作后在相同版本及部署下执行 `npm run platform -- up --no-build`，随后复核工作区、模型和历史下载。
 
+### 个人容器出站代理
+
+默认个人容器不配置出站代理，沿用宿主机直连网络。若宿主机处于受限出口环境、需要让员工容器的 `web_fetch`、Python 或命令行工具经企业 HTTP(S) 代理访问外部网站，可在 `.local/platform/<stack>/workspace-proxy.json` 放置宿主级配置（仅宿主维护，不接受网页输入，也不随加密备份跨机迁移）：
+
+```json
+{
+  "url": "http://10.200.0.10:8080",
+  "noProxy": ["10.200.1.20", "10.200.1.21", ".corp.internal"]
+}
+```
+
+- 也可分别设置 `http` 与 `https`（不能与 `url` 同时使用）；仅支持无用户名密码的 `http://` 或 `https://` 透明 `CONNECT` 代理，拒绝 SOCKS、嵌入式凭据以及回环、未指定（`0.0.0.0/8`）或链路本地地址（`169.254.0.0/16`、`fe80::/10`）。当前不支持需要挂载企业私有根 CA 的 TLS 解密（MITM）代理。若仅设 `http`，DSH 的 HTTPS 请求仍会按其代理策略回退到该代理，建议直接使用 `url` 保持 DSH 与子进程一致。
+- 调度器会自动把 `localhost`、`127.0.0.1`、`::1`、`[::1]`、`host.docker.internal`、`gateway.docker.internal`、平台网关主机名（`<project>-gateway-1`）、宿主模型网桥 IP、个人工作区全部网桥 IP（含双栈 IPv4/IPv6）及内网入口 IP 并入 `NO_PROXY` / `no_proxy`，并对 IPv6 同时输出裸写与方括号双形态，保障模型中继、内部归档接口与容器内常用工具行为一致。
+- **DSH 会直连所填域名及其全部子域名。** `api.corp.test`、`.api.corp.test` 和 `*.api.corp.test` 在 DSH 中效果相同，均包含 `api.corp.test` 和 `sub.api.corp.test`，不包含 `other.corp.test` 或 `notapi.corp.test`。如果只允许单台主机直连，请在请求中使用固定 IP 并将该 IP 加入 `noProxy`。不同工具对域名的匹配规则可能不同，严格的访问限制应由网络策略执行。
+- **`noProxy` 不支持 CIDR 网段（如 `192.168.0.0/16`）、单独的 `*`、`:port` 端口限定或带区域标识的 IPv6 地址（如 `fe80::1%eth0`）。** DSH 不匹配 CIDR，`curl` 与 Python `requests`/`pip` 对端口限定的处理也不一致。请逐项列出需要直连的 IP 或域名。
+- **代理侧必须配置出口 ACL**：禁止代理转发至 `127.0.0.0/8`、`::1`、链路本地地址（`169.254.0.0/16`、`fe80::/10`）以及宿主机 Docker 网桥与本机管理端口（若代理部署在工作台宿主机上且未拦截回环转发，容器内脚本可能借代理穿透访问仅绑定宿主回环的数据库与管理后台）。正式生产环境建议在宿主机侧收口至受控出口网关。在容器无法直接解析公网 DNS 的纯代理环境中，个人手动添加外部远程 MCP 仍需容器能够解析对应域名（保存与启用时会校验解析结果）。
+- 调度器启动、执行 `npm run platform -- check-upgrade` / `upgrade` / `rollback` 与新建容器时均会校验该文件，格式错误会以 `network_config` 拒绝并输出具体原因（不会阻断在线备份）。配置修改或移走后，新建容器立即生效；已创建过的旧容器须在服务在线且工作区空闲时，直接执行 `npm run platform -- check-upgrade` 与 `npm run platform -- upgrade`（不要先执行 `platform stop`）重建容器以刷新环境变量，旧容器在重建前仍保持兼容运行。
+
 ## 登录与恢复
 
 - 如果 Docker 巡检暂时失败，平台撤下路由并保留运行名额。后续巡检核对原容器、启动时间、卷和私网后恢复路由。停用账号后即使马上恢复，也会先完成原进程的停止。
@@ -289,7 +307,7 @@ npm run platform -- status
 | `account_check` | 内部普通员工或会话检查失败。核对个人卷、部署密钥和 DSH 版本，避免重新初始化旧数据 |
 | `image_missing` | 本机缺少个人镜像，运行 `npm run platform -- build` 后重试进入工作区 |
 | `image_changed` | 容器 ID 与登记记录不符，且镜像与当前版本也不符。先核对部署版本和备份，再在维护窗口处理 |
-| `network_config`、`network_capacity` | 核对[专用网段](#个人网络容量)的地址和空闲容量，修复后重试 |
+| `network_config`、`network_capacity` | 核对[专用网段](#个人网络容量)与[出站代理](#个人容器出站代理)配置及空闲容量，修复后重试 |
 | `startup_timeout`、`docker_failed` | 核对 Docker 资源、私网和启动日志，再从入口选择重试 |
 
 ## 验收与尚未覆盖的范围

@@ -40,7 +40,7 @@ const eventNames={admin_login:'管理员登录',admin_logout:'管理员退出',i
   disabled:'停用账号',budget_changed:'调整旧版模型策略',model_scope_changed:'调整模型范围',policy_changed:'调整运行策略',wake_requested:'请求进入工作区',
   starting:'启动容器',ready:'工作区就绪',stopped:'容器已停止',sleeping:'准备休眠',idle_stopped:'空闲休眠',
   sleep_failed:'休眠未完成',archived_result:'保存交付版本',archived_original:'保存上传原件',volume_missing:'未找到个人卷',
-  network_capacity:'个人网络地址不足，请检查部署网段',network_config:'个人网络配置无效，请检查部署网段',
+  network_capacity:'个人网络地址不足，请检查部署网段',network_config:'个人网络或代理配置无效，请检查部署配置',
   account_check:'账号检查未通过',startup_timeout:'容器启动超时',docker_failed:'容器操作失败',image_changed:'镜像不匹配'}
 const sources={off:'未授权',platform:'平台专用', 'local-dsh':'宿主 DSH',managed:'已登记供应商'}
 const families={all:'Flash 和 Pro',flash:'仅 Flash',pro:'仅 Pro'}

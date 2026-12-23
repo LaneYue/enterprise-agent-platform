@@ -327,7 +327,7 @@ async function run([action, arg, source, option, ...rest]) {
 
 if (import.meta.main) {
   main(process.argv.slice(2)).catch(error => {
-    console.error(error.code ? '平台操作失败 ' + error.code : error.message)
+    console.error(error.publicMessage || (error.code ? '平台操作失败 ' + error.code : error.message))
     process.exitCode = 1
   })
 }
