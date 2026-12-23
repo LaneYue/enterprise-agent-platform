@@ -6,6 +6,10 @@ history.replaceState(null, '', location.pathname)
 let loading = false
 const stopFractal = initFractal()
 const heroType = initHeroType()
+const glassBtn = window.WorkThinkGlass?.mountGlassButton?.(el('submit'), 'apart') ?? null
+const SILVER_LIGHT = ['#27272a', '#71717a', '#d4d4d8', '#fafafa']
+const SILVER_DARK = ['#3f3f46', '#a1a1aa', '#e4e4e7', '#ffffff']
+let idleSubmitLabel = '进入工作区'
 
 // S1 3D Volumetric Bio-Gyroid Minimal Surface Fractal (pure WebGL GLSL + 2D fallback)
 function initFractal() {
@@ -19,7 +23,7 @@ function initFractal() {
   const start = performance.now()
   let raf = 0, stopped = false, cw = 0, ch = 0
 
-  const gl = canvas.getContext('webgl', { antialias: true, alpha: false, powerPreference: 'low-power' })
+  const gl = canvas.getContext('webgl', { antialias: true, alpha: false, powerPreference: 'low-power', preserveDrawingBuffer: true })
   if (!gl) {
     const ctx = canvas.getContext('2d')
     if (!ctx) return null
@@ -385,8 +389,28 @@ function setCardMode(normalLogin, isLoading = false) {
   heroType?.setActive(normalLogin)
 }
 
-function setSubmitLabel(text) {
-  el('submitText').textContent = text
+function setSubmitLabel(text, animate = false) {
+  const node = el('submitText')
+  if (!animate) {
+    node.textContent = text
+    return
+  }
+  node.textContent = ''
+  for (const ch of Array.from(text)) {
+    const span = document.createElement('span')
+    span.setAttribute('data-glass-letter', '')
+    span.textContent = ch
+    node.append(span)
+  }
+}
+
+function setSubmitState(state, label, animate = true) {
+  const btn = el('submit')
+  btn.dataset.state = state
+  btn.setAttribute('aria-busy', state === 'pending' ? 'true' : 'false')
+  if (label !== undefined) setSubmitLabel(label, animate)
+  glassBtn?.setDroplet(state === 'idle' ? 'apart' : 'merged')
+  if (state === 'success') glassBtn?.pulse(0.72)
 }
 
 const togglePw = el('togglePw')
@@ -424,6 +448,7 @@ async function api(path, body) {
 function enter({ destination, ticket }) {
   stopFractal?.()
   heroType?.stop()
+  glassBtn?.destroy()
   const form = document.createElement('form')
   form.method = 'post'
   form.action = destination
@@ -436,17 +461,21 @@ function enter({ destination, ticket }) {
   form.submit()
 }
 
-async function connect() {
-  if (loading) return
-  loading = true
+function showLoadingCard() {
   setCardMode(false, true)
   el('auth').hidden = el('existing').hidden = el('retry').hidden = true
   el('loading').hidden = document.querySelector('.track').hidden = false
   el('title').textContent = '正在进入工作区'
   el('hint').textContent = el('username').value
   el('progress').textContent = '正在连接个人工作区…'
+}
+
+async function connect(initialEnsure) {
+  if (loading) return
+  loading = true
+  showLoadingCard()
   try {
-    let status = await api('workspace/ensure', {})
+    let status = await (initialEnsure ?? api('workspace/ensure', {}))
     let started
     while (status.state !== 'ready') {
       if (status.state === 'failed') {
@@ -489,7 +518,8 @@ function promptPasswordChange(username, password) {
   el('passwordLabel').textContent = '初始密码'
   el('activationLabel').hidden = el('newPasswordLabel').hidden = el('confirmLabel').hidden = false
   el('activationCode').required = el('newPassword').required = el('confirm').required = true
-  setSubmitLabel('修改密码并进入')
+  idleSubmitLabel = '修改密码并进入'
+  setSubmitState('idle', idleSubmitLabel, true)
   el('existing').textContent = '返回登录'
   el('submit').disabled = el('existing').hidden = false
   el('activationCode').focus()
@@ -507,23 +537,51 @@ el('auth').addEventListener('submit', async event => {
   }
   el('submit').disabled = true
   el('error').textContent = ''
+  const pendingLabel = code ? '正在启用' : changing ? '正在修改' : '正在验证'
+  setSubmitState('pending', pendingLabel, true)
   const username = el('username').value
-  try {
-    if (code) await api('activate', { invitation: code, password })
-    else {
-      const change = changing ? { newPassword, activationCode: el('activationCode').value.trim() } : {}
-      const result = await api('login', { username, password, ...change })
-      if (result.mustChangePassword) return promptPasswordChange(username, password)
+  const authWork = (async () => {
+    if (code) {
+      await api('activate', { invitation: code, password })
+      return { ok: true }
     }
+    const change = changing ? { newPassword, activationCode: el('activationCode').value.trim() } : {}
+    return api('login', { username, password, ...change })
+  })()
+
+  try {
+    const result = await authWork
+    if (result?.mustChangePassword) return promptPasswordChange(username, password)
     el('password').value = el('confirm').value = el('newPassword').value = el('activationCode').value = ''
-    await connect()
+
+    // Start workspace wake concurrently while the Monochrome Optical Silver sweep turns the page
+    const ensurePromise = api('workspace/ensure', {})
+    ensurePromise.catch(() => {})
+    const colors = matchMedia('(prefers-color-scheme: dark)').matches ? SILVER_DARK : SILVER_LIGHT
+    const sweepWork = new Promise(resolve => setTimeout(resolve, 260))
+    const swept = window.WorkThinkGlass?.runOpticalSweep?.(el('submit'), {
+      from: 'center',
+      colors,
+      work: sweepWork,
+      change: () => {
+        showLoadingCard()
+      },
+    })
+    if (swept) {
+      setSubmitState('success', '已就绪', true)
+      await new Promise(resolve => setTimeout(resolve, 760))
+      await connect(ensurePromise)
+    } else {
+      await connect(ensurePromise)
+    }
   } catch (error) {
     el('error').textContent = error.message
     el('submit').disabled = false
+    setSubmitState('idle', idleSubmitLabel, true)
   }
 })
 
-el('retry').onclick = connect
+el('retry').onclick = () => connect()
 el('logout').onclick = async () => {
   try { await api('logout', {}); location.replace('/login') }
   catch (e) { el('progress').textContent = e.message }
@@ -543,7 +601,8 @@ if (code) {
   el('password').autocomplete = 'new-password'
   el('confirmLabel').hidden = el('existing').hidden = false
   el('confirm').required = true
-  setSubmitLabel('启用并进入工作区')
+  idleSubmitLabel = '启用并进入工作区'
+  setSubmitLabel(idleSubmitLabel, false)
   el('password').focus()
 } else {
   setCardMode(true)
