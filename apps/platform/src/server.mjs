@@ -14,6 +14,7 @@ const asset = (file, encoding = 'utf8') => readFileSync(new URL(file, import.met
 const html = asset('../web/login.html')
 const assets = new Map([
   ['/platform/ui.css', ['text/css',asset('../web/ui.css')]],
+  ['/platform/glass.js', ['text/javascript',asset('../web/glass.js')]],
   ['/platform/ui.js', ['text/javascript',asset('../web/ui.js')]],
   ['/platform/logo.png', ['image/png',asset('../web/logo.png', null)]],
   ['/favicon.svg', ['image/svg+xml',asset('../../../dsh/branding/mark.svg')]],

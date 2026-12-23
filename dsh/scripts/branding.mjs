@@ -229,7 +229,11 @@ function heroCopy(js) {
     ['描述你想要构建的内容, / 调用指令, @ 文件或对话', '描述要完成的工作，或拖入文件开始'],
     ['Describe what you want to build, / commands, @ files or sessions', 'Describe your task or drop files here'],
   ]) js = replaceOnce(js, '\x60' + from + '\x60', '\x60' + to + '\x60')
-  return js
+  return replaceOnce(
+    js,
+    '(0,react_jsx_runtime.jsxs)(\x60span\x60,{className:HeroShell_module_css_default.titleGroup,children:[(0,react_jsx_runtime.jsx)(\x60span\x60,{children:headline??t(\x60hero.headline\x60)}),headline===void 0&&(0,react_jsx_runtime.jsx)(\x60span\x60,{className:HeroShell_module_css_default.previewBadge,children:t(\x60hero.preview\x60)})]})',
+    '(0,react_jsx_runtime.jsx)(\x60span\x60,{className:HeroShell_module_css_default.titleGroup,children:(0,react_jsx_runtime.jsx)(\x60span\x60,{children:headline??t(\x60hero.headline\x60)})})',
+  )
 }
 
 function runningStatus(js, logo) {
@@ -259,18 +263,14 @@ function uiIcons(js) {
   return replaceOnce(replaceOnce(js, atom, bulb), oldChat, sparkleChat)
 }
 
-// This build still advertises an older release in the one-time notice.
-// Retain the preview warning and credit. Provider and account names stay intact.
-function welcomeCopy(js) {
-  const notices = {
-    '预览版说明': 'WorkThink 基于 DeepSeek Harness，当前处于试用阶段。你可以在对话中添加文件，直接描述需求后再修改和发送。\n\n请使用示例数据，核对生成的数字和文档后再使用。',
-    'Preview Notice': 'WorkThink is a preview built on DeepSeek Harness. Attach a file, describe your task and edit the draft before sending.\n\nUse sample data and verify calculations and documents before relying on them.',
-  }
-  for (const [title, copy] of Object.entries(notices)) {
-    const marker = 'welcomeTitle:\x60' + title + '\x60,welcomeBody:\x60'
-    js = replaceSection(js, marker, '\x60,welcomeContinue:', marker + copy)
-  }
-  return js
+// Skip the one-time upstream preview notice dialog while keeping model
+// onboarding (`deepseek-official`) and provider settings intact.
+function disableWelcomeNotice(js) {
+  return replaceOnce(
+    js,
+    'if(!nativeShell)ctx.slots.inject(\x60settings.onboarding\x60,()=>ctx.slots.register({name:\x60settings.onboarding\x60,id:\x60welcome-notice\x60,order:-100,inject:welcomeInjected},WelcomeNotice));',
+    '',
+  )
 }
 
 function atomicWrite(file, bytes) {
@@ -291,7 +291,7 @@ export async function prepareBrand(modules, { check = false } = {}) {
     '@deepseek-ai/dsh-client-ui-conversation/lib/client.js': heroCopy,
     '@deepseek-ai/dsh-client-ui-chat/lib/client.js': js => runningStatus(js, logo),
     '@deepseek-ai/dsh-client-ui-primitives/lib/client.js': uiIcons,
-    '@deepseek-ai/dsh-client-ui-settings-models/lib/client.js': welcomeCopy,
+    '@deepseek-ai/dsh-client-ui-settings-models/lib/client.js': disableWelcomeNotice,
     '@deepseek-ai/dsh-config-editor/lib/index.js': configEditor,
     '@deepseek-ai/dsh-compaction-basic/lib/index.js': js => managedCompaction(js, replaceOnce),
     '@deepseek-ai/dsh-llm-pi-ai/lib/index.js': js => managedPiAi(js, replaceOnce),

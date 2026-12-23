@@ -388,12 +388,14 @@ h1 {
   cursor: default;
 }
 
-/* Signature Swiss black/white full-pill CTA with circular arrow badge */
+/* Full-width WebGL2 Liquid Glass droplet pill CTA (centered label + 15px droplet gap) */
 .pill-submit {
+  position: relative;
+  isolation: isolate;
   width: 100%;
   height: 48px;
   margin-top: 28px;
-  padding: 0 7px 0 22px;
+  padding: 0;
   border: 0;
   border-radius: 999px;
   background: var(--action-bg);
@@ -404,8 +406,10 @@ h1 {
   letter-spacing: -0.01em;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
   transition: background-color 180ms ease, transform 140ms ease, opacity 180ms ease;
 }
 
@@ -413,21 +417,136 @@ h1 {
   margin-top: 24px;
 }
 
-.pill-submit:hover:not(:disabled) {
+.pill-submit:not([data-glass-ready]):hover:not(:disabled) {
   background: var(--action-hover);
 }
 
-.pill-submit:hover:not(:disabled) .submit-arrow {
-  transform: translateX(2px);
-}
-
-.pill-submit:active:not(:disabled) {
+.pill-submit:not([data-glass-ready]):active:not(:disabled) {
   transform: scale(0.99);
 }
 
 .pill-submit:disabled {
   cursor: progress;
+}
+
+.pill-submit:not([data-glass-host]):disabled {
   opacity: 0.72;
+}
+
+/* Retry pill inside #loading keeps classic Swiss layout */
+#retry.pill-submit {
+  justify-content: space-between;
+  padding: 0 7px 0 22px;
+}
+
+.submit-center {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  padding-right: 63px; /* 48px droplet + 15px gap -> optically centered inside left pill */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  scale: var(--glass-bend, 1);
+  transition: padding-right 340ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+#submit[data-state="pending"] .submit-center,
+#submit[data-state="success"] .submit-center {
+  padding-right: 0;
+}
+
+.submit-label-mask {
+  display: inline-flex;
+  align-items: center;
+  margin: -12px;
+  padding: 12px;
+  mask-image: linear-gradient(to right, transparent, #000 8px, #000 calc(100% - 8px), transparent),
+              linear-gradient(to bottom, transparent, #000 8px, #000 calc(100% - 8px), transparent);
+  mask-composite: intersect;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 8px, #000 calc(100% - 8px), transparent),
+                      linear-gradient(to bottom, transparent, #000 8px, #000 calc(100% - 8px), transparent);
+  -webkit-mask-composite: source-in;
+}
+
+.submit-text {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.submit-merged-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 0;
+  margin-left: 0;
+  opacity: 0;
+  overflow: hidden;
+  flex-shrink: 0;
+  transition: width 260ms cubic-bezier(0.2, 0.8, 0.2, 1), margin-left 260ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 220ms ease;
+}
+
+#submit[data-state="pending"] .submit-merged-icon,
+#submit[data-state="success"] .submit-merged-icon {
+  width: 18px;
+  margin-left: 8px;
+  opacity: 1;
+}
+
+.submit-spin-svg,
+.submit-check-svg {
+  display: none;
+  flex-shrink: 0;
+}
+
+#submit[data-state="pending"] .submit-spin-svg {
+  display: block;
+}
+
+#submit[data-state="success"] .submit-check-svg {
+  display: block;
+}
+
+.submit-drop {
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  top: 0;
+  width: 48px;
+  height: 48px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  scale: var(--glass-bend, 1);
+  transition: transform 320ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 200ms ease;
+}
+
+/* Graceful non-WebGL2 fallback: circular contrast badge on right edge */
+#submit:not([data-glass-ready]) .submit-center {
+  padding-right: 48px;
+}
+
+#submit:not([data-glass-ready]) .submit-drop {
+  right: 7px;
+  top: 7px;
+  width: 34px;
+  height: 34px;
+  background: var(--badge-bg);
+  color: var(--badge-fg);
+}
+
+#submit:hover:not(:disabled) .submit-arrow {
+  transform: translateX(1.5px);
+}
+
+#submit[data-state="pending"] .submit-drop,
+#submit[data-state="success"] .submit-drop {
+  transform: translateX(-18px) scale(0.55);
+  opacity: 0;
 }
 
 .submit-badge {
@@ -446,23 +565,121 @@ h1 {
   transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.submit-spinner {
-  display: none;
-  width: 14px;
-  height: 14px;
-  border-radius: 999px;
-  border: 1.75px solid currentColor;
-  border-right-color: transparent;
-  animation: spin 0.72s linear infinite;
+/* === Strict-CSP WebGL2 Liquid Glass & Optical Distortion Wave styles === */
+[data-glass-tempo="quick"] {
+  --glass-swap-time: 0.25s;
+  --glass-swap-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --glass-letter-time: 0.25s;
+  --glass-letter-ease: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-.pill-submit:disabled .submit-arrow {
-  display: none;
+[data-glass-host][data-glass-ready] {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
-.pill-submit:disabled .submit-spinner {
-  display: block;
+canvas[data-glass-canvas] {
+  position: absolute;
+  z-index: -1;
+  max-width: none;
+  pointer-events: none;
+  width: 0;
+  height: 0;
 }
+
+canvas[data-glass-gather] {
+  position: fixed;
+  z-index: 2147482999;
+  pointer-events: none;
+  margin: 0;
+}
+
+canvas[data-sweep-band] {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 2147483000;
+  pointer-events: none;
+  margin: 0;
+}
+
+canvas[data-sweep-pic] {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+@keyframes glass-letter {
+  from {
+    opacity: 0;
+    filter: blur(8px);
+    transform: translateY(3px);
+  }
+}
+
+[data-glass-letter] {
+  display: inline-block;
+  animation: glass-letter var(--glass-letter-time, 0.26s) var(--glass-letter-ease, cubic-bezier(0.23, 1, 0.32, 1)) both;
+}
+
+[data-glass-letter]:nth-child(2) { animation-delay: 14ms; }
+[data-glass-letter]:nth-child(3) { animation-delay: 28ms; }
+[data-glass-letter]:nth-child(4) { animation-delay: 42ms; }
+[data-glass-letter]:nth-child(5) { animation-delay: 56ms; }
+[data-glass-letter]:nth-child(6) { animation-delay: 70ms; }
+[data-glass-letter]:nth-child(7) { animation-delay: 84ms; }
+[data-glass-letter]:nth-child(8) { animation-delay: 98ms; }
+[data-glass-letter]:nth-child(9) { animation-delay: 112ms; }
+[data-glass-letter]:nth-child(10) { animation-delay: 126ms; }
+
+@keyframes glass-draw {
+  from { stroke-dashoffset: 25; }
+}
+
+[data-glass-draw] {
+  stroke-dasharray: 25;
+  animation: glass-draw 0.42s cubic-bezier(0.65, 0, 0.35, 1) 0.1s both;
+}
+
+@keyframes glass-spin {
+  to { transform: rotate(1turn); }
+}
+
+[data-glass-spin] {
+  animation: glass-spin 0.8s linear infinite;
+}
+
+@keyframes sweep-hold {
+  from { opacity: 1; }
+  to { opacity: 1; }
+}
+
+html[data-sweep] { view-transition-name: root !important; }
+html[data-sweep] [data-sweep-unnamed] { view-transition-name: none !important; }
+html[data-sweep] [data-glass-gather] { view-transition-name: sweep-lean !important; }
+html[data-sweep] [data-sweep-band] { view-transition-name: sweep-band !important; }
+html[data-sweep] [data-sweep-kept] { view-transition-name: sweep-keep !important; }
+html[data-sweep]::view-transition { pointer-events: none; }
+html[data-sweep]::view-transition-group(*) { animation: sweep-hold 86400s linear both; }
+html[data-sweep]::view-transition-image-pair(*) { isolation: auto; }
+html[data-sweep]::view-transition-old(*),
+html[data-sweep]::view-transition-new(*) { animation: none; mix-blend-mode: normal; opacity: 1; }
+html[data-sweep]::view-transition-old(root) { z-index: 2; }
+html[data-sweep]::view-transition-new(root) { z-index: 1; }
+html[data-sweep]::view-transition-group(sweep-lean) { z-index: 2147483645; }
+html[data-sweep]::view-transition-group(sweep-band) { z-index: 2147483646; }
+html[data-sweep]::view-transition-group(sweep-keep) { z-index: 2147483647; }
+html[data-sweep]::view-transition-old(sweep-lean),
+html[data-sweep]::view-transition-old(sweep-band),
+html[data-sweep]::view-transition-old(sweep-keep) { display: none; }
+html[data-sweep]::view-transition-old(sweep-keep):only-child { display: block; }
 
 button:focus-visible,
 a:focus-visible {
