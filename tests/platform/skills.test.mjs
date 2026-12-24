@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { existsSync } from 'node:fs'
+import { existsSync,readFileSync,writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { builtins, InvalidSkill, parseSkill } from '../../skills/definitions.mjs'
@@ -48,6 +48,51 @@ test('cold steps wait for the authenticated catalog and honor employee cancellat
   await skills.beforeStep(abort.signal)
   assert.equal(attempts,2)
   await assert.rejects(skills.beforeStep(AbortSignal.abort()),{name:'AbortError'})
+})
+
+function enterpriseSkill(){
+  const file=(path,text)=>({path,data:Buffer.from(text).toString('base64')})
+  const pack=snapshot([file('SKILL.md','---\nname: sales\ndescription: sales\n---\nrun'),
+    file('scripts/__pycache__/helper.cpython-312.pyc','fixture'),file('assets/template','sample')])
+  return {...pack,name:'org-sales',publication:'org-sales',revision:1,source:'team'}
+}
+
+test('same-version calls preserve bundled Python caches and ignore newly generated caches',async t=>{
+  const abort=new AbortController()
+  t.after(()=>abort.abort())
+  const skill=enterpriseSkill()
+  const registry=provider({signal:abort.signal,invalidate(){}},async()=>({skill,skills:[skill]}))
+  const candidate=(await registry.list()).candidates.find(c=>c.name===skill.name)
+  const path=(await registry.get(candidate)).resourceBase.path
+  writeFileSync(join(path,'scripts/__pycache__/generated.pyc'),'generated')
+  assert.equal((await registry.get(candidate)).resourceBase.path,path)
+  assert.equal(readFileSync(join(path,'assets/template'),'utf8'),'sample')
+  writeFileSync(join(path,'scripts/__pycache__/helper.cpython-312.pyc'),'changed')
+  const next=(await registry.get(candidate)).resourceBase.path
+  assert.notEqual(next,path)
+  assert.equal(readFileSync(join(next,'scripts/__pycache__/helper.cpython-312.pyc'),'utf8'),'fixture')
+})
+
+test('a delayed skill response cannot outlive withdrawal, regrant or replacement',async t=>{
+  const abort=new AbortController()
+  t.after(()=>abort.abort())
+  const skill=enterpriseSkill()
+  let skills=[skill],pending
+  const registry=provider({signal:abort.signal,invalidate(){}},async action=>
+    action==='catalog'?{skills}:pending.promise)
+  const candidate=(await registry.list()).candidates.find(c=>c.name===skill.name)
+  for(const next of [[],[{...skill,revision:2}]]) {
+    pending=Promise.withResolvers()
+    const old=registry.get(candidate)
+    skills=next
+    await registry.refresh()
+    if(!next.length) {
+      skills=[skill]
+      await registry.refresh()
+    }
+    pending.resolve({skill})
+    assert.equal(await old,undefined)
+  }
 })
 
 test('a failed catalog poll preserves active files without authorizing a new invocation',async t=>{

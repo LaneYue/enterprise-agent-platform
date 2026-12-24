@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
 import { issueAdminFile } from '../../apps/admin/src/operations.mjs'
 import { manageGroups } from '../../apps/admin/src/groups.mjs'
+import { enterprise } from '../../apps/admin/src/enterprise.mjs'
 import { setDepartment } from '../../apps/admin/src/publications.mjs'
 import { availableModels } from '../../apps/platform/src/model-grants.mjs'
 import { migrate } from '../../apps/scheduler/src/deployment.mjs'
@@ -55,6 +56,9 @@ await withLab(async lab=>{
     const previousIdentity=(await pool.query("SELECT grant_identity FROM departments WHERE name='运营'")).rows[0].grant_identity
     const team=await commit({action:'save',name:'项目组',members:[a.name]})
     const other=await commit({action:'save',name:'复核组',members:[a.name]})
+    const sample={files:[],draft:{name:'weekly',title:'周报',description:'合成验收',content:'核对合计'}}
+    const {digest}=await enterprise(pool,{...sample,action:'preview'})
+    await enterprise(pool,{...sample,action:'save',digest})
     const target=scope('group',team.id),second=scope('group',other.id),personal=scope('person',a.name)
     const department=scope('department','运营'),all=scope('all')
     for(const service of services){
@@ -111,7 +115,18 @@ await withLab(async lab=>{
     console.log('Existing DSH, same generation, intact draft and newly granted native Bash turn passed.')
     // Change the preference without granting any additional model.
     await assignPage()
-    await org.getByLabel('本范围新会话默认模型').selectOption(first)
+    const preferred=org.getByLabel('本范围新会话默认模型')
+    const extra=org.getByLabel('复核组',{exact:true})
+    const weekly=org.getByRole('row').filter({hasText:'/org-weekly'}).getByRole('checkbox')
+    await weekly.check()
+    await extra.check()
+    assert(await preferred.isDisabled())
+    await extra.uncheck()
+    assert(await weekly.isChecked())
+    await preferred.selectOption(first)
+    assert(await extra.isDisabled())
+    await org.getByText(/批量下发仅支持企业技能/).waitFor()
+    await weekly.uncheck()
     await save()
     assert.equal((await current()).preferred,first)
     await click(admin,'员工')

@@ -251,19 +251,21 @@ async function renderGroups(root,data,signal,initialLogin) {
     problem.setAttribute('role','alert')
     const selected=new Set()
     const extra=create('div',null,'org-line')
+    const additional=()=>Array.from(extra.querySelectorAll('input:checked'),item=>item.value)
+    const separate=paragraph('批量下发仅支持企业技能，请单独调整默认模型和其他资源。')
     const verify=action('预览影响',async()=>{
       const payload={action:'assign',scope:scope(),enabled:mode.value==='grant',
         resources:[...selected].map(({kind,resource,revision})=>({kind,resource,revision}))}
-      const ids=Array.from(extra.querySelectorAll('input:checked'),item=>item.value)
+      const ids=additional()
       if(ids.length)payload.additionalGroups=ids
       if(choiceChanged||[...selected].some(r=>r.kind==='model'))payload.preferred=preferred.value||null
       verify.disabled=target.disabled=mode.disabled=preferred.disabled=true
-      box.inert=true
+      box.inert=extra.inert=true
       try {
         const preview=await groupApi(payload)
         if(live() && verify.isConnected) confirm(payload,preview)
       } catch(error){if(live()) problem.textContent=error.message}
-      finally {target.disabled=mode.disabled=false;box.inert=false;update()}
+      finally {target.disabled=mode.disabled=false;box.inert=extra.inert=false;update()}
     },'primary')
     const scope=()=>target.value===''?null:options[Number(target.value)]
     let choiceChanged=false,manualChoice=null
@@ -289,38 +291,55 @@ async function renderGroups(root,data,signal,initialLogin) {
       }
       defaults.hidden=!choices.length
       const withdrawing=mode.value==='revoke'
-      preferred.disabled=withdrawing&&!touched
+      const batch=additional().length>0
+      preferred.disabled=batch||(withdrawing&&!touched)
       choiceChanged=!preferred.disabled&&!!preferred.value&&preferred.value!==before
       summary.textContent='已选 '+selected.size+' 项'+(choiceChanged?' · 更改默认模型':'')
-      extra.hidden=withdrawing||subject?.kind!=='group'||!selected.size||![...selected].every(isEnterprise)||groups.length<2
-      if(extra.hidden)for(const input of extra.querySelectorAll('input'))input.checked=false
+      extra.hidden=withdrawing||subject?.kind!=='group'||groups.length<2||!catalog.some(isEnterprise)
+      const singleOnly=choiceChanged||![...selected].every(isEnterprise)
+      for(const input of extra.querySelectorAll('input'))input.disabled=singleOnly
+      separate.hidden=extra.hidden||(!batch&&!singleOnly)
       verify.disabled=(!selected.size&&!choiceChanged)||selected.size>256
     }
     preferred.onchange=()=>{manualChoice=preferred.value;update()}
+    extra.onchange=drawResources
     function draw() {
       manualChoice=null
       selected.clear()
       setOptions(preferred)
-      problem.textContent=''
-      update()
       const subject=scope()
-      box.replaceChildren()
       extra.replaceChildren(create('span','同时下发到'))
-      if(!subject) return
-      for(const group of groups)if(group.id!==subject.id) {
+      for(const group of groups)if(subject?.kind==='group'&&group.id!==subject.id) {
         const label=create('label',null,'org-choice'),input=create('input')
         input.type='checkbox'
         input.value=group.id
         label.append(input,group.name)
         extra.append(label)
       }
+      drawResources()
+    }
+    function drawResources() {
+      problem.textContent=''
+      box.replaceChildren()
+      const subject=scope()
+      if(!subject)return update()
       const enabled=mode.value==='grant'
-      const granted=new Set(grants.filter(g=>g.scope_kind===subject.kind && g.scope_id===subject.id).map(resourceKey))
+      const ids=additional()
+      const targets=[subject.id,...ids].map(id=>new Set(grants.filter(g=>g.scope_kind===subject.kind&&g.scope_id===id).map(resourceKey)))
+      const granted=targets[0]
+      const available=catalog.filter(item=>{
+        if(ids.length&&!isEnterprise(item))return false
+        const key=resourceKey(item)
+        return targets.some(set=>set.has(key)!==enabled)
+      })
+      for(const item of selected)if(!available.includes(item))selected.delete(item)
+      update()
       const unavailable=subject.kind==='person'&&!people.find(p=>p.login===subject.id)?.enabled
-      const rows=catalog.filter(item=>granted.has(resourceKey(item))!==enabled)
+      const rows=available
         .map(item=>{
           const choice=create('input')
           choice.type='checkbox'
+          choice.checked=selected.has(item)
           choice.disabled=enabled && (!item.enabled||unavailable)
           choice.onchange=()=>{if(choice.checked) selected.add(item);else selected.delete(item)
             if(item.kind==='model'&&mode.value==='revoke')manualChoice=null
@@ -328,7 +347,9 @@ async function renderGroups(root,data,signal,initialLogin) {
           const label=create('label',null,'org-choice')
           label.append(choice,stack(item.title,subtitle(item)))
           const current=isEnterprise(item)&&grants.find(g=>g.scope_kind===subject.kind&&g.scope_id===subject.id&&g.kind==='skill'&&g.resource===item.resource)
-          const status=choice.disabled?'暂不可下发':current?'当前第 '+current.revision+' 版':granted.has(resourceKey(item))?'本范围已授权':'本范围未授权'
+          const status=choice.disabled?'暂不可下发':ids.length?
+            targets.filter(set=>set.has(resourceKey(item))).length+' / '+targets.length+' 组已有此版本':
+            current?'当前第 '+current.revision+' 版':granted.has(resourceKey(item))?'本范围已授权':'本范围未授权'
           return [label,status]
         })
       box.append(table(['选择资源','当前授权'],rows,enabled?'暂无可新增的资源。可先在企业技能库保存技能，或审核员工申请。':'此范围暂未直接获得资源。'))
@@ -336,7 +357,7 @@ async function renderGroups(root,data,signal,initialLogin) {
     target.onchange=mode.onchange=draw
     const bar=row(target,mode,summary,verify)
     bar.classList.add('org-assign')
-    main.append(bar,problem,extra,defaults,box,
+    main.append(bar,problem,extra,separate,defaults,box,
       paragraph('可同时选择模型、团队技能、只读表格和 MCP 工具。只下发技能不会开放数据。撤销只影响所选来源。'))
     draw()
   }

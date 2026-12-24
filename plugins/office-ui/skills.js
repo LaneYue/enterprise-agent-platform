@@ -21,37 +21,46 @@ function candidate(item) {
 
 export function provider(control,request,notify=()=>{},syncData=async()=>{}) {
   const stable=builtins.map(candidate)
-  const directories=new Map()
-  function discard(version) {
-    const pending=directories.get(version)
-    directories.delete(version)
+  // Keep the same grant object only while its version remains continuously visible.
+  const grants=new Map()
+  function discard(grant) {
+    const pending=grant.directory
+    delete grant.directory
     pending?.then(({root})=>rm(root,{recursive:true,force:true})).catch(()=>{})
   }
-  async function resources(version,skill) {
+  async function resources(grant,skill) {
     const pack=snapshot(skill.files)
     if(pack.digest!==skill.digest)throw Error('Invalid skill package')
-    const prior=directories.get(version)
+    const prior=grant.directory
     if(prior) {
       const {path}=await prior
-      if(await readPackage(path).then(item=>item.digest===pack.digest,()=>false))return path
-      if(directories.get(version)===prior)discard(version)
+      if(await readPackage(path,pack.files).then(item=>item.digest===pack.digest,()=>false))return path
+      if(grant.directory===prior)discard(grant)
     }
-    if(!directories.has(version)) {
+    if(grants.get(locator(skill))!==grant)return
+    if(!grant.directory) {
       const pending=realpath(tmpdir()).then(dir=>mkdtemp(join(dir,'wt-enterprise-'))).then(async root=>{
         try {return {root,path:await installPackage(root,pack)}}
         catch(error){await rm(root,{recursive:true,force:true});throw error}
       })
-      directories.set(version,pending)
-      pending.catch(()=>{if(directories.get(version)===pending)directories.delete(version)})
+      grant.directory=pending
+      pending.catch(()=>{if(grant.directory===pending)delete grant.directory})
     }
-    return (await directories.get(version)).path
+    return (await grant.directory).path
   }
   let changed, pending, initialized=false
   async function discover() {
     let entries=[],complete=false,tools=[]
     try {
       const {skills,data=[]}=await request('catalog','',control.signal)
+      control.signal.throwIfAborted()
       entries=skills.map(candidate)
+      const visible=new Set(entries.filter(item=>item.name.startsWith('org-')).map(item=>item.locator))
+      for(const [version,grant] of grants)if(!visible.has(version)){
+        grants.delete(version)
+        discard(grant)
+      }
+      for(const version of visible)if(!grants.has(version))grants.set(version,{})
       complete=true
       initialized=true
       await syncData(data)
@@ -61,8 +70,6 @@ export function provider(control,request,notify=()=>{},syncData=async()=>{}) {
       // after bootstrap. Built-ins and ordinary conversation remain usable.
       await syncData([]).catch(()=>{})
     }
-    // A failed poll is not evidence of withdrawal. New calls still require a live grant.
-    if(complete)for(const version of directories.keys())if(!entries.some(item=>item.locator===version))discard(version)
     const signature=JSON.stringify([entries,tools])
     if (changed!==undefined && changed!==signature) {
       control.invalidate()
@@ -81,7 +88,8 @@ export function provider(control,request,notify=()=>{},syncData=async()=>{}) {
   timer.unref()
   control.signal.addEventListener('abort',()=>{
     clearInterval(timer)
-    for(const version of directories.keys())discard(version)
+    for(const grant of grants.values())discard(grant)
+    grants.clear()
   },{once:true})
   return {
     name:'workthink',
@@ -110,11 +118,15 @@ export function provider(control,request,notify=()=>{},syncData=async()=>{}) {
       if (item) return {...summary,content:item.content}
       try {
         const enterprise=summary.name.startsWith('org-')
+        const grant=grants.get(version)
+        if(enterprise&&!grant)return undefined
         const command=enterprise?version.replace(':','@'):summary.name
         const {skill}=await request('skill',command,options.signal??control.signal)
         if (skill.name===summary.name && locator(skill)===version) {
           if(!enterprise)return {...summary,content:skill.content}
-          const path=await resources(version,skill)
+          if(grants.get(version)!==grant)return undefined
+          const path=await resources(grant,skill)
+          if(!path||grants.get(version)!==grant)return undefined
           return {...summary,content:skill.content,resourceBase:{kind:'directory',path}}
         }
       } catch (error) {
