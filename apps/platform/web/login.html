@@ -68,13 +68,24 @@
                 <input id="username" name="username" placeholder="输入工作账号" autocomplete="username" autocapitalize="off" spellcheck="false" required>
               </label>
 
-              <label class="field" id="passwordField">
-                <span class="field-head">
-                  <span class="field-caption" id="passwordLabel">密码</span>
-                  <button type="button" class="toggle-pw" id="togglePw" aria-label="显示密码">显示</button>
-                </span>
-                <input type="password" id="password" name="password" placeholder="输入密码" autocomplete="current-password" required>
-              </label>
+              <div class="field" id="passwordField">
+                <label class="field-caption" id="passwordLabel" for="password">密码</label>
+                <div class="pw-wrap">
+                  <input type="password" id="password" name="password" placeholder="输入密码" autocomplete="current-password" required>
+                  <button type="button" class="toggle-pw" id="togglePw" aria-label="显示密码" aria-pressed="false" aria-hidden="true" tabindex="-1" data-open="false" data-visible="false">
+                    <svg class="pw-eye" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <g class="pw-eye-closed">
+                        <path d="M3.2 10.6C5.6 14 8.6 15.6 12 15.6s6.4-1.6 8.8-5"/>
+                        <path d="M12 15.7v2.4M7.2 14.5l-1.3 2M16.8 14.5l1.3 2"/>
+                      </g>
+                      <g class="pw-eye-open">
+                        <path d="M2.5 12S6.1 6.3 12 6.3 21.5 12 21.5 12 17.9 17.7 12 17.7 2.5 12 2.5 12Z"/>
+                        <circle cx="12" cy="12" r="2.6"/>
+                      </g>
+                    </svg>
+                  </button>
+                </div>
+              </div>
 
               <label class="field" hidden id="activationLabel">
                 <span class="field-caption">个人启用码</span>

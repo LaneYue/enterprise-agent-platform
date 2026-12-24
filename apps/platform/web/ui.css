@@ -5,6 +5,7 @@
   --ink: #111111;
   --muted: #6e6e6a;
   --placeholder: #a4a49f;
+  --icon-muted: #a1a1aa;
   --card-bg: #ffffff;
   --card-line: rgba(0, 0, 0, 0.08);
   --card-shadow: 0 12px 36px -14px rgba(0, 0, 0, 0.075), 0 1px 3px rgba(0, 0, 0, 0.03);
@@ -34,6 +35,7 @@
     --ink: #f4f4f5;
     --muted: #9898a0;
     --placeholder: #585860;
+    --icon-muted: #71717a;
     --card-bg: #141416;
     --card-line: rgba(255, 255, 255, 0.09);
     --card-shadow: 0 24px 60px -18px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.05);
@@ -320,13 +322,6 @@ h1 {
   display: none;
 }
 
-.field-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
 .field-caption {
   display: block;
   font-size: 12px;
@@ -336,24 +331,111 @@ h1 {
   margin-bottom: 2px;
 }
 
-.field-head .field-caption {
-  margin-bottom: 0;
+.pw-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.pw-wrap input {
+  padding-right: 34px;
+}
+
+.field.is-readonly .pw-wrap input {
+  padding-right: 0;
+}
+
+/* Suppress Windows Edge built-in reveal icon so it never overlaps ours */
+.pw-wrap input::-ms-reveal,
+.pw-wrap input::-ms-clear {
+  display: none;
 }
 
 .toggle-pw {
+  position: absolute;
+  right: -6px;
+  top: 50%;
+  transform: translateY(-50%) scale(0.88);
+  width: 32px;
+  height: 32px;
+  padding: 0;
   border: 0;
-  padding: 2px 0;
+  border-radius: 999px;
   background: transparent;
-  color: var(--muted);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 500;
+  color: var(--icon-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
-  transition: color 150ms ease;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+              transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+              color 160ms ease,
+              visibility 0s linear 180ms;
 }
 
-.toggle-pw:hover {
+.pw-wrap input:not(:placeholder-shown) ~ .toggle-pw,
+.pw-wrap input:-webkit-autofill ~ .toggle-pw,
+.toggle-pw[data-visible="true"] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(-50%) scale(1);
+  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+              transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+              color 160ms ease,
+              visibility 0s linear 0s;
+}
+
+.toggle-pw:hover,
+.toggle-pw:focus-visible,
+.toggle-pw[data-open="true"] {
   color: var(--ink);
+}
+
+.toggle-pw:focus-visible {
+  outline: 1.5px solid var(--rule-field-hover);
+  outline-offset: -2px;
+}
+
+.pw-wrap input:not(:placeholder-shown) ~ .toggle-pw:active,
+.pw-wrap input:-webkit-autofill ~ .toggle-pw:active,
+.toggle-pw[data-visible="true"]:active {
+  transform: translateY(-50%) scale(0.92);
+}
+
+.pw-eye {
+  display: block;
+  overflow: visible;
+}
+
+.pw-eye-closed,
+.pw-eye-open {
+  transform-origin: 12px 12px;
+  transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1), transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pw-eye-closed {
+  opacity: 1;
+  transform: scaleY(1);
+}
+
+.pw-eye-open {
+  opacity: 0;
+  transform: scaleY(0.35);
+}
+
+.toggle-pw[data-open="true"] .pw-eye-closed {
+  opacity: 0;
+  transform: scaleY(0.45);
+}
+
+.toggle-pw[data-open="true"] .pw-eye-open {
+  opacity: 1;
+  transform: scaleY(1);
 }
 
 .field input {
