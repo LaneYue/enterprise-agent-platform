@@ -50,7 +50,7 @@ export function deployment(env = process.env, create = false) {
   if (!existsSync(file)) {
     if (!create) throw new Error('请先启动平台。')
     const port = Number(env.WORKTHINK_PLATFORM_PORT || 3090)
-    if (!validPort(port)) throw new Error('平台端口应在 1024 至 65535 之间，避开现有 3080。')
+    if (!validPort(port)) throw new Error('平台端口应在 1024 至 65535 之间，避开管理后台 3080。')
     mkdirSync(state, { recursive:true, mode:0o700 })
     const keys = Object.fromEntries(keyNames.map(name => [name, secret()]))
     const relayBridge = env.WORKTHINK_RELAY_BRIDGE ?? (process.platform==='linux' ? detectRelayBridge() : undefined)

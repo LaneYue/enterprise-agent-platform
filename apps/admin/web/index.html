@@ -23,8 +23,15 @@
     <div class="locked-card">
       <div class="brand"><img class="brand-logo" src="/logo.png" alt="">WorkThink</div>
       <h1>管理后台</h1>
-      <p id="reason">正在验证本机管理员身份…</p>
-      <p id="how" hidden>在开发机的项目目录运行以下命令，再打开生成的管理入口文件：<code>npm run platform -- admin</code></p>
+      <p id="reason" role="status">正在验证本机管理员身份…</p>
+      <form id="how" hidden>
+        <label>管理员账号<input name="login" autocomplete="username" required maxlength="80"></label>
+        <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
+        <button class="primary" type="submit">登录管理后台</button>
+        <details><summary>首次设置或忘记密码</summary>
+          <p>在宿主机的项目目录运行<code>npm run platform -- admin</code>打开生成的文件，进入后台后选择「设置管理员账号」。</p>
+        </details>
+      </form>
     </div>
   </section>
   <div id="app" hidden>
@@ -55,6 +62,7 @@
           <span id="deployment"></span>
         </div>
         <button id="appearance"><svg viewBox="0 0 24 24"><path d="M2.5 4.5h19v13h-19zM12 17.5V21m-4 0h8"/></svg><span id="setting">外观 · 跟随系统</span></button>
+        <button id="setup" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>设置管理员账号</button>
         <button id="logout"><svg viewBox="0 0 24 24"><path d="M9 4H4v16h5M9 12h12m-5-5 5 5-5 5"/></svg>退出管理</button>
       </div>
     </aside>

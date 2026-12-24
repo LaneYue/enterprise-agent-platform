@@ -88,6 +88,7 @@ async function startDeployment(cfg, rebuild) {
     }
     await launchScheduler(cfg,pool)
     console.log('workthink 平台入口', cfg.origin)
+    if(cfg.port===3090)console.log('WorkThink 管理后台 http://localhost:3080/，首次设置请运行 npm run platform -- admin')
   } finally {release?.();await pool.end()}
 }
 
