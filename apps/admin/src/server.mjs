@@ -1,8 +1,10 @@
 import { createServer } from 'node:http'
 import { once } from 'node:events'
+import { renameSync, writeFileSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { activationURL, digest, token, validToken, validAccount, validLogin, event } from '../../platform/src/shared.mjs'
+import { activationURL, digest, token, validToken, validAccount, validLogin, event,
+  hashPassword, verifyPassword, validPassword } from '../../platform/src/shared.mjs'
 import { invite, setEnabled } from '../../scheduler/src/cli.mjs'
 import { setModelScope } from '../../scheduler/src/usage.mjs'
 import { configureModel, restartConfiguredWorkspace } from '../../scheduler/src/model-access.mjs'
@@ -52,6 +54,12 @@ function setCookie(res,value) {
 
 export async function startAdmin(cfg,pool,host,ensureRelay) {
   const sessions=new Map()
+  const accountFile=join(cfg.state,'admin-account.json')
+  let account=await readFile(accountFile,'utf8').then(JSON.parse).catch(error=>{
+    if(error.code!=='ENOENT')throw error
+    return null
+  })
+  let attempts=[]
   const reading=metrics(host,{pool})
   const actions=new Set()
   const assets=new Map()
@@ -80,27 +88,43 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
     res.setHeader('x-content-type-options','nosniff')
     res.setHeader('referrer-policy','no-referrer')
     res.setHeader('x-frame-options','DENY')
+    if(req.method==='GET' && req.url==='/' && ['localhost:3080','127.0.0.1:3080'].includes(req.headers.host) && cfg.adminPort===3080) {
+      res.writeHead(302,{location:origin+'/'})
+      return res.end()
+    }
     check('http://'+req.headers.host===origin,421,'请从管理入口访问。')
     const path=req.url
     if (req.method==='GET' && assets.has(path)) return send(res,200,...assets.get(path))
     const method=req.method
     check(method==='POST' || method==='GET',405)
     const now=Date.now()
-    for (const [key,deadline] of sessions) if (deadline<=now) sessions.delete(key)
+    for (const [key,entry] of sessions) if (entry.deadline<=now) sessions.delete(key)
     if (method==='POST' && path==='/api/session') {
-      const {ticket}=await input(req,origin)
-      check(validToken(ticket))
-      const claim=await pool.query('DELETE FROM admin_tickets WHERE hash=$1 AND expires_at>now()',[digest(ticket)])
-      check(claim.rowCount,401,'启用链接已被使用或已过期。')
-      const raw=token()
-      sessions.set(digest(raw),now+3600000)
-      setCookie(res,raw)
+      const {ticket,login,password}=await input(req,origin)
+      const current=account
+      if(ticket!==undefined) {
+        check(validToken(ticket))
+        const claim=await pool.query('DELETE FROM admin_tickets WHERE hash=$1 AND expires_at>now()',[digest(ticket)])
+        check(claim.rowCount,401,'启用链接已被使用或已过期。')
+      } else {
+        attempts=attempts.filter(time=>time>Date.now()-60000)
+        check(attempts.length<5,429,'尝试次数过多，请稍后再试。')
+        attempts.push(Date.now())
+        check(validLogin(login)&&validPassword(password)&&await verifyPassword(password,current?.hash)&&
+          login===current?.login,401,'管理员账号或密码错误。')
+        attempts=[]
+      }
       await event(pool,null,'admin_login')
+      check(current===account,401,'管理员账号已更新，请重新登录。')
+      const raw=token()
+      sessions.set(digest(raw),{deadline:now+3600000,setup:ticket!==undefined})
+      setCookie(res,raw)
       return send(res,200,{ok:true})
     }
     const session=cookie(req)
-    check(validToken(session) && sessions.has(digest(session)),401,'请使用本机管理员入口登录。')
-    if (method==='GET' && path==='/api/overview') return send(res,200,await dashboard(cfg,pool,reading))
+    const entry=validToken(session)&&sessions.get(digest(session))
+    check(entry,401,'请使用独立的管理员账号登录。')
+    if (method==='GET' && path==='/api/overview') return send(res,200,{...await dashboard(cfg,pool,reading),setup:entry.setup})
     check(method==='POST',404)
     if(path==='/api/report') {
       const result=await report(pool,await input(req,origin),res)
@@ -120,6 +144,25 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
       finally {actions.delete(':import')}
     }
     const body=await input(req,origin,256*1024)
+    if(path==='/api/admin-account') {
+      const key=digest(session)
+      check(sessions.get(key)?.setup,403,'请通过本机一次性入口设置管理员账号。')
+      const {login,password}=body
+      check(validLogin(login)&&validPassword(password),400,'请填写有效账号和 8 至 256 个字符的密码。')
+      const next={login,hash:await hashPassword(password)}
+      await pool.query('DELETE FROM admin_tickets')
+      check(sessions.get(key)?.deadline>Date.now(),401,'请重新登录。')
+      // Keep the file replacement and session revocation in the same event-loop turn.
+      const tmp=accountFile+'.'+token()
+      writeFileSync(tmp,JSON.stringify(next),{flag:'wx',mode:0o600})
+      renameSync(tmp,accountFile)
+      account=next
+      attempts=[]
+      sessions.clear()
+      setCookie(res,null)
+      await event(pool,null,'admin_account_set')
+      return send(res,200,{ok:true})
+    }
     if(path==='/api/people') return send(res,200,await managePeople(cfg,pool,body))
     if(path==='/api/groups') {
       if(body.action==='assign'&&body.enabled&&body.proof&&Array.isArray(body.resources)&&
@@ -201,7 +244,8 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
     if (error instanceof PublicError) return send(res,error.status,{error:error.message})
     send(res,503,{error:'服务暂时不可用，请稍后重试。'})
   }))
-  server.listen(0,'127.0.0.1')
+  // Isolated recovery and test deployments run alongside the main platform.
+  server.listen(cfg.port===3090?3080:0,'127.0.0.1')
   await once(server,'listening')
   const port=server.address().port
   cfg.adminPort=port

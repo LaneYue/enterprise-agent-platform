@@ -36,7 +36,7 @@ function filters(input) {
     u.input_tokens+u.cached_tokens+u.output_tokens AS tokens`:`a.seq AS id,a.occurred_at AS time,${account} AS login,a.kind,a.resource,a.source,a.generation,
     a.kind IN ('login','logout','activated','password_changed','password_upgraded','wake_requested','skill_save','skill_share','skill_cancel','skill_delete',
       'skill_toggle','skill_restore','data_read','data_denied','mcp_call','mcp_denied') AS "employeeAction",
-    coalesce(a.actor,CASE WHEN a.kind IN ('admin_login','admin_logout','legacy_imported','invitation_issued','disabled','enabled','model_granted',
+    coalesce(a.actor,CASE WHEN a.kind IN ('admin_login','admin_logout','admin_account_set','legacy_imported','invitation_issued','disabled','enabled','model_granted',
       'model_revoked','policy_changed','budget_changed','skill_approved','skill_rejected','skill_revoked','department_changed',
       'data_published','data_granted','data_revoked','restored') THEN 'admin'
       WHEN a.kind IN ('login','logout','activated','password_changed','password_upgraded','wake_requested','skill_save','skill_share','skill_cancel','skill_delete',
