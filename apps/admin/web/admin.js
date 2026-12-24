@@ -21,7 +21,7 @@ const pages={
 }
 const stateNames={new:'未进入',starting:'启动中',queued:'等待中',ready:'运行中',failed:'异常',stopped:'已停止',
   disabled:'已停用',waiting:'待启用'}
-const eventNames={admin_login:'管理员登录',admin_logout:'管理员退出',invitation_issued:'发出邀请',login:'登录',
+const eventNames={admin_login:'管理员登录',admin_logout:'管理员退出',admin_account_set:'设置管理员账号',invitation_issued:'发出邀请',login:'登录',
   enterprise_created:'创建企业技能',enterprise_imported:'导入企业技能',enterprise_update:'升级企业技能',enterprise_rollback:'回退企业技能',
   logout:'退出登录',activated:'启用账号',model_default:'设置默认模型',model_granted:'授予模型访问',model_revoked:'撤销模型访问',enabled:'恢复账号',
   skill_save:'保存个人技能',skill_restore:'恢复技能版本',skill_toggle:'更新技能状态',skill_delete:'删除个人技能',
@@ -94,7 +94,7 @@ function setOptions(node,...items) {
   else node.replaceChildren(...items)
 }
 enhanceSelect(el('filter'))
-for(const item of document.querySelectorAll('nav button,#invite,#logout')) {
+for(const item of document.querySelectorAll('nav button,#invite,#setup,#logout')) {
   const label=item.textContent.trim()
   item.dataset.title=label
   item.title=label
@@ -682,6 +682,7 @@ async function load() {
     const overview=await request('overview')
     if(signal.aborted) return
     data=overview
+    el('setup').hidden=!overview.setup
     el('locked').hidden=true
     el('app').hidden=false
     el('warning').hidden=true
@@ -747,6 +748,34 @@ el('form').onsubmit=async event=>{
   } catch(error) {
     if(!signal.aborted&&action===submit)el('problem').textContent=error.message
   } finally {if(!signal.aborted)busyDialog(false)}
+}
+el('how').onsubmit=async event=>{
+  event.preventDefault()
+  const form=event.currentTarget
+  const submit=form.querySelector('button')
+  if(submit.disabled)return
+  submit.disabled=true
+  try {
+    await request('session',{login:form.elements.login.value.trim(),password:form.elements.password.value})
+    form.reset()
+    await load()
+  } catch(error) {
+    el('reason').textContent=error.message
+    form.elements.password.value=''
+    form.elements.password.focus()
+  } finally {submit.disabled=false}
+}
+el('setup').onclick=()=>{
+  dialog('设置管理员账号','保存并重新登录',async()=>{
+    if(password.value!==confirm.value)throw Error('两次输入的密码不一致。')
+    await request('admin-account',{login:login.value.trim(),password:password.value})
+    lock('管理员账号已保存，请使用新密码登录。')
+  })
+  const login=field('管理员账号','','text',{required:true,autocomplete:'username',placeholder:'小写字母、数字开头的短账号或邮箱'})
+  const password=field('新密码','','password',{required:true,autocomplete:'new-password',placeholder:'8 至 256 个字符'})
+  const confirm=field('确认新密码','','password',{required:true,autocomplete:'new-password'})
+  el('fields').append(paragraph('保存后会替换本部署的管理员账号，并退出所有管理会话。'))
+  login.focus()
 }
 async function init() {
   const ticket=new URLSearchParams(location.hash.slice(1)).get('ticket')

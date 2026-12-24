@@ -372,6 +372,10 @@ svg{display:block;flex:none;width:16px;height:16px;fill:none;stroke:currentColor
 }
 .locked h1{margin:20px 0 8px;font-size:22px}
 .locked p{margin-top:10px;color:var(--muted);line-height:1.65}
+#how{display:grid;gap:16px;margin-top:22px}
+#how label{display:grid;gap:7px}
+#how input,#how button{width:100%;min-height:42px}
+#how summary{cursor:pointer;color:var(--muted)}
 code{
   display:block;
   margin:12px 0 2px;

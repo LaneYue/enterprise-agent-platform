@@ -51,6 +51,18 @@ await withLab(async lab=>{
     }
     await line(user.name).waitFor()
     const origin=new URL(page.url()).origin
+    const adminPassword=token()
+    await click('设置管理员账号')
+    await formInput('管理员账号').fill('operator')
+    await formInput('新密码').fill(adminPassword)
+    await formInput('确认新密码').fill(adminPassword)
+    await wait('admin-account',()=>click('保存并重新登录',dialog))
+    await page.locator('#how').waitFor()
+    await page.locator('#how [name=login]').fill('operator')
+    await page.locator('#how [name=password]').fill(adminPassword)
+    await wait('overview',()=>click('登录管理后台'))
+    await line(user.name).waitFor()
+    assert(await page.locator('#setup').isHidden())
     const request=(path,body)=>page.evaluate(async({path,body})=>{
       const r=await fetch('/api/'+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})
       return {status:r.status,result:await r.json()}
@@ -58,7 +70,7 @@ await withLab(async lab=>{
     const outsider=await user.context.newPage()
     await outsider.goto(origin)
     await outsider.locator('#how').waitFor()
-    for(const path of ['people','groups','mcp','provider','report','maintenance','model']) {
+    for(const path of ['admin-account','people','groups','mcp','provider','report','maintenance','model']) {
       const status=await outsider.evaluate(async path=>(await fetch('/api/'+path,{
         method:'POST',headers:{'content-type':'application/json'},body:'{}'})).status,path)
       assert.equal(status,401,path)

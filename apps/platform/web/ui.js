@@ -414,15 +414,41 @@ function setSubmitState(state, label, animate = true) {
 }
 
 const togglePw = el('togglePw')
+function syncPasswordToggle() {
+  if (!togglePw) return
+  const pw = el('password')
+  const hasValue = Boolean(pw && pw.value.length > 0)
+  if (!hasValue && pw && pw.type !== 'password') {
+    pw.type = 'password'
+    togglePw.dataset.open = 'false'
+    togglePw.setAttribute('aria-pressed', 'false')
+    togglePw.setAttribute('aria-label', '显示密码')
+  }
+  const active = hasValue && !togglePw.hidden
+  togglePw.dataset.visible = String(active)
+  togglePw.tabIndex = active ? 0 : -1
+  togglePw.setAttribute('aria-hidden', active ? 'false' : 'true')
+}
 if (togglePw) {
+  el('password').addEventListener('input', syncPasswordToggle)
+  el('password').addEventListener('change', syncPasswordToggle)
+  togglePw.addEventListener('mousedown', event => event.preventDefault())
   togglePw.addEventListener('click', () => {
     const pw = el('password')
     const show = pw.type === 'password'
+    const start = pw.selectionStart
+    const end = pw.selectionEnd
     pw.type = show ? 'text' : 'password'
-    togglePw.textContent = show ? '隐藏' : '显示'
+    togglePw.dataset.open = String(show)
+    togglePw.setAttribute('aria-pressed', String(show))
     togglePw.setAttribute('aria-label', show ? '隐藏密码' : '显示密码')
-    pw.focus()
+    syncPasswordToggle()
+    if (document.activeElement !== pw) pw.focus()
+    if (start !== null && end !== null) {
+      try { pw.setSelectionRange(start, end) } catch {}
+    }
   })
+  syncPasswordToggle()
 }
 
 el('username').addEventListener('keydown', event => {
@@ -507,7 +533,13 @@ function promptPasswordChange(username, password) {
   el('username').value = username
   el('password').value = password
   el('password').type = 'password'
-  if (togglePw) togglePw.hidden = true
+  if (togglePw) {
+    togglePw.hidden = true
+    togglePw.dataset.open = 'false'
+    togglePw.setAttribute('aria-pressed', 'false')
+    togglePw.setAttribute('aria-label', '显示密码')
+    syncPasswordToggle()
+  }
   el('username').readOnly = el('password').readOnly = true
   el('usernameLabel').classList.add('is-readonly')
   el('passwordField').classList.add('is-readonly')
@@ -549,6 +581,7 @@ el('auth').addEventListener('submit', async event => {
     const result = await authWork
     if (result?.mustChangePassword) return promptPasswordChange(username, password)
     el('password').value = el('confirm').value = el('newPassword').value = el('activationCode').value = ''
+    syncPasswordToggle()
 
     // Start workspace wake concurrently while the Monochrome Optical Silver sweep turns the page
     const ensurePromise = api('workspace/ensure', {})

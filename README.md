@@ -13,7 +13,7 @@
 
 **默认架构为方案 A，每位员工一个独立 Docker 环境。** Agent 直接使用容器内的 Bash、Python、pip、pipx 和 npm，可自行装包、编写脚本、运行、纠错和复用工具。多用户平台的新会话默认使用「工作区内修改」，优先在工作区内创建环境和安装依赖。日常任务无需另外提交到计算服务，无需逐条批准命令或包名。
 
-当前版本可在一台开发机上验证统一登录、按需启动和独立工作区。只绑定回环地址，请使用模拟材料。平台与原 3080 服务的账号、文件和模型配置相互独立。
+当前版本可在一台开发机上验证统一登录、按需启动和独立工作区。只绑定回环地址，请使用模拟材料。共享版已废弃。启动前请确认旧服务已释放 3080。管理后台使用本机 3080，员工端使用 3090，3091 仅供容器内部通信。
 
 ## 当前版本与交付状态
 
@@ -34,7 +34,7 @@ npm run platform -- invite demo
 打开最后一条命令给出的本地 HTML 文件，点击「设置密码并进入个人工作区」。启用链接在 24 小时内可用一次。以后从 [workthink 统一入口](http://127.0.0.1:3090/) 登录，平台会启动或恢复本人的 DSH。每位员工使用独立账号，登录后浏览器会转到该员工专属的 `*.localhost` 地址。
 
 - `npm run platform -- status` 查看调度器和个人环境状态。
-- `npm run platform -- admin` 生成本机管理员一次性入口。打开输出的 HTML 文件，进入[第四阶段管理后台](docs/development/phase-4.md)。可批量邀请员工、分组下发资源、配置模型授权、查看 Token 用量和审计记录、管理备份与独立恢复。
+- 日常从 [WorkThink 管理后台](http://localhost:3080/) 使用独立管理员账号登录。首次设置或重置时，在宿主机运行 `npm run platform -- admin`，打开输出的 HTML 文件，点击「进入管理后台」→「设置管理员账号」。详见[管理手册](docs/development/phase-4.md)。可批量邀请员工、分组下发资源、配置模型授权、查看 Token 用量和审计记录、管理备份与独立恢复。
 - 员工从左下角「技能库」使用[办公技能和报表模板](docs/development/phase-3.md)，也可在对话中输入 `/wt-monthly` 等原生命令。管理员可将员工提交的具体版本发布给指定员工、部门、跨部门用户组或全员。
 - 管理员可[导入企业数据表](docs/development/phase-3.md#企业数据表与-mcp)，或登记企业只读 MCP，按个人、部门、组或全员分别授权。员工在「技能库 → 企业数据」选表，Agent 通过只读 MCP 接口取得副本并分析。试点使用合成数据。
 - 通过「技能库 → 创建技能」描述需求、手动编写或导入，也可直接在普通对话中让 Agent 建立[个人技能包](docs/development/phase-3.md#个人技能包)。个人包保存在个人卷，仅供本人使用。
@@ -45,7 +45,7 @@ npm run platform -- invite demo
 - `npm run platform -- stop` 停止这套服务及其个人容器，保留数据库和个人卷。用 `npm run platform -- up --no-build` 恢复已有镜像。
 - 请妥善保管 `.local/platform/` 中的本机密钥和启用文件。不要提交或公开分享。
 
-统一入口不会自动继承 3080 的模型授权。登录和编辑 Word 无需模型密钥。对话前，管理员需在后台[配置可用模型与默认值](docs/development/phase-4.md#配置和切换模型)，或明确选用[宿主 DeepSeek 凭据](docs/development/platform.md#为个人工作区启用模型)。未授权时可能显示「暂无可用模型」或 `MISSING_CREDENTIAL`。平台只统计 Token，不设 Token 总量上限。外部调用可能产生费用。
+统一入口不会自动继承旧共享版的模型授权。登录和编辑 Word 无需模型密钥。对话前，管理员需在后台[配置可用模型与默认值](docs/development/phase-4.md#配置和切换模型)，或明确选用[宿主 DeepSeek 凭据](docs/development/platform.md#为个人工作区启用模型)。未授权时可能显示「暂无可用模型」或 `MISSING_CREDENTIAL`。平台只统计 Token，不设 Token 总量上限。外部调用可能产生费用。
 
 ## 单独运行个人 Docker
 
@@ -61,24 +61,24 @@ docker compose -f infra/docker/compose.yaml up --build -d --wait
 
 个人环境保存在独立数据卷中。重建容器后，工作区、安装的工具和默认虚拟环境可以继续使用。详见[运行与验收](docs/development/workthink.md#个人-docker-环境)。
 
-## 兼容启动 · 本机 Node.js
+## 旧共享版兼容启动 · 仅供迁移排查
 
-此方式保留原 Web 行为，默认仅监听本机回环地址，不加载个人容器的执行配置。需要 Node.js `^24.22.3 || >=26.13.1` 和 npm。已在 Windows 的 Node.js 24.22.3、npm 11 上验证。首次安装需能访问 npm 官方源。
+旧版默认端口与管理后台冲突，下面用独立端口临时启动。此方式保留原 Web 行为，默认仅监听本机回环地址，不加载个人容器的执行配置。需要 Node.js `^24.22.3 || >=26.13.1` 和 npm。已在 Windows 的 Node.js 24.22.3、npm 11 上验证。首次安装需能访问 npm 官方源。
 
 ```sh
 npm ci
 npm run setup
 npm run doctor
-npm start
+WORKTHINK_PORT=3088 npm start
 ```
 
-访问 [workthink](http://127.0.0.1:3080/)。首次使用独立目录时，按页面引导创建管理员账号。已有数据的环境如果意外出现初始化页，请停止操作并检查数据目录。首次使用真实模型前，由管理员在受信环境中配好模型服务。只测试界面、登录和 Word 编辑无需模型密钥。
+访问 [旧版 WorkThink](http://127.0.0.1:3088/)。首次使用独立目录时，按页面引导创建管理员账号。已有数据的环境如果意外出现初始化页，请停止操作并检查数据目录。首次使用真实模型前，由管理员在受信环境中配好模型服务。只测试界面、登录和 Word 编辑无需模型密钥。
 
 ### 在线编辑 Word 和 Excel
 
 3090 多用户版在 Linux x64 个人容器中默认用 LibreOffice Kit 编辑 DOCX、XLSX 和 PPTX。打开 Excel 后，单击单元格或在地址栏输入位置，在 fx 栏输入数值或公式，按回车写入。打开 PowerPoint 后，从底部菜单切换幻灯片，双击已有文本框修改文字。点击「保存」或按 Ctrl+S 写回文件。Word 首次加载遇到引擎错误时可选「用 SuperDoc 打开」。Linux 编辑依赖 workthink 的版本兼容补丁，升级和回退见[编辑指南](docs/development/office-editor.md)。
 
-3080 本机版默认使用 SuperDoc。在支持原生编辑的 Windows 或 macOS 主机上，先保存工作并停止已有实例，再使用 `npm run start:office` 启动。
+旧共享版默认使用 SuperDoc。在支持原生编辑的 Windows 或 macOS 主机上，先保存工作并停止已有实例，再使用 `npm run start:office` 启动。
 
 在文件树或对话交付卡中打开 `.docx`、`.xlsx`、`.pptx`。在 Word 里选中文字，在浮框写下要求，按回车或点圆形勾选键发送。Ctrl+Enter 可把选区带入对话草稿。Agent 改完自动保存，包括当前文档已有的手动编辑。对话列出原文、修改后内容和修改说明，右侧临时高亮改写范围。点击其他区域可收起高亮，点「定位修改」可再次查看。继续编辑前可点工具栏的「撤销改写」恢复并保存。建议先用副本试用。详见[原生编辑试用指南](docs/development/office-editor.md)。
 
@@ -100,7 +100,7 @@ npm start
 | `WORKTHINK_OFFICE_EDITOR` | 未设置 | `native` 试用官方引擎，等效于 `npm run start:office`。未设置时保留原编辑器 |
 | `WORKTHINK_EXISTING_WEB` | 未设置 | 值为 `1` 时检查并叠加兼容的旧 Web 配置，详见开发指南 |
 
-如果已启动，请使用现有页面。同一份运行数据只能交给一个进程使用。本机实测沿用 3080 和 3090。[临时回归](docs/development/platform.md#本机实测与临时部署)需要独立实例时，在新的 PowerShell 窗口另设数据目录和空闲端口，测试完停止。
+如果已启动，请使用现有页面。同一份运行数据只能交给一个进程使用。请勿占用管理端 3080 和员工端 3090。[临时回归](docs/development/platform.md#本机实测与临时部署)需要独立实例时，在新的 PowerShell 窗口另设数据目录和空闲端口，测试完停止。
 
 ```powershell
 $env:WORKTHINK_HOME = Join-Path $HOME '.workthink-dev'
