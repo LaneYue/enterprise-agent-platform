@@ -15,6 +15,7 @@ async function renderGroups(root,data,signal,initialLogin) {
   const {groups,people,catalog,grants,departments}=state
   const category={model:'模型',skill:'团队技能',mcp:'MCP 工具',data:'只读数据表'}
   const resourceKey=item=>JSON.stringify([item.kind,item.resource,item.revision])
+  const isEnterprise=item=>item.kind==='skill'&&item.resource.startsWith('org-')
   const modelId=item=>item.resource.slice(item.resource.indexOf('/')+1)
   const subtitle=item=>item.kind==='model'?'模型 · '+modelId(item):category[item.kind]+' · 第 '+item.revision+' 版'+
     (item.kind==='skill'?'':' · '+item.resource)
@@ -75,10 +76,11 @@ async function renderGroups(root,data,signal,initialLogin) {
     const rows=items.map((item,i)=>{
       const controls=create('div',null,'actions')
       controls.append(actionButton('预览',async()=>{
+        const detail=++lookup
         try {
           const pack=await api({action:'detail',name:item.name,revision:item.revision})
-          if(live()&&token===lookup)preview(pack)
-        } catch(error){if(live())message(error.message)}
+          if(live()&&detail===lookup&&!el('modal').open)preview(pack)
+        } catch(error){if(live()&&detail===lookup)message(error.message)}
       }))
       if(item.name!==items[i-1]?.name)controls.append(actionButton('添加新版本',()=>editPackage(item),'primary'))
       return [stack(item.title,'/'+item.name), '第 '+item.revision+' 版',item.scopes.join('、')||'未下发',num(controls)]
@@ -103,6 +105,7 @@ async function renderGroups(root,data,signal,initialLogin) {
       el('fields').append(box)
     }
     function editPackage(item,mode='write') {
+      lookup++
       const heading=item?'添加新版本':'准备企业技能'
       const inspect=async()=>{
         const body={action:'preview',revision:item?.revision??0,name:item?.name}
@@ -244,7 +247,6 @@ async function renderGroups(root,data,signal,initialLogin) {
     problem.setAttribute('role','alert')
     const selected=new Set()
     const extra=create('div',null,'org-line')
-    const isEnterprise=item=>item.kind==='skill'&&item.resource.startsWith('org-')
     const verify=action('预览影响',async()=>{
       const payload={action:'assign',scope:scope(),enabled:mode.value==='grant',
         resources:[...selected].map(({kind,resource,revision})=>({kind,resource,revision}))}
@@ -363,11 +365,14 @@ async function renderGroups(root,data,signal,initialLogin) {
         output.append(paragraph(result.groups.length?'所在用户组 · '+result.groups.join('、'):'暂未加入用户组'))
         const byResource=new Map()
         for(const grant of result.grants) {
-          const id=resourceKey(grant)
+          const id=isEnterprise(grant)?grant.resource:resourceKey(grant)
           if(!byResource.has(id)) byResource.set(id,{item:grant,sources:[]})
-          byResource.get(id).sources.push(grant.source)
+          const entry=byResource.get(id)
+          if(grant.revision>entry.item.revision)entry.item=grant
+          entry.sources.push(grant.source+(isEnterprise(grant)?' 第 '+grant.revision+' 版':''))
         }
-        const rows=[...byResource.values()].map(({item,sources})=>[stack(item.title,subtitle(item)),sources.join('、')])
+        const rows=[...byResource.values()].map(({item,sources})=>[
+          stack(item.title,isEnterprise(item)?'当前生效 · 第 '+item.revision+' 版':subtitle(item)),sources.join('、')])
         if(employee?.enabled&&employee.hostSource)
           rows.unshift([stack('DeepSeek · '+families[employee.models],'个人直授'),sources[employee.hostSource]])
         if(result.grants.some(g=>g.kind==='model'))output.append(paragraph(
@@ -401,12 +406,18 @@ async function renderGroups(root,data,signal,initialLogin) {
       if(payload.action==='assign' && payload.scope.kind!=='person')
         content.append(paragraph('范围会随成员变化，后续加入的员工同样适用。'))
       if(preview.choice) content.append(paragraph('本范围新会话默认模型 · '+(preview.choice.label??'无')))
+      for(const item of preview.unchanged??[])content.append(paragraph('/'+item.resource+' 已有第 '+item.revision+' 版，无需重复下发。'))
       for(const old of preview.replacements??[])content.append(paragraph('/'+old.resource+' 将替换当前第 '+old.revision+' 版。'))
-      if(preview.impacts.some(i=>i.item.resource.startsWith('org-')))
+      if(preview.impacts.some(i=>isEnterprise(i.item)))
         content.append(paragraph('同一企业技能有多个授权来源时，员工使用仍获授权的最高版本。'))
       for(const impact of preview.impacts) {
         content.append(stack(impact.item.title,subtitle(impact.item)))
-        add(preview.replacements?.some(old=>old.resource===impact.item.resource)?'切换版本':'新增可用',impact.gain)
+        const version=n=>n?'第 '+n+' 版':'无权限'
+        for(const {login,before,after,sources} of impact.versions) {
+          const change=before===after?'仍为'+version(after):version(before)+' → '+version(after)
+          content.append(paragraph(login+' · '+change+(sources.length?'（其他来源：'+sources.join('、')+'）':'')))
+        }
+        add('新增可用',impact.gain)
         add('失去权限',impact.lose)
         add('仍可使用',impact.keep.map(p=>p.login+'（'+p.sources.join('、')+'）'))
         add('账号或服务已停用',impact.inactive)

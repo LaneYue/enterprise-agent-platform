@@ -138,16 +138,19 @@ function assignment(snapshot,input) {
   const selected=resources.map(value=>{
     check(value && typeof value.resource==='string' && Number.isInteger(value.revision),'请选择资源及版本。',400)
     const item=catalog.get(key(value))
-    check(item && (!enabled||item.enabled) && assigned.has(key(item))!==enabled)
+    check(item && (!enabled||item.enabled) && (assigned.has(key(item))!==enabled ||
+      (enabled && input.additionalGroups!==undefined && enterprise(item))))
     return item
   })
   check(new Set(selected.map(key)).size===selected.length,'不能重复选择同一资源。',400)
   const packages=selected.filter(enterprise)
   check(new Set(packages.map(p=>p.resource)).size===packages.length,'同一企业技能每次只能选择一个版本。',400)
+  const unchanged=enabled?packages.filter(p=>assigned.has(key(p))):[]
+  const changes=selected.filter(item=>!unchanged.includes(item))
   const replacements=enabled?snapshot.grants.filter(g=>g.scope_kind===scope.kind&&g.scope_id===scope.id&&
-    enterprise(g)&&packages.some(p=>p.resource===g.resource)):[]
+    enterprise(g)&&changes.some(p=>enterprise(p)&&p.resource===g.resource)):[]
   const choice=preference(snapshot,scope,enabled,selected,input)
-  return {action:'assign',scope,enabled,resources:selected,affected:scope.members,choice,replacements}
+  return {action:'assign',scope,enabled,resources:changes,unchanged,affected:scope.members,choice,replacements}
 }
 
 function membership(snapshot,input) {
@@ -180,34 +183,43 @@ function membership(snapshot,input) {
 async function preview(cfg,db,snapshot,plan,batch) {
   const {scope,resources,affected}=plan
   const people=new Map(snapshot.people.map(e=>[e.login,e]))
-  const retained=new Map()
+  const retained=new Map(),before=new Map()
+  const identity=(item,login)=>(enterprise(item)?item.resource:key(item))+'/'+login
   if(resources.length && affected.length) {
     for(const row of await actual(db,affected)) {
+      const id=identity(row,row.login)
+      if(enterprise(row))before.set(id,Math.max(before.get(id)??0,row.revision))
       if(row.scope_kind===scope.kind && row.scope_id===scope.id) continue
       if(batch && row.scope_kind==='group' && batch.has(row.scope_id))continue
-      const id=(enterprise(row)?row.resource:key(row))+'/'+row.login
       if(!retained.has(id)) retained.set(id,[])
-      retained.get(id).push(row.source+(enterprise(row)?' 第 '+row.revision+' 版':''))
+      retained.get(id).push(row)
     }
   }
   const removed=new Set(plan.removed),added=new Set(plan.added)
   const impacts=resources.map(item=>{
-    const gain=[],lose=[],keep=[],inactive=[]
+    const gain=[],lose=[],keep=[],inactive=[],versions=[]
     for(const login of affected) {
-      const sources=retained.get((enterprise(item)?item.resource:key(item))+'/'+login)
+      const id=identity(item,login),others=retained.get(id)??[]
+      const removing=plan.enabled===false || removed.has(login)
       if(!item.enabled || !people.get(login).enabled) inactive.push(login)
-      else if(sources) keep.push({login,sources})
-      else if(plan.enabled===false || removed.has(login)) lose.push(login)
+      else if(enterprise(item)) {
+        const after=others.reduce((max,g)=>Math.max(max,g.revision),removing?0:item.revision)
+        versions.push({login,before:before.get(id)??0,after,
+          sources:others.map(g=>g.source+' 第 '+g.revision+' 版')})
+      }
+      else if(others.length) keep.push({login,sources:others.map(g=>g.source)})
+      else if(removing) lose.push(login)
       else if(plan.enabled || added.has(login)) gain.push(login)
       else keep.push({login,sources:['用户组改名']})
     }
-    return {item,gain,lose,keep,inactive}
+    return {item,gain,lose,keep,inactive,versions}
   })
   const relevant=plan.choice||resources.some(r=>r.kind==='model')
   const modelSources=relevant?(await actual(db,affected)).filter(r=>r.kind==='model'):null
   const proof=derive(cfg.adminKey,'authorization-preview',JSON.stringify([
     plan,impacts,affected.map(login=>people.get(login)),modelSources,relevant?snapshot.defaults:null]))
-  return {label:scope.label,affected,added:plan.added,removed:plan.removed,name:plan.name,renamed:!!plan.renamed,impacts,proof,choice:plan.choice,replacements:plan.replacements}
+  return {label:scope.label,affected,added:plan.added,removed:plan.removed,name:plan.name,renamed:!!plan.renamed,
+    impacts,proof,choice:plan.choice,replacements:plan.replacements,unchanged:plan.unchanged}
 }
 
 function log(db,kind,resource,source,login=null) {
@@ -343,7 +355,7 @@ export async function manageGroups(cfg,pool,input) {
       const plan=action==='assign'?assignment(snapshot,input):membership(snapshot,input)
       if(input.additionalGroups!==undefined) {
         const ids=input.additionalGroups
-        check(action==='assign'&&plan.scope.kind==='group'&&plan.enabled&&plan.resources.length&&
+        check(action==='assign'&&plan.scope.kind==='group'&&plan.enabled&&input.resources.length&&
           plan.resources.every(enterprise)&&input.preferred===undefined&&Array.isArray(ids)&&ids.length>0&&
           ids.length<=snapshot.groups.length&&new Set([plan.scope.id,...ids]).size===ids.length+1,
           '批量下发请选择不同的用户组和企业技能。',400)
@@ -354,7 +366,7 @@ export async function manageGroups(cfg,pool,input) {
         const signature=derive(cfg.adminKey,'group-package-grants',JSON.stringify(previews.map(p=>p.proof)))
         if(proof==null)return {previews,proof:signature}
         check(proof===signature)
-        for(const part of plans)await changeGrants(db,part)
+        for(const part of plans)if(part.resources.length)await changeGrants(db,part)
         return {ok:true}
       }
       const result=await preview(cfg,db,snapshot,plan)

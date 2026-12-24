@@ -34,6 +34,10 @@ CREATE TABLE IF NOT EXISTS resource_grants (
   UNIQUE NULLS NOT DISTINCT(kind,resource,revision,scope_kind,employee_id,group_id,department)
 );
 CREATE INDEX IF NOT EXISTS resource_by_group ON resource_grants(group_id) WHERE group_id IS NOT NULL;
+-- Build before importing legacy grants, which can queue deferred FK checks.
+CREATE UNIQUE INDEX IF NOT EXISTS enterprise_skill_per_scope
+  ON resource_grants(resource,scope_kind,employee_id,group_id,department) NULLS NOT DISTINCT
+  WHERE kind='skill' AND resource LIKE 'org-%';
 
 -- The route binding changes when an endpoint, protocol, model or limits
 -- are retired. A key rotation leaves the binding and model grants intact.
@@ -91,9 +95,6 @@ CREATE TABLE IF NOT EXISTS enterprise_skills (
   PRIMARY KEY(name,revision)
 );
 GRANT SELECT ON enterprise_skills TO wt_web;
-CREATE UNIQUE INDEX IF NOT EXISTS enterprise_skill_per_scope
-  ON resource_grants(resource,scope_kind,employee_id,group_id,department) NULLS NOT DISTINCT
-  WHERE kind='skill' AND resource LIKE 'org-%';
 
 -- Read only metadata when computing/displaying authorizations. A team skill
 -- is identified by the approved request UUID (not the reusable command).

@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { builtins, InvalidSkill, parseSkill } from '../../skills/definitions.mjs'
 import { provider } from '../../plugins/office-ui/skills.js'
+import { snapshot } from '../../skills/package.mjs'
 import { modifySkill } from '../../apps/platform/src/skills.mjs'
 import { review } from '../../apps/admin/src/publications.mjs'
 
@@ -46,6 +48,34 @@ test('cold steps wait for the authenticated catalog and honor employee cancellat
   await skills.beforeStep(abort.signal)
   assert.equal(attempts,2)
   await assert.rejects(skills.beforeStep(AbortSignal.abort()),{name:'AbortError'})
+})
+
+test('a failed catalog poll preserves active files without authorizing a new invocation',async t=>{
+  const abort=new AbortController()
+  t.after(()=>abort.abort())
+  const pack=snapshot([{path:'SKILL.md',data:Buffer.from('---\nname: sales\ndescription: sales\n---\nrun').toString('base64')}])
+  const skill={...pack,name:'org-sales',publication:'org-sales',revision:1,source:'team'}
+  let state='active'
+  const registry=provider({signal:abort.signal,invalidate(){}},async action=>{
+    if(state==='timeout')throw Error('timeout')
+    if(action==='catalog')return {skills:state==='active'?[skill]:[]}
+    if(state!=='active')throw Error('revoked')
+    return {skill}
+  })
+  const candidate=(await registry.list()).candidates.find(c=>c.name===skill.name)
+  const path=(await registry.get(candidate)).resourceBase.path
+  state='timeout'
+  assert.equal((await registry.refresh()).complete,false)
+  assert.equal(await registry.get(candidate),undefined)
+  state='active'
+  await registry.refresh()
+  assert.equal((await registry.get(candidate)).resourceBase.path,path)
+  assert(existsSync(join(path,'SKILL.md')))
+  state='revoked'
+  await registry.refresh()
+  assert.equal(await registry.get(candidate),undefined)
+  for(let i=0;i<150&&existsSync(path);i++)await delay(20)
+  assert(!existsSync(path),'Revoked package still present')
 })
 
 test('a cached candidate cannot load a disabled, newer or reassigned team definition',async t=>{

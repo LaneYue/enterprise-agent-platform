@@ -13,6 +13,15 @@ const skill=file('SKILL.md','---\nname: my-a\ndescription: 示例\ndisable-model
 const assets=[skill,file('assets/模板.xlsx',[0,1,2,254,255]),file('scripts/a.py','print(34)')]
 const zip=input=>({zip:Buffer.from(zipSync(input)).toString('base64')})
 
+test('a UTF-8 BOM is ignored only for parsing, not for package bytes or digest',()=>{
+  const entry='---\r\nname: report\r\ndescription: 月报\r\n---\r\n核对合计'
+  const original=file('SKILL.md','\uFEFF'+entry)
+  const pack=snapshot([original])
+  assert.equal(pack.content,'核对合计')
+  assert.equal(pack.files[0].data,original.data)
+  assert.notEqual(pack.digest,snapshot([file('SKILL.md',entry)]).digest)
+})
+
 test('portable archives retain binary assets, paths and DSH invocation policy',()=>{
   const a=snapshot([...assets,{...file('scripts/run','echo demo'),executable:true}])
   const b=unpack({zip:Buffer.from(packZip(a)).toString('base64')})

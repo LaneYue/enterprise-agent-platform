@@ -1,5 +1,5 @@
 // Enterprise resources stay outside both personal discovery roots.
-import { mkdtemp,rm } from 'node:fs/promises'
+import { mkdtemp,realpath,rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { snapshot } from '../../skills/package.mjs'
@@ -37,7 +37,7 @@ export function provider(control,request,notify=()=>{},syncData=async()=>{}) {
       if(directories.get(version)===prior)discard(version)
     }
     if(!directories.has(version)) {
-      const pending=mkdtemp(join(tmpdir(),'wt-enterprise-')).then(async root=>{
+      const pending=realpath(tmpdir()).then(dir=>mkdtemp(join(dir,'wt-enterprise-'))).then(async root=>{
         try {return {root,path:await installPackage(root,pack)}}
         catch(error){await rm(root,{recursive:true,force:true});throw error}
       })
@@ -61,7 +61,8 @@ export function provider(control,request,notify=()=>{},syncData=async()=>{}) {
       // after bootstrap. Built-ins and ordinary conversation remain usable.
       await syncData([]).catch(()=>{})
     }
-    for(const version of directories.keys())if(!entries.some(item=>item.locator===version))discard(version)
+    // A failed poll is not evidence of withdrawal. New calls still require a live grant.
+    if(complete)for(const version of directories.keys())if(!entries.some(item=>item.locator===version))discard(version)
     const signature=JSON.stringify([entries,tools])
     if (changed!==undefined && changed!==signature) {
       control.invalidate()
