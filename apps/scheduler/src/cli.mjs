@@ -308,7 +308,10 @@ async function run([action, arg, source, option, ...rest]) {
     }
     if (action === 'invite') return await inviteFile(cfg,pool,arg)
     if (action === 'status') {
-      console.log('入口', cfg.origin, '调度器', (await workerLive(pool)) ? '在线' : '离线')
+      const online=await workerLive(pool)
+      console.log('入口', cfg.origin, '调度器', online ? '在线' : '离线')
+      const status=join(cfg.state,'admin-lan-status')
+      if(online&&existsSync(status))console.log('管理端 HTTPS',readFileSync(status,'utf8'))
       const result = await pool.query(`SELECT login, enabled, state, generation, failure
         FROM employees JOIN workspaces ON employees.id=owner_id ORDER BY login`)
       console.table(result.rows)

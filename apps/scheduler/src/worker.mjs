@@ -203,6 +203,8 @@ async function serve() {
     stopMaintenance?.()
     admin?.close()
     admin?.closeAllConnections()
+    admin?.secure?.close()
+    admin?.secure?.closeAllConnections()
     relay?.close()
     relay?.closeAllConnections()
     await Promise.allSettled(jobs)

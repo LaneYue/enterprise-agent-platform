@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,7 +7,24 @@ import { test } from 'node:test'
 import { parsePeople } from '../../apps/admin/src/accounts.mjs'
 import { csvRow,publicText,report } from '../../apps/admin/src/reports.mjs'
 import { startAdmin } from '../../apps/admin/src/server.mjs'
+import { startAdminLan } from '../../apps/admin/src/lan.mjs'
 import { token } from '../../apps/platform/src/shared.mjs'
+
+test('admin HTTPS requires an independent private endpoint and explicit client ranges',async t=>{
+  const state=mkdtempSync(join(tmpdir(),'workthink-admin-lan-'))
+  t.after(()=>rmSync(state,{recursive:true,force:true}))
+  const cfg={state,lanIP:'192.168.1.2'}
+  assert.equal(await startAdminLan(cfg),undefined)
+  const valid={ip:'192.168.1.2',host:'admin.example.test',allow:['192.168.1.0/24']}
+  for(const change of [{ip:'0.0.0.0'},{ip:'127.0.0.1'},{ip:'8.8.8.8'},{host:undefined},
+    {host:'admin.localhost'},{host:'admin.test/path'},{allow:[]},{allow:['192.168.0.0/8']},
+    {allow:['0.0.0.0/0']},{allow:['10.0.0.1/33']}]) {
+    writeFileSync(join(state,'admin-lan.json'),JSON.stringify({...valid,...change}))
+    await assert.rejects(startAdminLan(cfg),/管理内网/)
+  }
+  writeFileSync(join(state,'admin-lan.json'),JSON.stringify(valid))
+  await assert.rejects(startAdminLan(cfg),{code:'ENOENT'})
+})
 
 test('only a host ticket can set the persistent admin login and invalidate sessions',async t=>{
   const state=mkdtempSync(join(tmpdir(),'workthink-admin-login-'))
