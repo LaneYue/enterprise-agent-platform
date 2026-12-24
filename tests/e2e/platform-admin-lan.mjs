@@ -27,7 +27,9 @@ function beforeUp(cfg){
 await withLab(async({cfg,pool})=>{
   const ca=readFileSync(join(cfg.state,'admin-lan.crt'))
   const pin=createHash('sha256').update(new X509Certificate(ca).publicKey.export({type:'spki',format:'der'})).digest('base64')
-  const status=()=>readFileSync(join(cfg.state,'admin-lan-status'),'utf8')
+  const cli=action=>execFileSync(process.execPath,['apps/scheduler/src/cli.mjs',action],
+    {env:{...process.env,WORKTHINK_STACK:cfg.stack,WORKTHINK_PLATFORM_PORT:String(cfg.port)},encoding:'utf8'})
+  const status=()=>cli('status').match(/^管理端 HTTPS (.+)$/m)?.[1]
   const port=()=>Number(readFileSync(join(cfg.state,'admin-port'),'utf8'))
   const origin='https://'+host+':'+port()
   assert.equal(status(),origin)
@@ -40,8 +42,7 @@ await withLab(async({cfg,pool})=>{
     req.on('error',reject)
     req.end(JSON.stringify(body))
   })
-  const reload=()=>execFileSync(process.execPath,['apps/scheduler/src/cli.mjs','restart-scheduler'],
-    {env:{...process.env,WORKTHINK_STACK:cfg.stack,WORKTHINK_PLATFORM_PORT:String(cfg.port)}})
+  const reload=()=>cli('restart-scheduler')
   const browser=await chromium.launch({channel:process.env.WORKTHINK_BROWSER||'chrome',headless:true,
     args:['--no-proxy-server','--host-resolver-rules=MAP '+host+' '+ip,'--ignore-certificate-errors-spki-list='+pin]})
   try {
