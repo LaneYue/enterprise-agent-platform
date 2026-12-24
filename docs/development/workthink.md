@@ -65,7 +65,7 @@ enterprise-agent-platform/
 | 开发需求 | 首先查看 | 需要保留的边界 |
 |---|---|---|
 | 简化员工页面、增加办公入口 | [员工显示配置](../../dsh/profiles/employee/patches/office-native.yml)、[办公插件](../../plugins/office-ui/client.js) | 优先使用 DSH 插槽，保留草稿、附件、浏览器、提问和停止操作。收起技术入口不改变 Agent 的工具权限。 |
-| 增加报表、清洗口径或团队方法 | [内置目录](../../skills/catalog.json)、[办公工具](../../skills/common/workthink_office)、[团队发布](../../apps/admin/src/publications.mjs) | 分清镜像内置、平台单文件版本和个人卷中的原生技能包。发布方法不授予数据权限。 |
+| 增加报表、清洗口径或团队方法 | [内置目录](../../skills/catalog.json)、[办公工具](../../skills/common/workthink_office)、[团队发布](../../apps/admin/src/publications.mjs)、[企业技能库](../../apps/admin/src/enterprise.mjs) | 分清镜像内置、平台单文件版本、按范围授权的企业包和个人卷中的原生技能包。发布方法不授予数据权限。 |
 | 改进个人技能复用 | [技能库](../../apps/platform/web/skills.js)、[个人包插件](../../plugins/office-ui/packages.js)、[校验规则](../../skills/package.mjs) | 只在技能库内保留「创建技能」按钮，允许 Agent 从普通对话自主创建。导入和预览不运行脚本。 |
 | 接入模型和核对用量 | [模型中继](../../apps/scheduler/src/model-relay.mjs)、[Token 统计](../../apps/scheduler/src/usage.mjs)、[断流诊断](../../apps/scheduler/src/relay-diagnostics.mjs)、[管理接口](../../apps/admin/src/server.mjs) | 核对授权范围、请求去向和 Token 归属，供应商长期密钥留在服务端。 |
 | 分发企业数据和工具 | [用户组与授权](../../apps/admin/src/groups.mjs)、[MCP 目录](../../mcp/gateway/catalog.mjs)、[个人桥接](../../plugins/office-ui/data.js) | 在发现和实际调用时分别核对身份、资源版本及有效授权，复测撤权和多来源授权。 |

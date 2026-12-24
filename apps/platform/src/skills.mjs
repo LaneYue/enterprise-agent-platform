@@ -29,6 +29,13 @@ const sharedSQL=`SELECT r.shared_name AS name,r.revision,v.title,v.description,v
   'team' AS source,r.id AS publication FROM skill_reviews r JOIN skill_versions v USING(owner_id,name,revision)
   WHERE `+visiblePublication
 
+// A command has one effective version even when several groups grant it.
+const enterpriseSQL=` FROM enterprise_skills p WHERE p.revision=(
+  SELECT max(g.revision) FROM effective_grants g WHERE g.owner_id=$1 AND g.kind='skill' AND g.resource=p.name)
+  AND `+active
+const enterpriseFields=`p.name,p.revision,p.title,p.description,p.content,true AS enabled,
+  '企业技能库' AS category,'team' AS source,p.name AS publication`
+
 export async function library(pool,row,history) {
   if(history!==null && history!==undefined) {
     validateName(history)
@@ -37,9 +44,10 @@ export async function library(pool,row,history) {
     check(rows.length,'找不到这项技能。',404)
     return {history:rows}
   }
-  const [own,team,sources]=await Promise.all([pool.query(ownSQL+' ORDER BY p.updated_at DESC',actor(row)),
-    pool.query(sharedSQL+' ORDER BY r.shared_name',actor(row)),availableData(pool,row)])
-  return {skills:[...builtins,...team.rows,...own.rows],sources}
+  const [own,team,packages,sources]=await Promise.all([pool.query(ownSQL+' ORDER BY p.updated_at DESC',actor(row)),
+    pool.query(sharedSQL+' ORDER BY r.shared_name',actor(row)),
+    pool.query('SELECT '+enterpriseFields+enterpriseSQL+' ORDER BY p.name',actor(row)),availableData(pool,row)])
+  return {skills:[...builtins,...team.rows,...packages.rows,...own.rows],sources}
 }
 
 // The personal volume is visible only to this employee's DSH. Check the
@@ -142,6 +150,14 @@ export async function modifySkill(pool,row,input,occupied) {
 // a set of instructions, never an authority to access a tool or employee.
 export async function agentSkills(pool,row,name) {
   if (name!==undefined) {
+    if(typeof name==='string' && name.startsWith('org-')) {
+      const [command,version,...rest]=name.split('@')
+      check(!rest.length && /^[1-9]\d{0,9}$/.test(version) && Number(version)<=2147483647,'技能版本不可用。',404)
+      const {rows:[skill]}=await pool.query('SELECT '+enterpriseFields+',p.files,p.digest'+enterpriseSQL+
+        ' AND p.name=$4 AND p.revision=$5',[...actor(row),command,Number(version)])
+      check(skill,'技能已撤销或版本已变更。',404)
+      return {skill}
+    }
     check(typeof name==='string' && /^(?:team|my)-[a-z0-9-]{1,60}$/.test(name),'技能不可用。',404)
     const sql=name.startsWith('my-')?ownSQL+' AND p.enabled AND p.name=$4':sharedSQL+' AND r.shared_name=$4'
     const {rows:[skill]}=await pool.query(sql,[...actor(row),name])
@@ -149,13 +165,15 @@ export async function agentSkills(pool,row,name) {
     return {skill}
   }
   const {rows}=await pool.query(`SELECT name,description,revision,source,publication FROM (
-    SELECT v.name,v.description,p.revision,'personal' AS source,NULL::uuid AS publication
+    SELECT v.name,v.description,p.revision,'personal' AS source,NULL::text AS publication
     FROM personal_skills p JOIN skill_versions v USING(owner_id,name,revision)
     WHERE p.owner_id=$1 AND p.enabled AND NOT p.deleted AND `+active+`
     UNION ALL
-    SELECT r.shared_name,v.description,r.revision,'team',r.id FROM skill_reviews r
+    SELECT r.shared_name,v.description,r.revision,'team',r.id::text FROM skill_reviews r
       JOIN skill_versions v USING(owner_id,name,revision)
       WHERE `+visiblePublication+`
+    UNION ALL
+    SELECT p.name,p.description,p.revision,'team',p.name`+enterpriseSQL+`
   ) AS catalog ORDER BY name`,actor(row))
   const [data,tools]=await Promise.all([availableData(pool,row),availableMcp(pool,row)])
   return {skills:rows,data:[...data,...tools].map(view=>view.name+'@'+view.revision)}

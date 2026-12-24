@@ -44,7 +44,8 @@
 .org-choice input{width:16px;height:16px;min-height:0;accent-color:var(--link);flex-shrink:0}
 .org-members{max-height:30dvh}
 #fields .org-line{margin:0}
-#fields .org-preview{max-height:52dvh;overflow:auto;display:grid;gap:8px}
+#fields .org-preview{max-height:52dvh;overflow:auto;display:grid;gap:8px;overflow-wrap:anywhere}
+.org-preview pre{white-space:pre-wrap;font:inherit}
 .org-preview>div{
   border-top:1px solid var(--line);
   margin-top:6px;

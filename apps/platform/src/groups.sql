@@ -79,6 +79,22 @@ INSERT INTO resource_grants(kind,resource,revision,scope_kind,employee_id)
   WHERE r.state='approved' AND NOT r.scope_managed AND r.department IS NULL ON CONFLICT DO NOTHING;
 UPDATE skill_reviews SET scope_managed=true WHERE state='approved' AND NOT scope_managed;
 
+CREATE TABLE IF NOT EXISTS enterprise_skills (
+  name text NOT NULL CHECK(name ~ '^org-[a-z0-9]+(-[a-z0-9]+)*$'),
+  revision integer NOT NULL CHECK(revision>0),
+  title text NOT NULL,
+  description text NOT NULL,
+  content text NOT NULL,
+  digest text NOT NULL,
+  files jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(name,revision)
+);
+GRANT SELECT ON enterprise_skills TO wt_web;
+CREATE UNIQUE INDEX IF NOT EXISTS enterprise_skill_per_scope
+  ON resource_grants(resource,scope_kind,employee_id,group_id,department) NULLS NOT DISTINCT
+  WHERE kind='skill' AND resource LIKE 'org-%';
+
 -- Read only metadata when computing/displaying authorizations. A team skill
 -- is identified by the approved request UUID (not the reusable command).
 CREATE OR REPLACE VIEW resource_catalog AS
@@ -86,6 +102,8 @@ CREATE OR REPLACE VIEW resource_catalog AS
   UNION ALL
   SELECT 'skill',r.id::text,r.revision,v.title||' /'||r.shared_name,true
     FROM skill_reviews r JOIN skill_versions v USING(owner_id,name,revision) WHERE r.state='approved'
+  UNION ALL
+  SELECT 'skill',name,revision,title||' /'||name,true FROM enterprise_skills
   UNION ALL
   SELECT 'mcp',resource,revision,title,enabled FROM mcp_catalog
   UNION ALL

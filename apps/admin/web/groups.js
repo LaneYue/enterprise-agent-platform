@@ -25,7 +25,7 @@ async function renderGroups(root,data,signal,initialLogin) {
     toolbar.append(node)
     return node
   }
-  const tabs={groups:tab('用户组','groups'),assign:tab('下发资源','assign'),person:tab('员工权限','person')}
+  const tabs={groups:tab('用户组','groups'),enterprise:tab('企业技能库','enterprise'),assign:tab('下发资源','assign'),person:tab('员工权限','person')}
   screen.append(toolbar,main)
   let lookup=0
   function show(page,group) {
@@ -33,6 +33,7 @@ async function renderGroups(root,data,signal,initialLogin) {
     for(const [key,node] of Object.entries(tabs)) node.setAttribute('aria-pressed',String(key===page))
     main.replaceChildren()
     if(page==='groups') groupList()
+    if(page==='enterprise') void enterpriseLibrary(lookup)
     if(page==='assign') assign(group)
     if(page==='person') inspectPerson()
   }
@@ -64,6 +65,95 @@ async function renderGroups(root,data,signal,initialLogin) {
     const box=enhanceSelect(create('select'))
     box.setAttribute('aria-label',title)
     return box
+  }
+  async function enterpriseLibrary(token) {
+    const api=body=>request('enterprise',body)
+    let items
+    try {({items}=await api({action:'list'}))}
+    catch(error){if(live()&&token===lookup)main.append(paragraph(error.message));return}
+    if(!live()||token!==lookup)return
+    const rows=items.map((item,i)=>{
+      const controls=create('div',null,'actions')
+      controls.append(actionButton('预览',async()=>{
+        try {
+          const pack=await api({action:'detail',name:item.name,revision:item.revision})
+          if(live()&&token===lookup)preview(pack)
+        } catch(error){if(live())message(error.message)}
+      }))
+      if(item.name!==items[i-1]?.name)controls.append(actionButton('添加新版本',()=>editPackage(item),'primary'))
+      return [stack(item.title,'/'+item.name), '第 '+item.revision+' 版',item.scopes.join('、')||'未下发',num(controls)]
+    })
+    main.append(row(create('h2','企业技能库'),action('导入技能包',()=>editPackage(null,'file')),
+      action('新建企业技能',()=>editPackage(null),'primary')),
+      table(['技能','版本','下发范围',num('操作')],rows,'还没有企业技能。可直接编写或导入已有的技能包。'),
+      paragraph('保存后仅管理员可见。前往「下发资源」选择范围和版本，确认后生效。选择较早版本可回退。'))
+
+    function preview(pack,body,back) {
+      dialog('预览企业技能',body?'确认保存':'关闭',async()=>{
+        if(!body){el('modal').close();return false}
+        await api({...body,action:'save',digest:pack.digest})
+        return '已保存第 '+pack.revision+' 版，可在「下发资源」中选择该版本。'
+      })
+      el('cancel').hidden=!body
+      const box=create('div',null,'org-preview')
+      if(back)box.append(button('返回修改',back))
+      box.append(stack(pack.title,'/'+pack.name+' · 第 '+pack.revision+' 版'),paragraph(pack.description),
+        create('pre',pack.content),create('b','文件清单 · '+pack.files.length+' 项'))
+      for(const f of pack.files)box.append(create('span',f.path+' · '+size(f.size)))
+      el('fields').append(box)
+    }
+    function editPackage(item,mode='write') {
+      const heading=item?'添加新版本':'准备企业技能'
+      const inspect=async()=>{
+        const body={action:'preview',revision:item?.revision??0,name:item?.name}
+        const writing=source.value==='write'
+        const files=writing?attachments.files:source.value==='file'?file.files:folder.files
+        if(!writing&&!files.length)throw Error('请选择文件或文件夹。')
+        if(files.length>256||Array.from(files).reduce((n,f)=>n+f.size,0)>8*1024*1024)throw Error('最多 256 个文件、8 MiB。')
+        if(writing)body.draft={name:command.value.trim(),title:title.value,description:description.value,content:content.value}
+        body.files=[]
+        for(const f of files) {
+          const bytes=new Uint8Array(await f.arrayBuffer())
+          let raw=''
+          for(let i=0;i<bytes.length;i+=32768)raw+=String.fromCharCode(...bytes.subarray(i,i+32768))
+          if(source.value==='file'&&/\.(zip|skill)$/i.test(f.name)) {
+            delete body.files
+            body.zip=btoa(raw)
+          } else {
+            const path=writing?f.name:source.value==='file'?f.name:f.webkitRelativePath.split('/').slice(1).join('/')
+            body.files.push({path,data:btoa(raw)})
+          }
+        }
+        const pack=await api(body)
+        if(live()&&source.isConnected){
+          const fields=[...el('fields').children]
+          preview(pack,body,()=>{
+            dialog(heading,'预览',inspect)
+            el('fields').append(...fields)
+          })
+        }
+        return false
+      }
+      dialog(heading,'预览',inspect)
+      const source=select('准备方式',{write:'直接编写',file:'导入 SKILL.md、ZIP 或 .skill',folder:'导入技能包文件夹'},mode)
+      const command=field('命令名',item?.name??'org-'+crypto.randomUUID().slice(0,8),'text',{readOnly:!!item})
+      const title=field('技能名称',item?.title??'')
+      const description=field('用途',item?.description??'')
+      const label=create('label','操作说明'),content=create('textarea')
+      content.rows=5
+      label.append(content)
+      el('fields').append(label)
+      const attachments=field('脚本、模板和参考资料（可多选，放在根目录）','','file',{multiple:true})
+      const file=field('选择技能文件','','file',{accept:'.md,.zip,.skill'})
+      const folder=field('选择技能包文件夹','','file',{webkitdirectory:true})
+      el('fields').append(paragraph('企业命令统一加 org- 前缀。保留子目录请导入文件夹或压缩包。预览不运行脚本，确认版本后再保存。'))
+      source.onchange=()=>{
+        for(const input of [command,title,description,content,attachments])input.parentElement.hidden=source.value!=='write'
+        file.parentElement.hidden=source.value!=='file'
+        folder.parentElement.hidden=source.value!=='folder'
+      }
+      source.onchange()
+    }
   }
   function groupList() {
     const add=action('新建用户组',()=>edit(),'primary')
@@ -153,9 +243,13 @@ async function renderGroups(root,data,signal,initialLogin) {
     const problem=create('p',null,'danger-text')
     problem.setAttribute('role','alert')
     const selected=new Set()
+    const extra=create('div',null,'org-line')
+    const isEnterprise=item=>item.kind==='skill'&&item.resource.startsWith('org-')
     const verify=action('预览影响',async()=>{
       const payload={action:'assign',scope:scope(),enabled:mode.value==='grant',
         resources:[...selected].map(({kind,resource,revision})=>({kind,resource,revision}))}
+      const ids=Array.from(extra.querySelectorAll('input:checked'),item=>item.value)
+      if(ids.length)payload.additionalGroups=ids
       if(choiceChanged||[...selected].some(r=>r.kind==='model'))payload.preferred=preferred.value||null
       verify.disabled=target.disabled=mode.disabled=preferred.disabled=true
       box.inert=true
@@ -192,6 +286,8 @@ async function renderGroups(root,data,signal,initialLogin) {
       preferred.disabled=withdrawing&&!touched
       choiceChanged=!preferred.disabled&&!!preferred.value&&preferred.value!==before
       summary.textContent='已选 '+selected.size+' 项'+(choiceChanged?' · 更改默认模型':'')
+      extra.hidden=withdrawing||subject?.kind!=='group'||!selected.size||![...selected].every(isEnterprise)||groups.length<2
+      if(extra.hidden)for(const input of extra.querySelectorAll('input'))input.checked=false
       verify.disabled=(!selected.size&&!choiceChanged)||selected.size>256
     }
     preferred.onchange=()=>{manualChoice=preferred.value;update()}
@@ -203,7 +299,15 @@ async function renderGroups(root,data,signal,initialLogin) {
       update()
       const subject=scope()
       box.replaceChildren()
+      extra.replaceChildren(create('span','同时下发到'))
       if(!subject) return
+      for(const group of groups)if(group.id!==subject.id) {
+        const label=create('label',null,'org-choice'),input=create('input')
+        input.type='checkbox'
+        input.value=group.id
+        label.append(input,group.name)
+        extra.append(label)
+      }
       const enabled=mode.value==='grant'
       const granted=new Set(grants.filter(g=>g.scope_kind===subject.kind && g.scope_id===subject.id).map(resourceKey))
       const unavailable=subject.kind==='person'&&!people.find(p=>p.login===subject.id)?.enabled
@@ -217,15 +321,16 @@ async function renderGroups(root,data,signal,initialLogin) {
             update()}
           const label=create('label',null,'org-choice')
           label.append(choice,stack(item.title,subtitle(item)))
-          const status=choice.disabled?'暂不可下发':granted.has(resourceKey(item))?'本范围已授权':'本范围未授权'
+          const current=isEnterprise(item)&&grants.find(g=>g.scope_kind===subject.kind&&g.scope_id===subject.id&&g.kind==='skill'&&g.resource===item.resource)
+          const status=choice.disabled?'暂不可下发':current?'当前第 '+current.revision+' 版':granted.has(resourceKey(item))?'本范围已授权':'本范围未授权'
           return [label,status]
         })
-      box.append(table(['选择资源','当前授权'],rows,enabled?'暂无可新增的资源。新技能须先审核发布。':'此范围暂未直接获得资源。'))
+      box.append(table(['选择资源','当前授权'],rows,enabled?'暂无可新增的资源。可先在企业技能库保存技能，或审核员工申请。':'此范围暂未直接获得资源。'))
     }
     target.onchange=mode.onchange=draw
     const bar=row(target,mode,summary,verify)
     bar.classList.add('org-assign')
-    main.append(bar,problem,defaults,box,
+    main.append(bar,problem,extra,defaults,box,
       paragraph('可同时选择模型、团队技能、只读表格和 MCP 工具。只下发技能不会开放数据。撤销只影响所选来源。'))
     draw()
   }
@@ -285,23 +390,29 @@ async function renderGroups(root,data,signal,initialLogin) {
       return payload.action==='assign'?'资源授权已更新。':'用户组已更新。'
     },remove)
     const content=create('div',null,'org-preview')
-    content.append(create('b',preview.label+(preview.renamed?' → '+preview.name:'')))
-    const add=(title,items)=>{if(items?.length) content.append(paragraph(title+' · '+items.join('、')))}
-    add('加入',preview.added)
-    add('移出',preview.removed)
-    if(!preview.added && !preview.removed) add('当前成员',preview.affected)
-    if(payload.action==='assign' && payload.scope.kind!=='person')
-      content.append(paragraph('范围会随成员变化，后续加入的员工同样适用。'))
-    if(preview.choice) content.append(paragraph('本范围新会话默认模型 · '+(preview.choice.label??'无')))
-    for(const impact of preview.impacts) {
-      content.append(stack(impact.item.title,subtitle(impact.item)))
-      add('新增可用',impact.gain)
-      add('失去权限',impact.lose)
-      add('仍可使用',impact.keep.map(p=>p.login+'（'+p.sources.join('、')+'）'))
-      add('账号或服务已停用',impact.inactive)
-    }
-    if(remove||preview.removed?.length) content.append(paragraph('撤权会阻止后续读取，已导出的副本仍会保留。'))
+    for(const part of preview.previews??[preview])appendImpact(part)
     el('fields').append(content)
+    function appendImpact(preview) {
+      content.append(create('b',preview.label+(preview.renamed?' → '+preview.name:'')))
+      const add=(title,items)=>{if(items?.length) content.append(paragraph(title+' · '+items.join('、')))}
+      add('加入',preview.added)
+      add('移出',preview.removed)
+      if(!preview.added && !preview.removed) add('当前成员',preview.affected)
+      if(payload.action==='assign' && payload.scope.kind!=='person')
+        content.append(paragraph('范围会随成员变化，后续加入的员工同样适用。'))
+      if(preview.choice) content.append(paragraph('本范围新会话默认模型 · '+(preview.choice.label??'无')))
+      for(const old of preview.replacements??[])content.append(paragraph('/'+old.resource+' 将替换当前第 '+old.revision+' 版。'))
+      if(preview.impacts.some(i=>i.item.resource.startsWith('org-')))
+        content.append(paragraph('同一企业技能有多个授权来源时，员工使用仍获授权的最高版本。'))
+      for(const impact of preview.impacts) {
+        content.append(stack(impact.item.title,subtitle(impact.item)))
+        add(preview.replacements?.some(old=>old.resource===impact.item.resource)?'切换版本':'新增可用',impact.gain)
+        add('失去权限',impact.lose)
+        add('仍可使用',impact.keep.map(p=>p.login+'（'+p.sources.join('、')+'）'))
+        add('账号或服务已停用',impact.inactive)
+      }
+      if(remove||preview.removed?.length) content.append(paragraph('撤权会阻止后续读取，已导出的副本仍会保留。'))
+    }
   }
   show(initialLogin?'person':'groups')
 }

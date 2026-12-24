@@ -1,5 +1,9 @@
-// DSH owns slash completion, context selection and invocation. Only the
-// trusted, image-bundled skills have a directory for additional resources.
+// Enterprise resources stay outside both personal discovery roots.
+import { mkdtemp,rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { snapshot } from '../../skills/package.mjs'
+import { installPackage,readPackage } from './packages.js'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { builtins } from '../../skills/definitions.mjs'
@@ -17,6 +21,31 @@ function candidate(item) {
 
 export function provider(control,request,notify=()=>{},syncData=async()=>{}) {
   const stable=builtins.map(candidate)
+  const directories=new Map()
+  function discard(version) {
+    const pending=directories.get(version)
+    directories.delete(version)
+    pending?.then(({root})=>rm(root,{recursive:true,force:true})).catch(()=>{})
+  }
+  async function resources(version,skill) {
+    const pack=snapshot(skill.files)
+    if(pack.digest!==skill.digest)throw Error('Invalid skill package')
+    const prior=directories.get(version)
+    if(prior) {
+      const {path}=await prior
+      if(await readPackage(path).then(item=>item.digest===pack.digest,()=>false))return path
+      if(directories.get(version)===prior)discard(version)
+    }
+    if(!directories.has(version)) {
+      const pending=mkdtemp(join(tmpdir(),'wt-enterprise-')).then(async root=>{
+        try {return {root,path:await installPackage(root,pack)}}
+        catch(error){await rm(root,{recursive:true,force:true});throw error}
+      })
+      directories.set(version,pending)
+      pending.catch(()=>{if(directories.get(version)===pending)directories.delete(version)})
+    }
+    return (await directories.get(version)).path
+  }
   let changed, pending, initialized=false
   async function discover() {
     let entries=[],complete=false,tools=[]
@@ -32,6 +61,7 @@ export function provider(control,request,notify=()=>{},syncData=async()=>{}) {
       // after bootstrap. Built-ins and ordinary conversation remain usable.
       await syncData([]).catch(()=>{})
     }
+    for(const version of directories.keys())if(!entries.some(item=>item.locator===version))discard(version)
     const signature=JSON.stringify([entries,tools])
     if (changed!==undefined && changed!==signature) {
       control.invalidate()
@@ -48,7 +78,10 @@ export function provider(control,request,notify=()=>{},syncData=async()=>{}) {
   // metadata check never touches the activity lease or caches skill bodies.
   const timer=setInterval(list,3000)
   timer.unref()
-  control.signal.addEventListener('abort',()=>clearInterval(timer),{once:true})
+  control.signal.addEventListener('abort',()=>{
+    clearInterval(timer)
+    for(const version of directories.keys())discard(version)
+  },{once:true})
   return {
     name:'workthink',
     list,
@@ -75,8 +108,14 @@ export function provider(control,request,notify=()=>{},syncData=async()=>{}) {
       const item=bundled.get(summary.name)
       if (item) return {...summary,content:item.content}
       try {
-        const {skill}=await request('skill',summary.name,options.signal??control.signal)
-        if (skill.name===summary.name && locator(skill)===version) return {...summary,content:skill.content}
+        const enterprise=summary.name.startsWith('org-')
+        const command=enterprise?version.replace(':','@'):summary.name
+        const {skill}=await request('skill',command,options.signal??control.signal)
+        if (skill.name===summary.name && locator(skill)===version) {
+          if(!enterprise)return {...summary,content:skill.content}
+          const path=await resources(version,skill)
+          return {...summary,content:skill.content,resourceBase:{kind:'directory',path}}
+        }
       } catch (error) {
         if (options.signal?.aborted) throw error
       }
