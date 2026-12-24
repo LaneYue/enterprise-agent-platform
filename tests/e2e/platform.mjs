@@ -38,6 +38,24 @@ async function observe(context, name) {
 
 const screenshot = (page,name) => page.screenshot({path:output + name + '.png',fullPage:true})
 
+async function checkPasswordSpacing(page) {
+  const input = page.locator('#password')
+  const toggle = page.locator('#togglePw')
+  await input.fill('W'.repeat(100))
+  await toggle.waitFor()
+  for (const type of ['password','text']) {
+    if (type === 'text') await toggle.click()
+    assert.equal(await input.getAttribute('type'),type)
+    const layout = await input.evaluate(field => ({
+      padding:getComputedStyle(field).paddingRight,
+      overflow:field.scrollWidth > field.clientWidth
+    }))
+    assert.deepEqual(layout,{padding:'34px',overflow:true},type+' at '+page.viewportSize().width+'px')
+  }
+  await input.fill('')
+  assert.equal(await input.getAttribute('type'),'password')
+}
+
 async function signIn(person,origin,password) {
   await person.page.goto(origin+'/login')
   await person.page.fill('#username',person.name)
@@ -93,9 +111,12 @@ async function scenario({cfg,pool,row}) {
     await a.page.goto('/login')
     assert.equal(await a.page.title(),'登录 · WorkThink')
     await screenshot(a.page,'login')
+    await checkPasswordSpacing(a.page)
     await a.page.setViewportSize({width:375,height:760})
-    assert(await a.page.evaluate(()=>document.body.scrollWidth === innerWidth))
+    // The submit button canvas resizes asynchronously after the viewport changes.
+    await a.page.waitForFunction(()=>document.body.scrollWidth === innerWidth)
     await screenshot(a.page,'login-small')
+    await checkPasswordSpacing(a.page)
     await a.page.setViewportSize({width:1440,height:900})
     await a.page.goto(pathToFileURL(file).href)
     const start = a.page.getByRole('link',{name:'设置密码并进入个人工作区'})

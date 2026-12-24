@@ -337,7 +337,7 @@ h1 {
   align-items: center;
 }
 
-.pw-wrap input {
+.field .pw-wrap input {
   padding-right: 34px;
 }
 
