@@ -10,6 +10,7 @@ function check(value,message=stale,status=409) {
 }
 const uuid=value=>typeof value==='string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value)
 const key=item=>JSON.stringify([item.kind,item.resource,item.revision])
+const enterprise=item=>item.kind==='skill' && item.resource.startsWith('org-')
 const groupName=value=>{
   check(typeof value==='string' && value.length<=48 && value.isWellFormed() &&
     !/[\u0000-\u001f\u007f]/.test(value),'请填写 48 字以内的用户组名称。',400)
@@ -50,7 +51,7 @@ async function inventory(db) {
   const {rows:people}=await db.query(`SELECT e.login,e.enabled,d.department FROM employees e
     LEFT JOIN employee_departments d ON d.owner_id=e.id ORDER BY e.login`)
   const {rows:departments}=await db.query('SELECT name,grant_identity FROM departments ORDER BY name')
-  const {rows:catalog}=await db.query('SELECT * FROM resource_catalog ORDER BY kind,title,resource')
+  const {rows:catalog}=await db.query('SELECT * FROM resource_catalog ORDER BY kind,title,resource,revision DESC')
   const {rows:grants}=await db.query(`SELECT kind,resource,revision,scope_kind,scope_id,source
     FROM resource_scopes ORDER BY kind,resource,scope_kind,scope_id`)
   const {rows:defaults}=await db.query('SELECT * FROM model_scope_defaults ORDER BY scope_kind,scope_id')
@@ -137,12 +138,19 @@ function assignment(snapshot,input) {
   const selected=resources.map(value=>{
     check(value && typeof value.resource==='string' && Number.isInteger(value.revision),'请选择资源及版本。',400)
     const item=catalog.get(key(value))
-    check(item && (!enabled||item.enabled) && assigned.has(key(item))!==enabled)
+    check(item && (!enabled||item.enabled) && (assigned.has(key(item))!==enabled ||
+      (enabled && input.additionalGroups!==undefined && enterprise(item))))
     return item
   })
   check(new Set(selected.map(key)).size===selected.length,'不能重复选择同一资源。',400)
+  const packages=selected.filter(enterprise)
+  check(new Set(packages.map(p=>p.resource)).size===packages.length,'同一企业技能每次只能选择一个版本。',400)
+  const unchanged=enabled?packages.filter(p=>assigned.has(key(p))):[]
+  const changes=selected.filter(item=>!unchanged.includes(item))
+  const replacements=enabled?snapshot.grants.filter(g=>g.scope_kind===scope.kind&&g.scope_id===scope.id&&
+    enterprise(g)&&changes.some(p=>enterprise(p)&&p.resource===g.resource)):[]
   const choice=preference(snapshot,scope,enabled,selected,input)
-  return {action:'assign',scope,enabled,resources:selected,affected:scope.members,choice}
+  return {action:'assign',scope,enabled,resources:changes,unchanged,affected:scope.members,choice,replacements}
 }
 
 function membership(snapshot,input) {
@@ -172,36 +180,46 @@ function membership(snapshot,input) {
 
 // Re-evaluate the exact same impact at commit. Changes to a selected table,
 // membership or another entitlement retaining access invalidate the preview.
-async function preview(cfg,db,snapshot,plan) {
+async function preview(cfg,db,snapshot,plan,batch) {
   const {scope,resources,affected}=plan
   const people=new Map(snapshot.people.map(e=>[e.login,e]))
-  const retained=new Map()
+  const retained=new Map(),before=new Map()
+  const identity=(item,login)=>(enterprise(item)?item.resource:key(item))+'/'+login
   if(resources.length && affected.length) {
     for(const row of await actual(db,affected)) {
+      const id=identity(row,row.login)
+      if(enterprise(row))before.set(id,Math.max(before.get(id)??0,row.revision))
       if(row.scope_kind===scope.kind && row.scope_id===scope.id) continue
-      const id=key(row)+'/'+row.login
+      if(batch && row.scope_kind==='group' && batch.has(row.scope_id))continue
       if(!retained.has(id)) retained.set(id,[])
-      retained.get(id).push(row.source)
+      retained.get(id).push(row)
     }
   }
   const removed=new Set(plan.removed),added=new Set(plan.added)
   const impacts=resources.map(item=>{
-    const gain=[],lose=[],keep=[],inactive=[]
+    const gain=[],lose=[],keep=[],inactive=[],versions=[]
     for(const login of affected) {
-      const sources=retained.get(key(item)+'/'+login)
+      const id=identity(item,login),others=retained.get(id)??[]
+      const removing=plan.enabled===false || removed.has(login)
       if(!item.enabled || !people.get(login).enabled) inactive.push(login)
-      else if(sources) keep.push({login,sources})
-      else if(plan.enabled===false || removed.has(login)) lose.push(login)
+      else if(enterprise(item)) {
+        const after=others.reduce((max,g)=>Math.max(max,g.revision),removing?0:item.revision)
+        versions.push({login,before:before.get(id)??0,after,
+          sources:others.map(g=>g.source+' 第 '+g.revision+' 版')})
+      }
+      else if(others.length) keep.push({login,sources:others.map(g=>g.source)})
+      else if(removing) lose.push(login)
       else if(plan.enabled || added.has(login)) gain.push(login)
       else keep.push({login,sources:['用户组改名']})
     }
-    return {item,gain,lose,keep,inactive}
+    return {item,gain,lose,keep,inactive,versions}
   })
   const relevant=plan.choice||resources.some(r=>r.kind==='model')
   const modelSources=relevant?(await actual(db,affected)).filter(r=>r.kind==='model'):null
   const proof=derive(cfg.adminKey,'authorization-preview',JSON.stringify([
     plan,impacts,affected.map(login=>people.get(login)),modelSources,relevant?snapshot.defaults:null]))
-  return {label:scope.label,affected,added:plan.added,removed:plan.removed,name:plan.name,renamed:!!plan.renamed,impacts,proof,choice:plan.choice}
+  return {label:scope.label,affected,added:plan.added,removed:plan.removed,name:plan.name,renamed:!!plan.renamed,
+    impacts,proof,choice:plan.choice,replacements:plan.replacements,unchanged:plan.unchanged}
 }
 
 function log(db,kind,resource,source,login=null) {
@@ -260,13 +278,22 @@ async function narrowLegacyAudience(db,ids,scope,employeeId) {
   }
 }
 
-async function changeGrants(db,{scope,enabled,resources,choice}) {
+async function changeGrants(db,{scope,enabled,resources,choice,replacements}) {
   const person=scope.kind==='person'?scope.id:null
   const employeeId=person?(await db.query('SELECT id FROM employees WHERE login=$1',[person])).rows[0].id:null
   const groupId=scope.kind==='group'?scope.id:null
   const department=scope.kind==='department'?scope.id:null
   const direct=resources.filter(item=>employeeId && item.kind==='data')
   const rest=resources.filter(item=>!employeeId || item.kind!=='data')
+  for(const old of replacements) {
+    const next=resources.find(r=>enterprise(r)&&r.resource===old.resource)
+    const removed=await db.query(`DELETE FROM resource_grants WHERE kind='skill' AND resource=$1 AND revision=$2
+      AND scope_kind=$3 AND employee_id IS NOT DISTINCT FROM $4 AND group_id IS NOT DISTINCT FROM $5
+      AND department IS NOT DISTINCT FROM $6`,[old.resource,old.revision,scope.kind,employeeId,groupId,department])
+    check(removed.rowCount===1)
+    await log(db,next.revision<old.revision?'enterprise_rollback':'enterprise_update',
+      old.resource+'@'+old.revision+' → '+next.revision,scope.label+(groupId?' · '+groupId:''),person)
+  }
   if(direct.length) {
     const result=await db.query(`WITH selected AS (`+selected+`) `+(enabled?
       `INSERT INTO data_grants(owner_id,name,revision) SELECT $2,resource,revision FROM selected ON CONFLICT DO NOTHING`:
@@ -283,7 +310,7 @@ async function changeGrants(db,{scope,enabled,resources,choice}) {
         AND g.group_id IS NOT DISTINCT FROM $4 AND g.department IS NOT DISTINCT FROM $5`),
     [JSON.stringify(rest),scope.kind,employeeId,groupId,department])
     check(result.rowCount===rest.length)
-    if(!enabled) await narrowLegacyAudience(db,rest.filter(r=>r.kind==='skill').map(r=>r.resource),scope,employeeId)
+    if(!enabled) await narrowLegacyAudience(db,rest.filter(r=>r.kind==='skill'&&!enterprise(r)).map(r=>r.resource),scope,employeeId)
   }
   await savePreference(db,scope,choice,employeeId,groupId,department)
   await auditResources(db,resources,enabled,scope.label+(groupId?' · '+groupId:''),person)
@@ -320,12 +347,28 @@ export async function manageGroups(cfg,pool,input) {
       if(proof!=null && action!=='list') {
         check(validToken(proof))
         await db.query(`LOCK TABLE employees,employee_departments,departments,user_groups,user_group_members,
-          skill_reviews,data_views,data_grants,mcp_services,mcp_tools,mcp_connections,model_providers,model_secrets,resource_grants
+          skill_reviews,enterprise_skills,data_views,data_grants,mcp_services,mcp_tools,mcp_connections,model_providers,model_secrets,resource_grants
           IN SHARE ROW EXCLUSIVE MODE NOWAIT`)
       }
       const snapshot=await inventory(db)
       if(action==='list') return {...snapshot,departments:snapshot.departments.map(d=>d.name)}
       const plan=action==='assign'?assignment(snapshot,input):membership(snapshot,input)
+      if(input.additionalGroups!==undefined) {
+        const ids=input.additionalGroups
+        check(action==='assign'&&plan.scope.kind==='group'&&plan.enabled&&input.resources.length&&
+          plan.resources.every(enterprise)&&input.preferred===undefined&&Array.isArray(ids)&&ids.length>0&&
+          ids.length<=snapshot.groups.length&&new Set([plan.scope.id,...ids]).size===ids.length+1,
+          '批量下发请选择不同的用户组和企业技能。',400)
+        const plans=[plan,...ids.map(id=>assignment(snapshot,{...input,scope:{kind:'group',id}}))]
+        const batch=new Set(plans.map(part=>part.scope.id))
+        const previews=[]
+        for(const part of plans)previews.push(await preview(cfg,db,snapshot,part,batch))
+        const signature=derive(cfg.adminKey,'group-package-grants',JSON.stringify(previews.map(p=>p.proof)))
+        if(proof==null)return {previews,proof:signature}
+        check(proof===signature)
+        for(const part of plans)if(part.resources.length)await changeGrants(db,part)
+        return {ok:true}
+      }
       const result=await preview(cfg,db,snapshot,plan)
       if(proof==null) return result
       check(typeof proof==='string' && proof===result.proof)

@@ -15,6 +15,8 @@ import { review,setDepartment } from './publications.mjs'
 import { importData,setDataAccess } from './data.mjs'
 
 import { manageGroups } from './groups.mjs'
+import { enterprise } from './enterprise.mjs'
+import { maxRequest } from '../../../skills/package.mjs'
 import { manageMcp } from './mcp.mjs'
 import { manageMaintenance,checkMaintenance } from './maintenance.mjs'
 import { manageProvider } from '../../scheduler/src/providers.mjs'
@@ -137,6 +139,7 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
     finally {release?.()}
   }
   const write=async(req,res,path,session)=>{
+    if(path==='/api/enterprise')return send(res,200,await enterprise(pool,await input(req,origin,maxRequest)))
     if(path==='/api/import') {
       check(!actions.has(':import'),409,'正在读取另一份表格，请稍后重试。')
       actions.add(':import')

@@ -34,7 +34,7 @@ function parseEntry(bytes) {
   requirePackage(bytes.length<=128*1024,'SKILL.md 不得超过 128 KiB。')
   let meta,content
   try {
-    const raw=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes).replaceAll('\r\n','\n')
+    const raw=new TextDecoder('utf-8',{fatal:true}).decode(bytes).replaceAll('\r\n','\n')
     const match=/^---\n([\s\S]*?)\n---\n([\s\S]+)$/.exec(raw)
     const doc=parseDocument(match[1],{uniqueKeys:true})
     if(doc.errors.length || doc.warnings.length) throw Error()

@@ -1,5 +1,9 @@
-// DSH owns slash completion, context selection and invocation. Only the
-// trusted, image-bundled skills have a directory for additional resources.
+// Enterprise resources stay outside both personal discovery roots.
+import { mkdtemp,realpath,rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { snapshot } from '../../skills/package.mjs'
+import { installPackage,readPackage } from './packages.js'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { builtins } from '../../skills/definitions.mjs'
@@ -17,12 +21,46 @@ function candidate(item) {
 
 export function provider(control,request,notify=()=>{},syncData=async()=>{}) {
   const stable=builtins.map(candidate)
+  // Keep the same grant object only while its version remains continuously visible.
+  const grants=new Map()
+  function discard(grant) {
+    const pending=grant.directory
+    delete grant.directory
+    pending?.then(({root})=>rm(root,{recursive:true,force:true})).catch(()=>{})
+  }
+  async function resources(grant,skill) {
+    const pack=snapshot(skill.files)
+    if(pack.digest!==skill.digest)throw Error('Invalid skill package')
+    const prior=grant.directory
+    if(prior) {
+      const {path}=await prior
+      if(await readPackage(path,pack.files).then(item=>item.digest===pack.digest,()=>false))return path
+      if(grant.directory===prior)discard(grant)
+    }
+    if(grants.get(locator(skill))!==grant)return
+    if(!grant.directory) {
+      const pending=realpath(tmpdir()).then(dir=>mkdtemp(join(dir,'wt-enterprise-'))).then(async root=>{
+        try {return {root,path:await installPackage(root,pack)}}
+        catch(error){await rm(root,{recursive:true,force:true});throw error}
+      })
+      grant.directory=pending
+      pending.catch(()=>{if(grant.directory===pending)delete grant.directory})
+    }
+    return (await grant.directory).path
+  }
   let changed, pending, initialized=false
   async function discover() {
     let entries=[],complete=false,tools=[]
     try {
       const {skills,data=[]}=await request('catalog','',control.signal)
+      control.signal.throwIfAborted()
       entries=skills.map(candidate)
+      const visible=new Set(entries.filter(item=>item.name.startsWith('org-')).map(item=>item.locator))
+      for(const [version,grant] of grants)if(!visible.has(version)){
+        grants.delete(version)
+        discard(grant)
+      }
+      for(const version of visible)if(!grants.has(version))grants.set(version,{})
       complete=true
       initialized=true
       await syncData(data)
@@ -48,7 +86,11 @@ export function provider(control,request,notify=()=>{},syncData=async()=>{}) {
   // metadata check never touches the activity lease or caches skill bodies.
   const timer=setInterval(list,3000)
   timer.unref()
-  control.signal.addEventListener('abort',()=>clearInterval(timer),{once:true})
+  control.signal.addEventListener('abort',()=>{
+    clearInterval(timer)
+    for(const grant of grants.values())discard(grant)
+    grants.clear()
+  },{once:true})
   return {
     name:'workthink',
     list,
@@ -75,8 +117,18 @@ export function provider(control,request,notify=()=>{},syncData=async()=>{}) {
       const item=bundled.get(summary.name)
       if (item) return {...summary,content:item.content}
       try {
-        const {skill}=await request('skill',summary.name,options.signal??control.signal)
-        if (skill.name===summary.name && locator(skill)===version) return {...summary,content:skill.content}
+        const enterprise=summary.name.startsWith('org-')
+        const grant=grants.get(version)
+        if(enterprise&&!grant)return undefined
+        const command=enterprise?version.replace(':','@'):summary.name
+        const {skill}=await request('skill',command,options.signal??control.signal)
+        if (skill.name===summary.name && locator(skill)===version) {
+          if(!enterprise)return {...summary,content:skill.content}
+          if(grants.get(version)!==grant)return undefined
+          const path=await resources(grant,skill)
+          if(!path||grants.get(version)!==grant)return undefined
+          return {...summary,content:skill.content,resourceBase:{kind:'directory',path}}
+        }
       } catch (error) {
         if (options.signal?.aborted) throw error
       }
