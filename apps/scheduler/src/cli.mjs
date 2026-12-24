@@ -310,8 +310,10 @@ async function run([action, arg, source, option, ...rest]) {
     if (action === 'status') {
       const online=await workerLive(pool)
       console.log('入口', cfg.origin, '调度器', online ? '在线' : '离线')
-      const status=join(cfg.state,'admin-lan-status')
-      if(online&&existsSync(status))console.log('管理端 HTTPS',readFileSync(status,'utf8'))
+      if(online) {
+        try {console.log('管理端 HTTPS',readFileSync(join(cfg.state,'admin-lan-status'),'utf8'))}
+        catch {console.log('管理端 HTTPS 状态不可读')}
+      }
       const result = await pool.query(`SELECT login, enabled, state, generation, failure
         FROM employees JOIN workspaces ON employees.id=owner_id ORDER BY login`)
       console.table(result.rows)

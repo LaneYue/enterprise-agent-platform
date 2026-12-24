@@ -16,7 +16,7 @@ test('admin HTTPS requires an independent private endpoint and explicit client r
   const cfg={state,lanIP:'192.168.1.2'}
   assert.equal(await startAdminLan(cfg),undefined)
   const valid={ip:'192.168.1.2',host:'admin.example.test',allow:['192.168.1.0/24']}
-  for(const change of [{ip:'0.0.0.0'},{ip:'127.0.0.1'},{ip:'8.8.8.8'},{host:undefined},
+  for(const change of [{ip:[valid.ip]},{ip:'0.0.0.0'},{ip:'127.0.0.1'},{ip:'8.8.8.8'},{host:undefined},
     {host:'admin.localhost'},{host:'admin.test/path'},{allow:[]},{allow:['192.168.0.0/8']},
     {allow:['0.0.0.0/0']},{allow:['10.0.0.1/33']}]) {
     writeFileSync(join(state,'admin-lan.json'),JSON.stringify({...valid,...change}))

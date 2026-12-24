@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash,X509Certificate } from 'node:crypto'
-import { readFileSync,writeFileSync,unlinkSync } from 'node:fs'
+import { once } from 'node:events'
+import { copyFileSync,mkdirSync,readFileSync,rmdirSync,writeFileSync,unlinkSync } from 'node:fs'
 import { request } from 'node:https'
+import { createServer } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
 import { privateIPv4 } from '../../apps/scheduler/src/deployment.mjs'
 import { issueAdminFile } from '../../apps/admin/src/operations.mjs'
-import { token } from '../../apps/platform/src/shared.mjs'
+import { startAdmin } from '../../apps/admin/src/server.mjs'
+import { hashPassword,token } from '../../apps/platform/src/shared.mjs'
+import { employee } from './employee.mjs'
 import { withLab } from './platform-lab.mjs'
 
 const ip=process.env.WORKTHINK_TEST_LAN_IP||Object.values(networkInterfaces()).flat().find(i=>privateIPv4(i.address))?.address
@@ -17,11 +21,26 @@ assert(privateIPv4(ip),'Set WORKTHINK_TEST_LAN_IP to a private IPv4 address on t
 const host='admin.example.test'
 const config={ip,host,allow:[ip+'/32']}
 const path=cfg=>join(cfg.state,'admin-lan.json')
-function beforeUp(cfg){
+async function beforeUp(cfg){
   execFileSync(process.env.OPENSSL||'openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1',
     '-subj','/CN='+host,'-addext','subjectAltName=DNS:'+host+',IP:'+ip,'-keyout','admin-lan.key','-out','admin-lan.crt'],
     {cwd:cfg.state,stdio:'ignore'})
   writeFileSync(path(cfg),JSON.stringify(config))
+  // Fail each metadata write after binding and verify immediate reuse of the same port.
+  for(const file of ['admin-port','admin-lan-status']){
+    const blocked=join(cfg.state,file)
+    mkdirSync(blocked)
+    const probe={...cfg}
+    await assert.rejects(startAdmin(probe,{},{}),error=>error.path===blocked)
+    rmdirSync(blocked)
+    assert(probe.adminPort>0)
+    for(const address of file==='admin-port'?['127.0.0.1']:['127.0.0.1',ip]){
+      const server=createServer().listen(probe.adminPort,address)
+      await once(server,'listening')
+      server.close()
+    }
+  }
+  console.log('Startup failures released both admin listeners')
 }
 
 await withLab(async({cfg,pool})=>{
@@ -46,8 +65,23 @@ await withLab(async({cfg,pool})=>{
   const browser=await chromium.launch({channel:process.env.WORKTHINK_BROWSER||'chrome',headless:true,
     args:['--no-proxy-server','--host-resolver-rules=MAP '+host+' '+ip,'--ignore-certificate-errors-spki-list='+pin]})
   try {
+    const viewer=await employee(browser,{cfg,pool},'lan-viewer',{start:false})
+    await viewer.context.close()
+    const statusFile=join(cfg.state,'admin-lan-status')
+    unlinkSync(statusFile)
+    mkdirSync(statusFile)
+    try {
+      const output=cli('status')
+      assert.match(output,/管理端 HTTPS 状态不可读/)
+      assert.match(output,/lan-viewer/)
+    } finally {
+      rmdirSync(statusFile)
+      writeFileSync(statusFile,origin)
+    }
+    console.log('Unreadable HTTPS status did not suppress the workspace list')
     const local=await browser.newPage()
-    const remote=await browser.newPage({viewport:{width:375,height:812},colorScheme:'dark'})
+    const context=await browser.newContext({viewport:{width:375,height:812},colorScheme:'dark'})
+    const remote=await context.newPage()
     for(const page of [local,remote])page.setDefaultTimeout(10000)
     const emergency=async()=>{
       await local.goto(pathToFileURL(await issueAdminFile(cfg,pool)).href)
@@ -71,15 +105,36 @@ await withLab(async({cfg,pool})=>{
     assert.equal(await call('/',undefined,{host:'localhost:'+port()}),421)
     assert.equal(await call('/api/session',{login:'operator',password},{origin:cfg.origin}),403)
     assert.equal(await call('/api/session',{login:'operator',password:token()}),401)
-    await remote.goto(origin)
-    await remote.fill('#how [name=login]','operator')
-    await remote.fill('#how [name=password]',password)
-    await remote.click('#how button')
-    await remote.waitForSelector('#app')
+    const signIn=async(page,url,secret)=>{
+      await page.goto(url)
+      await page.fill('#how [name=login]','operator')
+      await page.fill('#how [name=password]',secret)
+      await page.click('#how button')
+      await page.waitForSelector('#app')
+    }
+    await signIn(remote,origin,password)
     assert(await remote.isHidden('#setup'))
+    const secondPassword=token()
+    await withLab(async({cfg:other})=>{
+      const second=await context.newPage()
+      const secondOrigin=readFileSync(join(other.state,'admin-lan-status'),'utf8')
+      assert.equal(new URL(secondOrigin).hostname,host)
+      assert.notEqual(secondOrigin,origin)
+      await signIn(second,secondOrigin,secondPassword)
+      await remote.reload()
+      await remote.waitForSelector('#app')
+      await second.click('#logout')
+      await second.waitForSelector('#how')
+      await second.close()
+    },{beforeUp:async other=>{
+      for(const file of ['admin-lan.json','admin-lan.crt','admin-lan.key'])
+        copyFileSync(join(cfg.state,file),join(other.state,file))
+      writeFileSync(join(other.state,'admin-account.json'),JSON.stringify({login:'operator',hash:await hashPassword(secondPassword)}))
+    }})
     await remote.reload()
     await remote.waitForSelector('#app')
-    const auth=(await remote.context().cookies(origin)).find(c=>c.name==='__Host-wt_operator')
+    console.log('Same-host deployments kept independent logins across sign-in and logout')
+    const auth=(await context.cookies(origin)).find(c=>c.name==='__Host-wt_operator_'+port())
     assert(auth.secure&&auth.httpOnly&&auth.sameSite==='Strict'&&auth.path==='/')
     const cookie=auth.name+'='+auth.value
     assert.equal(await call('/api/groups',{action:'list'},{cookie}),200)

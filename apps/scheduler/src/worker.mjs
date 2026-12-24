@@ -6,7 +6,7 @@ import { RuntimeHost, resources, inspect, verifyContainer } from './docker.mjs'
 import { readWorkspaceProxy } from './workspace-proxy.mjs'
 import { startRelay, reserveRelayPort } from './model-relay.mjs'
 import { startMaintenance,pauseForMaintenance } from '../../admin/src/maintenance.mjs'
-import { startAdmin } from '../../admin/src/server.mjs'
+import { closeAdmin,startAdmin } from '../../admin/src/server.mjs'
 import { memoryAvailable, reclaim } from './idle.mjs'
 import { wakeScheduled } from './automation.mjs'
 
@@ -201,10 +201,7 @@ async function serve() {
     await checking
   } finally {
     stopMaintenance?.()
-    admin?.close()
-    admin?.closeAllConnections()
-    admin?.secure?.close()
-    admin?.secure?.closeAllConnections()
+    closeAdmin(admin)
     relay?.close()
     relay?.closeAllConnections()
     await Promise.allSettled(jobs)

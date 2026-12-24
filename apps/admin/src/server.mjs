@@ -47,7 +47,7 @@ function send(res,status,data,type='application/json') {
   res.writeHead(status,{'content-type':header})
   res.end(type==='application/json'?JSON.stringify(data):data)
 }
-const cookieName=socket=>socket.encrypted?'__Host-wt_operator=':'wt_operator='
+const cookieName=socket=>socket.encrypted?'__Host-wt_operator_'+socket.localPort+'=':'wt_operator='
 function cookie(req) {
   const name=cookieName(req.socket)
   const items=(req.headers.cookie??'').split(';').map(s=>s.trim()).filter(s=>s.startsWith(name))
@@ -56,6 +56,13 @@ function cookie(req) {
 function setCookie(res,value) {
   res.setHeader('set-cookie',cookieName(res.socket)+(value||'')+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+
     (value?3600:0)+(res.socket.encrypted?'; Secure':''))
+}
+
+export function closeAdmin(server) {
+  for(const listener of [server,server?.secure]) {
+    listener?.close()
+    listener?.closeAllConnections()
+  }
 }
 
 export async function startAdmin(cfg,pool,host,ensureRelay) {
@@ -258,17 +265,21 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
   // Isolated recovery and test deployments run alongside the main platform.
   server.listen(cfg.port===3090?3080:0,'127.0.0.1')
   await once(server,'listening')
-  const port=server.address().port
-  cfg.adminPort=port
-  await writeFile(join(cfg.state,'admin-port'),String(port),{mode:0o600})
-  let status='未启用'
   try {
-    server.secure=await startAdminLan(cfg,listener)
-    if(server.secure)status=server.secure.origin
+    cfg.adminPort=server.address().port
+    await writeFile(join(cfg.state,'admin-port'),String(cfg.adminPort),{mode:0o600})
+    let status='未启用'
+    try {
+      server.secure=await startAdminLan(cfg,listener)
+      if(server.secure)status=server.secure.origin
+    } catch(error) {
+      status='未启动，请检查 admin-lan.json、证书、私钥和端口'
+      console.error('WorkThink 管理端 HTTPS',status,error.code??'configuration_error')
+    }
+    await writeFile(join(cfg.state,'admin-lan-status'),status,{mode:0o600})
+    return server
   } catch(error) {
-    status='未启动，请检查 admin-lan.json、证书、私钥和端口'
-    console.error('WorkThink 管理端 HTTPS',status,error.code??'configuration_error')
+    closeAdmin(server)
+    throw error
   }
-  await writeFile(join(cfg.state,'admin-lan-status'),status,{mode:0o600})
-  return server
 }
