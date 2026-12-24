@@ -80,13 +80,25 @@ print(base64.b64encode(f.getvalue()).decode())`)
     await dialog.getByLabel('技能名称').fill('测试说明')
     await dialog.getByLabel('用途').fill('核对样本')
     await dialog.getByLabel('操作说明').fill('核对合计')
-    await dialog.getByLabel(/脚本、模板/).setInputFiles({name:'sample.py',mimeType:'text/plain',buffer:Buffer.from('raise RuntimeError()')})
+    const sizes=[[0,'0 B'],[1,'1 B'],[1023,'1023 B'],[1024,'1.0 KiB'],[1536,'1.5 KiB'],[1048576,'1.0 MiB'],[1572864,'1.5 MiB']]
+    const attachments=[{name:'sample.py',mimeType:'text/plain',buffer:Buffer.from('raise RuntimeError()')},
+      ...sizes.map(([bytes])=>({name:bytes+'.bin',mimeType:'application/octet-stream',buffer:Buffer.alloc(bytes)}))]
+    await dialog.getByLabel(/脚本、模板/).setInputFiles(attachments)
+    const checkSizes=async()=>{
+      await dialog.getByText(/sample.py/).waitFor()
+      const lines=await dialog.locator('.org-preview > span').allTextContents()
+      for(const [bytes,label] of sizes)assert(lines.includes(bytes+'.bin · '+label),label)
+    }
     await click(dialog,'预览')
-    await dialog.getByText(/sample.py/).waitFor()
+    await checkSizes()
     await click(dialog,'返回修改')
     assert.equal(await dialog.getByLabel('操作说明').inputValue(),'核对合计')
-    assert.equal(await dialog.getByLabel(/脚本、模板/).evaluate(f=>f.files.length),1)
+    assert.equal(await dialog.getByLabel(/脚本、模板/).evaluate(f=>f.files.length),attachments.length)
     await save()
+    await click(admin,'企业技能库')
+    await click(admin.locator('tr').filter({hasText:'/org-notes'}),'预览')
+    await checkSizes()
+    await dialog.locator('#apply').click()
     const notes={kind:'skill',resource:'org-notes',revision:1}
     await confirm({...grant(managers.id,1),resources:[notes]})
     for(const filename of ['SKILL.md','bundle.zip']){

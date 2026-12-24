@@ -101,7 +101,11 @@ async function renderGroups(root,data,signal,initialLogin) {
       if(back)box.append(button('返回修改',back))
       box.append(stack(pack.title,'/'+pack.name+' · 第 '+pack.revision+' 版'),paragraph(pack.description),
         create('pre',pack.content),create('b','文件清单 · '+pack.files.length+' 项'))
-      for(const f of pack.files)box.append(create('span',f.path+' · '+size(f.size)))
+      for(const file of pack.files) {
+        const bytes=file.size
+        const amount=bytes<1024?bytes+' B':bytes<1048576?(bytes/1024).toFixed(1)+' KiB':size(bytes)
+        box.append(create('span',file.path+' · '+amount))
+      }
       el('fields').append(box)
     }
     function editPackage(item,mode='write') {
