@@ -142,11 +142,37 @@ test('only a direct foreground Bash nonzero exit adds a notice and preserves nat
     assert.equal(await after(exec,result,async()=>prior),prior)
 })
 
+test('idle releases unfinished steps without claiming completion after cancellation or partial delivery',()=>{
+  const hooks={}
+  let todos
+  const session={append(type,data){
+    assert.equal(type,'todo/write')
+    todos=data.todos
+  }}
+  registerDelivery({
+    systemPrompt:{context(){},getContextOrder:()=>0},
+    sessionProjections:{getProjections:()=>({values:{todos}})},
+    on:(key,fn)=>{hooks[key]=fn}
+  })
+  const status=value=>hooks['agent/status']({agent:{session},status:value})
+  status('idle')
+  assert.equal(todos,undefined)
+  todos=[{content:'Excel',status:'completed'},{content:'Word',status:'in_progress'},{content:'复核',status:'pending'}]
+  status('running')
+  assert.equal(todos[1].status,'in_progress')
+  status('idle')
+  assert.deepEqual(todos,[{content:'Excel',status:'completed'},{content:'Word',status:'pending'},{content:'复核',status:'pending'}])
+  const settled=todos
+  status('idle')
+  assert.equal(todos,settled)
+})
+
 workspaceTest('model gets session-specific instructions and can retry without changing native failures',async({home,cwd,outbox,env})=>{
   let guide
   const hooks={}
   registerDelivery({
     workingDirectory:{get:s=>s.currentDirectory},
+    sessionProjections:{getProjections:s=>({values:{todos:s.todos}})},
     systemPrompt:{context:c=>{guide=c},getContextOrder:()=>100},
     on:(key,fn)=>{hooks[key]=fn}
   },env)
@@ -175,11 +201,16 @@ workspaceTest('model gets session-specific instructions and can retry without ch
   assert.match(block.feedback[0].text,/重新调用 present/)
   assert.match(block.feedback[0].text,/不要复制或改名后提交/)
   assert(!block.feedback[0].text.includes('outside.txt'))
-  assert.equal((await after(exec,ok,accept)).kind,'accept')
+  assert.deepEqual(await after(exec,ok,accept),{kind:'accept'})
   assert.deepEqual(await queuedSnapshots(outbox),[])
   hooks['tools/result'](exec,{isError:true})
   assert.deepEqual(await readdir(outbox),['sequence'])
-  assert.equal((await after(exec,ok,accept)).kind,'accept')
+  agent.session.todos=[{content:'复核',status:'pending'}]
+  const decision=await after(exec,ok,async()=>({kind:'accept',additionalContexts:[{id:'prior'}]}))
+  assert.equal(decision.kind,'accept')
+  assert.equal(decision.additionalContexts[0].id,'prior')
+  assert.equal(decision.additionalContexts[1].source.kind,'workthink-delivery-todos')
+  assert.match(decision.additionalContexts[1].content[0].text,/todo_write/)
   await writeFile(join(cwd,files[0].path),'later edit')
   const event={seq:71,data:{callId:exec.callId,files:[{path:join(cwd,files[0].path)}]}}
   assert.equal(publishDelivery(agent.session,event),1)

@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import { LlmAdapter } from '@deepseek-ai/dsh-llm'
 
 // Synthetic replies, real DSH Shell, present, archive and employee downloads.
@@ -13,7 +14,7 @@ export const inject=['llm']
 export function apply(ctx) {
   ctx.llm.registerAdapter(['test-plan'],new class extends LlmAdapter {
     async listModels(provider){return [{provider,id:'local',name:'交付验收'}]}
-    async *stream({purpose,messages,system}) {
+    async *stream({purpose,messages,system,signal}) {
       const result=id=>messages.findLast(m=>m.role==='tool'&&m.toolCallId===id)
       const prompt=JSON.stringify([messages,system])
       const home=prompt.includes('请在主目录')
@@ -24,7 +25,24 @@ export function apply(ctx) {
       // HOME permits report.txt. Mix in a synthetic dotfile to test rejection there.
       const doc=home?'.wt-qa-config':'/home/workthink/report.txt'
       const other={path:'data.csv',description:'表格'}
-      if(!purpose){
+      const stop=prompt.includes('测试手动停止')
+      if(!purpose&&(stop||prompt.includes('测试部分交付'))){
+        const id=stop?'cancel':'partial'
+        if(!result(id))return yield* call(id,'todo_write',{todos:[
+          {content:'生成明细',status:'completed'},{content:'交付报告',status:'in_progress'}]})
+        if(stop){
+          yield {type:'block-start',index:0,blockType:'text'}
+          yield {type:'text-delta',index:0,text:'等待手动停止'}
+          await delay(30000,undefined,{signal})
+          throw Error('Expected cancellation')
+        }
+        if(!result('detail'))return yield* call('detail','present',{files:[other]})
+        if(!result('missing'))return yield* call('missing','present',{files:[{path:'missing.txt'}]})
+        if(result('detail').isError||!result('missing').isError)throw Error('Expected a partial delivery')
+        // Deliberately omit the final todo_write despite the reminder.
+      }else if(!purpose){
+        const todos=[{content:'生成明细',status:'in_progress'},{content:'交付报告',status:'pending'}]
+        if(!result('plan'))return yield* call('plan','todo_write',{todos})
         if(!result('probe'))return yield* call('probe','bash',{
           command:'printf QA_PROBE && (exit 7)',description:'检查命令退出状态'})
         if(!result('make'))return yield* call('make','bash',{
@@ -35,13 +53,15 @@ export function apply(ctx) {
           if(!result('fix'))return yield* call('fix','bash',{
             command:'mkdir -p 成果 && cp "$HOME/report.txt" 成果/report.txt',description:'复制到当前会话工作区'})
           if(!result('good'))return yield* call('good','present',{files:[other,{path:'成果/report.txt'}]})
+          if(!result('done')&&messages.some(m=>m.source?.kind==='workthink-delivery-todos'))
+            return yield* call('done','todo_write',{todos:todos.map(t=>({...t,status:'completed'}))})
         }
       }
       const notices=messages.filter(m=>m.source?.kind==='workthink-bash-exit')
       const checked=notices.length===1&&notices[0].source.callId==='probe'&&notices[0].source.exitCode===7&&
         notices[0].content.some(b=>b.text?.includes('「probe」'))&&
         !result('probe')?.isError&&result('probe')?.content.some(b=>b.text?.includes('QA_PROBE'))
-      const text=purpose?'合成交付':!guided?'缺少全局路径提示':!checked?'命令退出状态异常':
+      const text=purpose?'合成交付':result('missing')?'报告未交付':!guided?'缺少全局路径提示':!checked?'命令退出状态异常':
         !result('bad')?.isError?'未拦截错误路径':!result('good')||result('good').isError?'未成功重试':'两份成果已重新提交'
       yield {type:'block-start',index:0,blockType:'text'}
       yield {type:'text-delta',index:0,text}

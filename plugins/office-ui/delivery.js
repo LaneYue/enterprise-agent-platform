@@ -79,6 +79,16 @@ export function publishDelivery(session,event) {
 }
 
 export function registerDelivery(ctx,env=process.env) {
+  const tasks=session=>ctx.sessionProjections.getProjections(session,['todos']).values.todos
+  // A stopped or failed turn can leave an active step. Only the agent knows which steps succeeded.
+  ctx.on('agent/status',({agent,status})=>{
+    if(status!=='idle')return
+    const todos=tasks(agent.session)
+    if(todos?.some(item=>item.status==='in_progress')) {
+      agent.session.append('todo/write',{todos:todos.map(item=>
+        item.status==='in_progress'?{...item,status:'pending'}:item)})
+    }
+  })
   ctx.systemPrompt.context({
     name:'workthink:delivery',required:true,interpolate:false,
     order:ctx.systemPrompt.getContextOrder('WORKING_DIRECTORY')+1,
@@ -127,11 +137,17 @@ export function registerDelivery(ctx,env=process.env) {
       if(prepared.has(key)) throw Error('duplicate delivery in progress')
       const batch=prepareBatch(join(env.WORKTHINK_HOME,'archive-outbox'),paths)
       prepared.set(key,{exec,batch,paths})
-      return decision
     } catch {
       return {kind:'block',feedback:[{type:'text',text:
         '本批未交付，保存快照失败。请保留原件及成果，核对文件是否已写完、存储空间是否足够，修复后整批重新调用 present。若仍失败，说明未完成部分，勿反复提交。'}]}
     }
+    // present confirms this batch only. Reconcile against the full request before the final reply.
+    if(!tasks(session)?.some(item=>item.status!=='completed'))return decision
+    const notice=createUserMessage({
+      source:{kind:'workthink-delivery-todos',form:'notice',summary:'核对交付进度'},
+      content:[{type:'text',text:'请在答复前调用 todo_write，按本轮要求和实际交付结果逐项更新完整任务清单。已完成的标为 completed，未完成或失败的保留为 pending 并说明缺口。不要重复提交已交付的文件。'}]
+    })
+    return {...decision,additionalContexts:[...decision.additionalContexts??[],notice]}
   })
   ctx.on('tools/result',(exec,result)=>{
     if(!result.isError || exec.name!=='present' || !exec.agent) return
