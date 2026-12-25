@@ -21,8 +21,8 @@ const schema = ['schema','admin','mcp','groups','onboarding','maintenance','lega
 const secret = () => randomBytes(32).toString('hex')
 const keyNames = ['dbOwner', 'dbWeb', 'userKey', 'adminKey']
 
-function privateIPv4(value) {
-  return isIPv4(value) && /^(?:10\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.)/.test(value)
+export function privateIPv4(value) {
+  return typeof value==='string' && isIPv4(value) && /^(?:10\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.)/.test(value)
 }
 
 function detectRelayBridge() {

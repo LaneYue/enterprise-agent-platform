@@ -27,7 +27,7 @@
 
 ## 当前工程
 
-网页可见产品名统一使用 `WorkThink`（命令、环境变量、容器与目录等技术标识仍使用小写 `workthink`）。仓库名为 `enterprise-agent-platform`。员工在 DSH 原生 Web 会话中工作，侧栏、搜索、附件、文件与审批仍由上游提供。[统一入口](platform.md) 在本机 3090 提供员工账号、自动创建与唤醒、HTTP 和 WebSocket 转发。管理后台使用本机 3080 和独立管理员账号。3091 仅供容器内部通信。共享版已废弃。
+网页可见产品名统一使用 `WorkThink`（命令、环境变量、容器与目录等技术标识仍使用小写 `workthink`）。仓库名为 `enterprise-agent-platform`。员工在 DSH 原生 Web 会话中工作，侧栏、搜索、附件、文件与审批仍由上游提供。[统一入口](platform.md) 在本机 3090 提供员工账号、自动创建与唤醒、HTTP 和 WebSocket 转发。管理后台使用独立管理员账号，默认监听本机 3080，可另行启用[内网 HTTPS](platform.md#管理端内网-https)。3091 仅供容器内部通信。共享版已废弃。
 
 ```text
 enterprise-agent-platform/

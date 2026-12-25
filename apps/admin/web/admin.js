@@ -650,7 +650,7 @@ function render(personLogin) {
   el('filter').hidden=!tableView()
   el('list-title').textContent=list??''
   el('people-tools').hidden=!tableView()
-  el('deployment').textContent=data.stack+' · 本机 '+new URL(data.origin).port
+  el('deployment').textContent=data.stack+' · 员工端 '+new URL(data.origin).port
   el('health').textContent=data.online?'调度器在线':'调度器离线'
   el('health').classList.toggle('off',!data.online)
   setNavBadge('people',data.employees.filter(fault).length,true,'项异常')
@@ -780,6 +780,10 @@ el('setup').onclick=()=>{
 async function init() {
   const ticket=new URLSearchParams(location.hash.slice(1)).get('ticket')
   history.replaceState(null,'',location.pathname)
+  if(location.protocol==='https:'){
+    el('how').querySelector('details p').textContent='请在服务器本机设置或重置管理员账号。一次性入口仅限本机使用。'
+    if(ticket)return lock('一次性入口仅限服务器本机使用，请使用管理员账号登录。')
+  }
   if(ticket) {
     try {await request('session',{ticket})} catch(error){lock(error.message);return}
   }

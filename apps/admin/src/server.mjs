@@ -9,6 +9,7 @@ import { invite, setEnabled } from '../../scheduler/src/cli.mjs'
 import { setModelScope } from '../../scheduler/src/usage.mjs'
 import { configureModel, restartConfiguredWorkspace } from '../../scheduler/src/model-access.mjs'
 import { adminOrigin, dashboard, changePolicy, metrics } from './operations.mjs'
+import { startAdminLan } from './lan.mjs'
 import { root } from '../../scheduler/src/deployment.mjs'
 import { HttpError as PublicError } from '../../platform/src/store.mjs'
 import { review,setDepartment } from './publications.mjs'
@@ -27,7 +28,7 @@ function check(ok,status=400,message='请检查提交的内容。') {
   if (!ok) throw new PublicError(status,message)
 }
 async function input(req,origin,limit=8192) {
-  check(req.headers.origin===origin && req.headers['sec-fetch-site']!=='cross-site',403,'请从本机管理后台操作。')
+  check(req.headers.origin===origin && req.headers['sec-fetch-site']!=='cross-site',403,'请从管理后台操作。')
   check(req.headers['content-type']?.split(';')[0]==='application/json',415)
   let n=0
   const chunks=[]
@@ -46,12 +47,22 @@ function send(res,status,data,type='application/json') {
   res.writeHead(status,{'content-type':header})
   res.end(type==='application/json'?JSON.stringify(data):data)
 }
+const cookieName=socket=>socket.encrypted?'__Host-wt_operator_'+socket.localPort+'=':'wt_operator='
 function cookie(req) {
-  const items=(req.headers.cookie??'').split(';').map(s=>s.trim()).filter(s=>s.startsWith('wt_operator='))
-  return items.length===1?items[0].slice('wt_operator='.length):null
+  const name=cookieName(req.socket)
+  const items=(req.headers.cookie??'').split(';').map(s=>s.trim()).filter(s=>s.startsWith(name))
+  return items.length===1?items[0].slice(name.length):null
 }
 function setCookie(res,value) {
-  res.setHeader('set-cookie','wt_operator='+(value||'')+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+(value?3600:0))
+  res.setHeader('set-cookie',cookieName(res.socket)+(value||'')+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+
+    (value?3600:0)+(res.socket.encrypted?'; Secure':''))
+}
+
+export function closeAdmin(server) {
+  for(const listener of [server,server?.secure]) {
+    listener?.close()
+    listener?.closeAllConnections()
+  }
 }
 
 export async function startAdmin(cfg,pool,host,ensureRelay) {
@@ -61,7 +72,7 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
     if(error.code!=='ENOENT')throw error
     return null
   })
-  let attempts=[]
+  const attempts=new Map()
   const reading=metrics(host,{pool})
   const actions=new Set()
   const assets=new Map()
@@ -83,18 +94,18 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
       assets.set('/'+file,[await readFile(new URL('../web/'+file,import.meta.url)),type])
     }
   }
-  let origin
-  async function handle(req,res) {
+  async function handle(req,res,origin) {
+    const secure=req.socket.encrypted
     res.setHeader('cache-control','no-store')
     res.setHeader('content-security-policy',"default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
     res.setHeader('x-content-type-options','nosniff')
     res.setHeader('referrer-policy','no-referrer')
     res.setHeader('x-frame-options','DENY')
-    if(req.method==='GET' && req.url==='/' && ['localhost:3080','127.0.0.1:3080'].includes(req.headers.host) && cfg.adminPort===3080) {
+    if(!secure && req.method==='GET' && req.url==='/' && ['localhost:3080','127.0.0.1:3080'].includes(req.headers.host) && cfg.adminPort===3080) {
       res.writeHead(302,{location:origin+'/'})
       return res.end()
     }
-    check('http://'+req.headers.host===origin,421,'请从管理入口访问。')
+    check((secure?'https://':'http://')+req.headers.host===origin,421,'请从管理入口访问。')
     const path=req.url
     if (req.method==='GET' && assets.has(path)) return send(res,200,...assets.get(path))
     const method=req.method
@@ -105,27 +116,30 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
       const {ticket,login,password}=await input(req,origin)
       const current=account
       if(ticket!==undefined) {
+        check(!secure,403,'一次性入口仅限宿主机使用。')
         check(validToken(ticket))
         const claim=await pool.query('DELETE FROM admin_tickets WHERE hash=$1 AND expires_at>now()',[digest(ticket)])
         check(claim.rowCount,401,'启用链接已被使用或已过期。')
       } else {
-        attempts=attempts.filter(time=>time>Date.now()-60000)
-        check(attempts.length<5,429,'尝试次数过多，请稍后再试。')
-        attempts.push(Date.now())
+        const recent=(attempts.get(origin)??[]).filter(time=>time>Date.now()-60000)
+        check(recent.length<5,429,'尝试次数过多，请稍后再试。')
+        recent.push(Date.now())
+        attempts.set(origin,recent)
         check(validLogin(login)&&validPassword(password)&&await verifyPassword(password,current?.hash)&&
           login===current?.login,401,'管理员账号或密码错误。')
-        attempts=[]
+        attempts.delete(origin)
       }
       await event(pool,null,'admin_login')
       check(current===account,401,'管理员账号已更新，请重新登录。')
       const raw=token()
-      sessions.set(digest(raw),{deadline:now+3600000,setup:ticket!==undefined})
+      sessions.set(digest(raw),{origin,deadline:now+3600000,setup:ticket!==undefined})
       setCookie(res,raw)
       return send(res,200,{ok:true})
     }
     const session=cookie(req)
     const entry=validToken(session)&&sessions.get(digest(session))
-    check(entry,401,'请使用独立的管理员账号登录。')
+    check(entry?.origin===origin,401,'请使用独立的管理员账号登录。')
+    check(!secure||path!=='/api/admin-account',403,'管理员账号仅可在宿主机设置。')
     if (method==='GET' && path==='/api/overview') return send(res,200,{...await dashboard(cfg,pool,reading),setup:entry.setup})
     check(method==='POST',404)
     if(path==='/api/report') {
@@ -135,10 +149,10 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
     }
     if(path==='/api/maintenance') return send(res,200,await manageMaintenance(cfg,pool,await input(req,origin)))
     const release=path==='/api/logout'?null:await checkMaintenance(pool)
-    try {return await write(req,res,path,session)}
+    try {return await write(req,res,path,session,origin)}
     finally {release?.()}
   }
-  const write=async(req,res,path,session)=>{
+  const write=async(req,res,path,session,origin)=>{
     if(path==='/api/enterprise')return send(res,200,await enterprise(pool,await input(req,origin,maxRequest)))
     if(path==='/api/import') {
       check(!actions.has(':import'),409,'正在读取另一份表格，请稍后重试。')
@@ -160,7 +174,7 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
       writeFileSync(tmp,JSON.stringify(next),{flag:'wx',mode:0o600})
       renameSync(tmp,accountFile)
       account=next
-      attempts=[]
+      attempts.clear()
       sessions.clear()
       setCookie(res,null)
       await event(pool,null,'admin_account_set')
@@ -242,17 +256,30 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
       return send(res,200,{ok:true})
     } finally {actions.delete(login)}
   }
-  const server=createServer((req,res)=>handle(req,res).catch(error=>{
+  const listener=(req,res,origin)=>handle(req,res,origin).catch(error=>{
     if (res.destroyed || res.headersSent) return res.destroy()
     if (error instanceof PublicError) return send(res,error.status,{error:error.message})
     send(res,503,{error:'服务暂时不可用，请稍后重试。'})
-  }))
+  })
+  const server=createServer((req,res)=>listener(req,res,adminOrigin(cfg,cfg.adminPort)))
   // Isolated recovery and test deployments run alongside the main platform.
   server.listen(cfg.port===3090?3080:0,'127.0.0.1')
   await once(server,'listening')
-  const port=server.address().port
-  cfg.adminPort=port
-  origin=adminOrigin(cfg,port)
-  await writeFile(join(cfg.state,'admin-port'),String(port),{mode:0o600})
-  return server
+  try {
+    cfg.adminPort=server.address().port
+    await writeFile(join(cfg.state,'admin-port'),String(cfg.adminPort),{mode:0o600})
+    let status='未启用'
+    try {
+      server.secure=await startAdminLan(cfg,listener)
+      if(server.secure)status=server.secure.origin
+    } catch(error) {
+      status='未启动，请检查 admin-lan.json、证书、私钥和端口'
+      console.error('WorkThink 管理端 HTTPS',status,error.code??'configuration_error')
+    }
+    await writeFile(join(cfg.state,'admin-lan-status'),status,{mode:0o600})
+    return server
+  } catch(error) {
+    closeAdmin(server)
+    throw error
+  }
 }
