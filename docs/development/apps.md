@@ -1,6 +1,6 @@
 # 员工工作台 · 应用
 
-对应 [Issue #14](https://github.com/LaneYue/enterprise-agent-platform/issues/14)。本页说明开发分支和隔离验收范围。[第四阶段部署记录](status.md#版本与部署)中的已发布镜像没有此入口。个人应用、企业 MCP 和团队技能的授权相互独立。
+对应 [Issue #14](https://github.com/LaneYue/enterprise-agent-platform/issues/14)。[v0.2.0](status.md#版本与部署) 已包含托管工作区的个人应用入口。已有环境是否可用取决于[网关与个人镜像的实际版本](platform.md#版本核对与切换)。个人应用、企业 MCP 和团队技能的授权相互独立。
 
 ## 从哪里进入
 
