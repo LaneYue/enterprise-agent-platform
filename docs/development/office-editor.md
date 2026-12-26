@@ -11,7 +11,7 @@ Linux x64 托管工作区默认使用 LibreOffice Kit 编辑 DOCX、XLSX 和 PPT
 **Word**　打开可编辑的文档时默认直接编辑，看到的是包含最新修改的正文。需要记录修改时，点保存状态旁的「直接编辑」，选择「修订模式」。如果原文件已开启修订，也可以点「继续修订」。选中文字后，在浮框写下要求并按回车，可以让 Agent 改写并自动保存，已有手动修改也会一起保存。改写需要当前会话有可用模型。
 
 - 原生编辑关闭或没有匹配的引擎时，Word 使用 SuperDoc，Excel 和 PowerPoint 使用原有预览。Word 打开时遇到 20 MiB 大小限制或引擎错误，可点「用 SuperDoc 打开」。这个按钮仅适用于 DOCX。文档已进入编辑状态、账号无权访问或保存冲突时不会出现切换按钮。SuperDoc 不提供这一套选区改写功能。
-- 备用 Excel 预览有一项已知限制。部分精简 XLSX 省略了工作表的默认行高，预览时可能只有列标题和公式栏可见。拆分前后均可复现，原始文件内容仍在。可用原生编辑器核对，或让脚本在工作副本中设置默认行高后再预览。合成样例仅补充 `<sheetFormatPr defaultRowHeight="15"/>` 即恢复显示。
+- 备用 Excel 预览有一项[已知限制，见 #77](https://github.com/LaneYue/enterprise-agent-platform/issues/77)。部分精简 XLSX 省略了工作表的默认行高，预览时可能只有列标题和公式栏可见。拆分前后均可复现，原始文件内容仍在。可用原生编辑器核对，或让脚本在工作副本中设置默认行高后再预览。合成样例仅补充 `<sheetFormatPr defaultRowHeight="15"/>` 即恢复显示。
 - 每位员工的编辑进程、文件和版本历史均在自己的容器及个人卷内。关闭标签释放进程。平台在打开文件、执行选区工具及替换原件前核对登录和工作区代次。停用账号或授权失效会阻止新的写入。
 - [上游 SDK 0.2.5](https://github.com/deepseek-ai/dsh-libreoffice-kit/releases/tag/libreoffice-kit-v0.2.5) 仍将 Linux 标记为仅转换和渲染。[安装补丁](../../dsh/scripts/branding.mjs) 校验上游文件摘要，只在 Linux x64 托管原生模式允许 DOCX、XLSX 和 PPTX 使用 `raster` 打开，沿用 0.2.4 引擎。全局 `nativePreview` 保持原值。打开时预加载容器中的中文字体，支持将纯英文原稿改成中文。SuperDoc 0.1.0 的资源与读写请求沿用工作区路径前缀。
 - 已有部署按[原地升级和回退](platform.md#原地升级和回退)同步更新调度器、网关和个人镜像。需要全局退回 SuperDoc 时，在调度器启动环境设置 `WORKTHINK_OFFICE_EDITOR=superdoc`，按相同升级流程替换原有个人容器，保留个人卷。恢复原生模式时清除此设置后重新升级。仅重启已有容器不会改写其环境变量。

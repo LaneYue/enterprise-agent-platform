@@ -169,7 +169,8 @@ Agent 可以在工作区和临时目录中运行脚本、创建虚拟环境并�
 | `npm run test:platform:maintenance`、`npm run test:platform:maintenance:failure` | 资源与任务、计划延后、连续两次独立恢复、数据流超时、并发启动和中断复工 |
 | `npm run test:platform:web`、`npm run test:platform:model`、`npm run test:platform:data`、`npm run test:platform:automation` | 原生工作台、个人容器、宿主中继、原表格数据源和自动化 |
 | `npm run test:platform:migration` | 从原三期数据库直接升级和从迁移前备份恢复，核对旧登录、Token 用量、技能和表格 |
-| `npm run test:platform:recovery`、`npm run test:platform:upgrade`、`node tests/e2e/platform-interruption.mjs` | 离线命令、升级、回退、数据库和容器中断恢复 |
+| `npm run test:platform:recovery`、`npm run test:platform:upgrade`、`node tests/e2e/platform-interruption.mjs` | 离线命令、连续休眠升级与回退、缺项拦截、数据库和容器中断恢复 |
+| `npm run test:platform:plugin-rollback` | [单插件回退](platform.md#单插件回退)、编辑器切换与重启去重、原卷和历史下载 |
 
 独立 Compose 兼容测试可运行 `npm run test:personal -- --candidate`，仅为临时项目选择本次构建的个人镜像，保留现有的 `workthink-personal:local` 标签。
 
