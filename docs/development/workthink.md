@@ -44,7 +44,7 @@ enterprise-agent-platform/
 │   ├── patches/                     DOCX 打开规则、交互兼容代码与上游校验值
 │   ├── profiles/employee/           Web 模板与可选显示配置
 │   └── scripts/                     初始化、检查、品牌适配、启动
-├── plugins/office-ui/               办公草稿、交付归档、技能与 MCP 桥接及可选编辑器
+├── plugins/office-ui/               工作台、模型、技能、企业工具、交付与状态上报、可选编辑器
 ├── skills/                          内置办公技能、个人包校验、报表口径和公共 Python 工具
 ├── mcp/                             私有 MCP 网关、企业只读服务和本地表格快照
 ├── templates/reports/               可校验的公司报表模板参数
@@ -62,15 +62,17 @@ enterprise-agent-platform/
 
 ### 如何选择扩展位置
 
+表中 `plugins/office-ui/` 下的模块目前共用一个工作区插件。修改前先核对[当前插件架构和跨模块依赖](architecture.md#当前插件架构)。[按职责拆分插件](architecture.md#工作区插件拆分提案)仍是提案。
+
 | 开发需求 | 首先查看 | 需要保留的边界 |
 |---|---|---|
-| 简化员工页面、增加办公入口 | [员工显示配置](../../dsh/profiles/employee/patches/office-native.yml)、[办公插件](../../plugins/office-ui/client.js) | 优先使用 DSH 插槽，保留草稿、附件、浏览器、提问和停止操作。收起技术入口不改变 Agent 的工具权限。 |
+| 简化员工页面、增加办公入口 | [员工显示配置](../../dsh/profiles/employee/patches/office-native.yml)、[工作台界面](../../plugins/office-ui/client.js) | 优先使用 DSH 插槽，保留草稿、附件、浏览器、提问和停止操作。收起技术入口不改变 Agent 的工具权限。 |
 | 增加报表、清洗口径或团队方法 | [内置目录](../../skills/catalog.json)、[办公工具](../../skills/common/workthink_office)、[团队发布](../../apps/admin/src/publications.mjs)、[企业技能库](../../apps/admin/src/enterprise.mjs) | 分清镜像内置、平台单文件版本、按范围授权的企业包和个人卷中的原生技能包。发布方法不授予数据权限。 |
-| 改进个人技能复用 | [技能库](../../apps/platform/web/skills.js)、[个人包插件](../../plugins/office-ui/packages.js)、[校验规则](../../skills/package.mjs) | 只在技能库内保留「创建技能」按钮，允许 Agent 从普通对话自主创建。导入和预览不运行脚本。 |
+| 改进个人技能复用 | [技能库](../../apps/platform/web/skills.js)、[个人包管理](../../plugins/office-ui/packages.js)、[校验规则](../../skills/package.mjs) | 只在技能库内保留「创建技能」按钮，允许 Agent 从普通对话自主创建。导入和预览不运行脚本。 |
 | 接入模型和核对用量 | [模型中继](../../apps/scheduler/src/model-relay.mjs)、[Token 统计](../../apps/scheduler/src/usage.mjs)、[断流诊断](../../apps/scheduler/src/relay-diagnostics.mjs)、[管理接口](../../apps/admin/src/server.mjs) | 核对授权范围、请求去向和 Token 归属，供应商长期密钥留在服务端。 |
 | 分发企业数据和工具 | [用户组与授权](../../apps/admin/src/groups.mjs)、[MCP 目录](../../mcp/gateway/catalog.mjs)、[个人桥接](../../plugins/office-ui/data.js) | 在发现和实际调用时分别核对身份、资源版本及有效授权，复测撤权和多来源授权。 |
 | 修改工作区生命周期 | [宿主调度器](../../apps/scheduler/src/worker.mjs)、[容器模板](../../apps/scheduler/src/docker.mjs) | 操作 Docker 的能力留在宿主。工作区启动可排队，员工脚本由所在实例直接执行。 |
-| 修改交付与下载 | [交付检查](../../plugins/office-ui/delivery.js)、[归档插件](../../plugins/office-ui/runtime.js)、[文件服务](../../apps/platform/src/files.mjs) | 检查整批快照、跨账号隔离和历史版本，下载后重开核对文件。 |
+| 修改交付与下载 | [交付检查](../../plugins/office-ui/delivery.js)、[归档与状态上报](../../plugins/office-ui/runtime.js)、[文件服务](../../apps/platform/src/files.mjs) | 检查整批快照、跨账号隔离和历史版本，下载后重开核对文件。 |
 
 企业身份、生产系统接入和写操作见[目标架构](architecture.md#目标架构)。优先扩展现有模块，目录树只列出当前仓库中的代码。
 
