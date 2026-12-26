@@ -17,7 +17,7 @@
   <a href="docs/development/status.md">版本与计划</a>
 </p>
 
-[![WorkThink 实机截图。左侧对话展示模拟销售数据和两份交付文件，中间在 Word 编辑器中打开销售月报，右侧文件树列出 Excel 和 Word 成果。](docs/images/workthink-monthly.png)](docs/images/workthink-monthly.png)
+[![WorkThink 实机截图。对话中可下载 Excel 和 Word 文件，展开的任务清单显示 5 项均已完成，右侧 Word 编辑器展示销售月报和部门对比图。](docs/images/workthink-monthly.png)](docs/images/workthink-monthly.png)
 
 ## 试用一个任务
 
@@ -32,7 +32,7 @@
 2026-02-07,华南,
 ```
 
-> 请对比 1 月和 2 月各部门销售额，找出增长最多的部门。缺失金额单列，保留原始行号。给我一份含明细和汇总的 Excel，和一页 Word 销售月报，标题下放蓝绿色横条对比图。只用附件，简单排版，核对后用两句话总结。
+> 请对比 1 月和 2 月各部门销售额，找出增长最多的部门。缺失金额单列，保留原始行号。给我一份含明细和汇总的 Excel，和一页 Word 销售月报，标题下放蓝绿色横条对比图。只用附件，简单排版，核对后用两句话总结。请先列出任务清单。
 
 打开 Excel 和 Word，核对已填金额的记录。**1 月合计 2,000 元，2 月合计 2,500 元，华东增加 400 元，增长最多**。原表第 6 行（2 月 7 日）的金额缺失，应单独列出。
 
