@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { validateTable,setDataAccess } from '../../apps/admin/src/data.mjs'
 import { dataService } from '../../mcp/gateway/service.mjs'
-import { dataDirectory,withDataClient } from '../../plugins/office-ui/data.js'
+import { dataDirectory,withDataClient } from '../../plugins/enterprise-tools/data.js'
 
 const sample={name:'region_sales',title:'分区销售',description:'用于合成验证',fields:['地区','金额'],records:[['东',19.23],['南',-5.23]]}
 

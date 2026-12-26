@@ -1,6 +1,7 @@
 // A portable snapshot is a sorted set of literal files. The personal DSH
 // reads and writes it locally. No script runs during inspection.
 import { createHash } from 'node:crypto'
+import { unzipSync } from 'fflate'
 import { parseDocument } from 'yaml'
 import { InvalidSkill } from './definitions.mjs'
 
@@ -78,6 +79,48 @@ export function snapshot(entries) {
   requirePackage(entry,'请在技能包根目录提供 SKILL.md。')
   const digest=createHash('sha256').update(JSON.stringify(files)).digest('hex')
   return {...entry,digest,size,files}
+}
+
+// Accept a single enclosing folder (usual downloaded archives) or a flat
+// archive. Inspect entries before inflation, including Unix type and size.
+export function unpack(input) {
+  if(Array.isArray(input.files)) return snapshot(input.files)
+  requirePackage(typeof input.zip==='string' && input.zip.length<=maxRequest,'请选择 ZIP、.skill 文件或技能包文件夹。')
+  const bytes=Buffer.from(input.zip,'base64')
+  const info=new Map()
+  let total=0,count=0
+  let archive
+  try {
+    archive=unzipSync(bytes,{filter:file=>{
+      const dir=file.name.endsWith('/')
+      // Validate the possible ZIP wrapper independently. snapshot() applies
+      // the exact length and depth limits to the final relative paths.
+      const path=dir?file.name.slice(0,-1):file.name
+      const first=path.indexOf('/')
+      if(first>=0) checkPath(path.slice(0,first))
+      checkPath(path.slice(first+1))
+      const kind=(file.attrs>>>16)&0o170000
+      requirePackage(!kind || kind===(dir?0o040000:0o100000),'不支持链接或特殊文件。')
+      requirePackage(++count<=maxEntries+1 && !info.has(file.name),'压缩包条目过多或文件重名。')
+      if(dir) return false
+      requirePackage(Number.isSafeInteger(file.originalSize) && file.originalSize>=0 &&
+        (file.compression!==0 || file.size===file.originalSize))
+      total+=file.originalSize
+      requirePackage(total<=maxBytes && info.size<maxFiles,'技能包展开后最多 8 MiB、256 个文件。')
+      info.set(file.name,file)
+      return true
+    }})
+  } catch(error) {
+    if(error instanceof InvalidSkill) throw error
+    throw new InvalidSkill('请使用可读取的 ZIP 或 .skill 压缩包。')
+  }
+  const first=info.keys().next().value??''
+  const prefix=info.has('SKILL.md')?'':first.slice(0,first.indexOf('/')+1)
+  return snapshot([...info].map(([name,file])=>{
+    const bytes=archive[name]
+    requirePackage(name.startsWith(prefix) && bytes?.length===file.originalSize,'请检查压缩包内容和根目录。')
+    return {path:name.slice(prefix.length),data:Buffer.from(bytes).toString('base64'),executable:!!((file.attrs>>>16)&0o111)}
+  }))
 }
 
 export function manifest(pack) {

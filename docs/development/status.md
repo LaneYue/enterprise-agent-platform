@@ -18,7 +18,7 @@
 ### 版本号与发布约定
 
 - **语义化版本**：采用 `v<主>.<次>.<修订>`。包含新功能、界面壳层或默认权限/配置变化时递增次版本（如 `v0.2.0`）；仅包含向后兼容的问题修复或补丁时递增修订号（如 `v0.2.1`）。
-- **单一真源与联动校验**：根 [package.json](../../package.json) 为版本号真源。发布时同步更新 `apps/platform`、`apps/scheduler`、`dsh`（含 `@workthink/office-ui` 依赖）、`plugins/office-ui` 与 `package-lock.json`；[deployment.mjs](../../apps/scheduler/src/deployment.mjs) 自动派生 `workthink-managed:v<version>` 和 `workthink-control:v<version>`，并由 `npm run test:platform` 与 `npm test` 校验版本与锁文件一致。
+- **版本号与联动校验**。平台版本取自根 [package.json](../../package.json)。发布时同步更新 `apps/platform`、`apps/scheduler`、`dsh`（含 `@workthink/office-ui` 依赖）、`plugins/office-ui` 与 `package-lock.json`。[deployment.mjs](../../apps/scheduler/src/deployment.mjs) 自动派生 `workthink-managed:v<version>` 和 `workthink-control:v<version>`。当前源码的[兼容 bundle](../../plugins/office-ui/package.json)分别固定六个功能包的版本，调整某个包时同步更新其版本、bundle 依赖和锁文件。用 `npm run test:platform` 与 `npm test` 校验。
 - **运行态核对**：镜像标签本身不足以替代运行态追溯。核对或切换运行环境时，仍须同时记录 Git 标签/提交、Docker 镜像 `sha256`、宿主调度器运行目录和升级加密备份编号。
 
 **排查早期 3090 诊断日志时先看版本。** [85edab0 到 a507350 的差异](https://github.com/LaneYue/enterprise-agent-platform/compare/85edab0355755458c841f171e0c4d7783248014d...a5073506c9c5d1901cdd026a9c3a1ed31bf51fde)包含三处诊断修正。旧版可能把无效用量后的正常关闭记为断流，把异常的 `choices` 结构记为传输错误，或在下游受阻时把尚在缓冲区的结束帧算作已转发。解读旧记录要结合结束帧、用量台账和员工实际收到的结果。升级不会改写历史日志。

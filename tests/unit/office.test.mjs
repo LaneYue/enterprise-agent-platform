@@ -5,12 +5,13 @@ import { link, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFi
 import { join } from 'node:path'
 import * as fs from 'node:fs'
 import { tmpdir } from 'node:os'
-import { parseRequest } from '../../plugins/office-ui/editor/http.js'
-import { EditorService } from '../../plugins/office-ui/editor/service.js'
-import { changedBand, NativeView } from '../../plugins/office-ui/editor/engine.js'
-import { OfficeFile, officePath, workspace } from '../../plugins/office-ui/editor/files.js'
-import { editSelectionTool, validReplacement } from '../../plugins/office-ui/editor/ai.js'
-import { apply } from '../../plugins/office-ui/index.js'
+import { runInNewContext } from 'node:vm'
+import { parseRequest } from '../../plugins/office-editor/http.js'
+import { EditorService } from '../../plugins/office-editor/service.js'
+import { changedBand, NativeView } from '../../plugins/office-editor/engine.js'
+import { OfficeFile, officePath, workspace } from '../../plugins/office-editor/files.js'
+import { editSelectionTool, validReplacement } from '../../plugins/office-editor/ai.js'
+import { apply } from '../../plugins/office-editor/index.js'
 import { createOfficeLogin, loginWorkspace } from '../../dsh/patches/office-interactions.mjs'
 
 const code = status => error => error.status === status
@@ -69,6 +70,33 @@ async function fixture(t, factory) {
   const call = (payload, live) => service.request(user, { sessionId: 'mine', ...payload }, signal, live)
   return { ctx, policy, session, user, home, personalRoot, path, file, service, call }
 }
+
+test('workbench slots stay available without the Office client and only native mode registers Office views', async () => {
+  const clients = new Map()
+  const slots = [], services = []
+  let office = null
+  const host = {
+    window: { __ModuleLoader__: { load: plugin => clients.set(plugin.id, plugin.factory(() => ({ lazy: () => null }))) } },
+    location: { protocol: 'http:', hostname: 'localhost' },
+    document: { querySelector: () => office },
+  }
+  const ctx = {
+    slots: { inject: name => slots.push(name) },
+    inject: ([service]) => services.push(service),
+  }
+  runInNewContext(await readFile(new URL('../../plugins/workbench/client.js', import.meta.url), 'utf8'), host)
+  clients.get('@workthink/workbench').apply(ctx)
+  assert.ok(slots.includes('conversation.input.dock'))
+  runInNewContext(await readFile(new URL('../../plugins/office-editor/client.js', import.meta.url), 'utf8'), host)
+  const editor = clients.get('@workthink/office-editor')
+  editor.apply(ctx)
+  assert.deepEqual(services, [])
+  assert.ok(!slots.includes('conversation.chat.turnTail'))
+  office = { dataset: { workthinkOffice: 'docx,xlsx,pptx' } }
+  editor.apply(ctx)
+  assert.deepEqual(services, ['uiConversation', 'betterSidebar'])
+  assert.equal(slots.filter(name => name === 'conversation.chat.turnTail').length, 1)
+})
 
 test('native registration stays off on unsupported hosts and is opt-in', async t => {
   const mode = process.env.WORKTHINK_OFFICE_EDITOR
@@ -155,6 +183,14 @@ test('managed editing follows the current workspace and limits native editing to
   assert.throws(() => officePath(home, '.ssh/private.pptx'), code(403))
   process.env.WORKTHINK_CONNECTOR_OWNER = 'other'
   assert.throws(current, code(403))
+})
+
+test('managed HOME checks the first path component after normalization', t => {
+  const home = join(tmpdir(), 'office-home')
+  t.mock.property(process, 'env', { ...process.env, WORKTHINK_MANAGED: '1', HOME: home })
+  assert.throws(() => officePath(home, 'reports/../.private/notes.docx'), code(403))
+  assert.throws(() => officePath(home, '../outside.docx'), code(403))
+  assert.equal(officePath(home, 'reports/.cache/notes.docx').path, join(home, 'reports/.cache/notes.docx'))
 })
 
 test('a revoked platform login blocks opening, manual save and delayed selection writes', async t => {

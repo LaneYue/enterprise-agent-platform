@@ -19,6 +19,9 @@ export const template = join(project, 'dsh/profiles/employee')
 const read = file => readFileSync(file, 'utf8')
 const json = file => JSON.parse(read(file))
 const required = json(join(template, 'package.json')).dsh.profile.bundles
+// Keep the persisted bundle name readable by the previous image. Only its
+// installation-owned patch maps the profile to the individual DSH plugins.
+const pluginVersions = json(join(project, 'plugins/office-ui/package.json')).dependencies
 // DSH appends enabled bundles to the personal profile. The original required
 // prefix and the source of every active bundle stay pinned across restarts.
 const officialApps = new Set(['feishu','wecom','dingtalk','tencent-docs','tencent-meeting','notion','linear']
@@ -42,7 +45,7 @@ export function settings(env = process.env) {
 
 export function checkVersions() {
   const versions = {}
-  const { dependencies } = json(installAnchor)
+  const dependencies = { ...json(installAnchor).dependencies, ...pluginVersions }
   for (const [name, version] of Object.entries(dependencies)) {
     const pkg = json(join(modules, name, 'package.json'))
     if (pkg.version !== version || pkg.name !== name) throw new Error('组件版本不符，请运行 npm ci。组件 ' + name)
@@ -170,6 +173,7 @@ function basePatchFiles(options) {
     ? join(project, 'plugins/office-ui/cordis.patch.yml')
     : options.localOverlay ?? join(dir, 'workthink-local.yml')
   const files = [overlay]
+  if (process.env.WORKTHINK_OFFICE_EDITOR !== 'native') files.push(join(template, 'patches', 'office-fallback.yml'))
   if (options.personal) {
     if (options.existing) throw new Error('个人容器不能沿用共享 Web 数据。')
     files.push(join(project, 'infra/docker/permissions.yml'))
@@ -424,7 +428,7 @@ export async function preflight(options) {
   if (profile.skippedBundles.length) throw new Error('存在未加载的 Web 组件。')
   const resolution = await createRuntimeResolution({ installAnchor, profile, home: options.home })
   const selectedApps = useApps(options) ? json(join(profile.dir,'package.json')).dsh.profile.bundles.slice(required.length) : []
-  for (const name of [...required, ...selectedApps]) {
+  for (const name of [...required, ...Object.keys(pluginVersions), ...selectedApps]) {
     const found = resolution.entries.find(entry => entry.name === name)
     if (!found || realpathSync(found.packageDir) !== realpathSync(join(modules, name))) {
       throw new Error('运行时组件来源与锁定的安装不一致。组件 ' + name)
@@ -461,10 +465,41 @@ export function checkComposition(entries, options) {
       (config.port !== port && !isDeepStrictEqual(config.port, { __jsExpr: 'ctx.webStartup.port ?? 3080' }))) {
     throw new Error('Web 配置与本机监听地址或指定端口不一致，已停止启动。')
   }
-  for (const id of ['dsh-login', 'workthink-office-ui', 'ui-chat', 'ui-approval', 'ui-attachment',
+  for (const id of ['dsh-login', 'ui-chat', 'ui-approval', 'ui-attachment',
     'ui-deliverables', 'ui-user-questions', 'better-sidebar', 'dsh-sidebar-superdoc-docx']) {
     if (!row(id) || row(id).disabled === true) throw new Error('缺少必要组件 ' + id)
   }
+  // Check the package as well as the ID. A second ID can otherwise install
+  // another request handler or publish a delivery twice.
+  const installed = new Map()
+  function collect(rows) {
+    for (const item of rows) {
+      if (typeof item?.name === 'string' && item.name.startsWith('@workthink/')) {
+        if (installed.has(item.name)) throw new Error('存在重复的工作区插件 ' + item.name)
+        installed.set(item.name, item)
+      }
+      const group = item?.group || item?.name === 'cordis:group' || item?.name === '@deepseek-ai/cordis-plugin-group'
+      const children = group ? item.config : item?.config?.plugins
+      if (Array.isArray(children)) collect(children)
+    }
+  }
+  collect(entries)
+  const plugin = (id, name, optional = false) => {
+    const item = row(id)
+    if (optional && !item && !installed.has(name)) return
+    const disabled = item?.disabled ?? false
+    if (!item || installed.get(name) !== item || (disabled !== false && !(optional && disabled === true))) {
+      throw new Error('缺少必要组件或组件来源不符 ' + id)
+    }
+    installed.delete(name)
+  }
+  for (const name of ['workbench', 'models', 'skills', 'enterprise-tools', 'delivery']) {
+    plugin('workthink-' + name, '@workthink/' + name)
+  }
+  plugin('workthink-discovery', '@workthink/skills/discovery')
+  plugin('workthink-office-editor', '@workthink/office-editor', true)
+  if (options.managed) plugin('workthink-official', '@workthink/models/official')
+  if (installed.size) throw new Error('不可同时加载旧工作区插件或未知组件。')
   const login = row('dsh-login')
   if (options.personal) {
     const policy = row('permission')

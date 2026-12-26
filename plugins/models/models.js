@@ -2,6 +2,7 @@
 // selector. The host relay remains authoritative even between refreshes.
 import {setTimeout as delay} from 'node:timers/promises'
 import { readFile } from 'node:fs/promises'
+import { intake } from '../shared/intake.js'
 
 const reference='WORKTHINK_ROUTE_ACCESS'
 const owned=provider=>/^wt-[a-f0-9-]{36}$/.test(provider)
@@ -22,7 +23,7 @@ export function compactPolicies(defaults,active) {
 }
 
 async function discover(signal) {
-  const {models}=JSON.parse(await readFile('/tmp/workthink-intake.json','utf8'))
+  const {models}=await intake()
   if(!models || !Number.isInteger(models.port)||models.port<1024||models.port>65535||
     !/^wt_[a-f0-9-]{36}_[a-zA-Z0-9_-]{43}$/.test(models.access))throw Error('not ready')
   const response=await fetch('http://host.docker.internal:'+models.port+'/workspace/catalog',{
@@ -40,6 +41,7 @@ export function bindModelCatalog(ctx,load=discover) {
   let inflight,credential,officialCredential,lastFamily,missed=false
   let policies=new WeakMap()
   ctx.provide('workthinkCatalog',{
+    get family(){return lastFamily ?? 'all'},
     policies(defaults){
       if(!policies.has(defaults))policies.set(defaults,compactPolicies(defaults,active))
       return policies.get(defaults)
@@ -70,7 +72,6 @@ export function bindModelCatalog(ctx,load=discover) {
       changed=true
     }
     if(family!==lastFamily){
-      ctx.emit('workthink/official-family',family)
       lastFamily=family
       changed=true
     }

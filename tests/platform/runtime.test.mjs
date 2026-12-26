@@ -23,6 +23,13 @@ test('release image tags follow the root version and stay aligned across workspa
     assert.equal(read(path).version,rootPkg.version)
   }
   assert.equal(read('dsh/package.json').dependencies['@workthink/office-ui'],rootPkg.version)
+  const bundle=read('plugins/office-ui/package.json')
+  assert(!bundle.exports['.'] && !bundle.dsh.client)
+  for(const [name,version] of Object.entries(bundle.dependencies)){
+    const plugin=read('plugins/'+name.slice('@workthink/'.length)+'/package.json')
+    assert.equal(plugin.name,name)
+    assert.equal(plugin.version,version)
+  }
 })
 
 test('deployment, image and volume identities come from structured, internal IDs',()=>{

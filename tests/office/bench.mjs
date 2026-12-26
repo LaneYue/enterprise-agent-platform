@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { discoverRuntime } from '@deepseek-ai/libreoffice-kit'
 import { openDocument } from '@deepseek-ai/libreoffice-kit/editor'
-import { EditorService } from '../../plugins/office-ui/editor/service.js'
+import { EditorService } from '../../plugins/office-editor/service.js'
 import { word, xml } from './fixtures.mjs'
 
 const mb = bytes => Math.round(bytes / 1048576)

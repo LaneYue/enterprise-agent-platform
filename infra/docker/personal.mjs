@@ -16,12 +16,13 @@ const addresses = Object.values(networkInterfaces()).flat().filter(n => !n.inter
 if (addresses.length !== 1) throw new Error('个人容器需要一个独立的 IPv4 网络。')
 const config = { ...settings(), personal: true, host: addresses[0].address,
   bundledPresets: true,
+  managed: process.env.WORKTHINK_MANAGED==='1',
   managedApps:process.env.WORKTHINK_MANAGED==='1' && !!process.env.WORKTHINK_CONNECTOR_OWNER }
 initProfile(config)
 // Only hot-reloadable images use this overlay. Strip the legacy static
 // section from a temporary copy, including the high-precedence default:
 // otherwise DSH cannot save a changed default for a migrated employee.
-if(process.env.WORKTHINK_MANAGED==='1'){
+if(config.managed){
   const port=Number(process.env.WORKTHINK_RELAY_PORT)
   if(!Number.isInteger(port)||port<1024||port>65535)throw Error('模型中继端口无效。')
   const input=join(config.home,'profiles/web/workthink-local.yml')

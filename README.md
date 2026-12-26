@@ -209,7 +209,7 @@ npm run test:e2e
 
 - [开发指南](docs/development/workthink.md) 包含当前结构、版本、启动流程、旧版兼容模式和回退方法。
 - [统一入口](docs/development/platform.md) 说明员工账号、容器调度、工作台转发、文件下载和故障处理。
-- [工作区插件](docs/development/architecture.md#当前插件架构)通过 DSH 原生扩展点接入工作台、模型、技能、企业工具、文件交付和可选的 Office 编辑器。
+- 当前源码将[工作区插件](docs/development/architecture.md#当前插件架构)分为工作台、模型、技能、企业工具、文件交付和可选的 Office 编辑器六个包。员工配置沿用 `@workthink/office-ui`，详见[插件加载与单项回退](docs/development/architecture.md#插件加载与单项回退)。
 - [员工显示配置](dsh/profiles/employee/patches/office-native.yml) 和[右侧面板配置](dsh/profiles/employee/patches/office-sidebar.yml) 只调整界面，不授予或撤销服务端权限。
 - [提问与审批兼容改动](dsh/patches/office-interactions.mjs) 让登录用户在自己的会话中回答问题和处理审批。升级 DSH 或登录插件时需重新验证。
 - [第三方组件说明](docs/development/dependencies.md) 记录依赖和使用前需核对的授权范围。

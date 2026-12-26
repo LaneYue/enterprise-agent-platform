@@ -9,6 +9,8 @@ import { token } from '../../apps/platform/src/shared.mjs'
 import { issueAdminFile } from '../../apps/admin/src/operations.mjs'
 import { manageGroups } from '../../apps/admin/src/groups.mjs'
 import { manageMcp } from '../../apps/admin/src/mcp.mjs'
+import { publications,review } from '../../apps/admin/src/publications.mjs'
+import { agentSkills,modifySkill } from '../../apps/platform/src/skills.mjs'
 import { docker } from '../../apps/scheduler/src/deployment.mjs'
 import { stopStack,up } from '../../apps/scheduler/src/cli.mjs'
 import { restartConfiguredWorkspace } from '../../apps/scheduler/src/model-access.mjs'
@@ -26,7 +28,7 @@ const alias=(service,revision=1)=>remoteName(service,'sales',revision)
 async function probe(row,service,revision=1) {
   const target=service?alias(service,revision):null
   const input=`import {readFile} from 'node:fs/promises'
-    import {withDataClient} from '/opt/workthink/plugins/office-ui/data.js'
+    import {withDataClient} from '/opt/workthink/plugins/enterprise-tools/data.js'
     const config=JSON.parse(await readFile('/tmp/workthink-intake.json','utf8'))
     const name=`+JSON.stringify(target)+`
     await withDataClient(config,undefined,async client=>{
@@ -231,6 +233,18 @@ async function main(lab,mock,browser) {
   console.log('A damaged credential requires a new preview, full reconfiguration and explicit regrant.')
 
   const sessionId=(await rpc(page,'session/list',{_request:{}})).items[0].sessionId
+  // Keep a team skill while changing only tool access for this same session.
+  const skill={name:'my-reconcile',title:'核对净额',description:'合成核对方法',content:'复核退款后再计算净额。'}
+  await modifySkill(pool,other,{...skill,action:'save'})
+  await modifySkill(pool,other,{name:skill.name,action:'share',revision:1})
+  const [submission]=await publications(pool)
+  await review(pool,{id:submission.id,decision:'approve',audience:[user.name]})
+  const checkSkill=async page=>{
+    await until(async()=>(await rpc(page,'skills/list',{request:{sessionId}})).skills
+      .filter(item=>item.name==='team-reconcile').length===1,'Missing or duplicated team skill',15000)
+    assert.equal((await agentSkills(pool,await row(user.name),'team-reconcile')).skill.content,skill.content)
+  }
+  await checkSkill(page)
   await rpc(page,'schedule/create',{request:{title:'合成定时核对',prompt:'MCP-WAKE',
     timing:{kind:'after',after_seconds:22},target:{kind:'session',sessionId}}})
   await until(async()=>{const state=await row(user.name); return state.automation_key&&!state.runtime_busy},
@@ -251,6 +265,7 @@ async function main(lab,mock,browser) {
   },'Deferred schedule did not finish',100000)
   const reopened=await user.open()
   await reopened.getByText('本次定时核对仅可读取东区，净额 120 元。',{exact:true}).first().waitFor()
+  await checkSkill(reopened)
   assert.equal(await probe(await row(user.name),'west'),'denied')
   assert.equal(mock.west.calls,calls)
   assert.equal(mock.east.calls,fresh+1)

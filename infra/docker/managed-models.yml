@@ -6,7 +6,7 @@
   disabled: true
 - insert:
     - id: workthink-official
-      name: '@workthink/office-ui/official'
+      name: '@workthink/models/official'
       config:
         baseURL: "http://host.docker.internal:{RELAY_PORT}/anthropic"
         apiKeyEnv: WORKTHINK_OFFICIAL_ACCESS

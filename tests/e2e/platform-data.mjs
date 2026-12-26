@@ -26,7 +26,7 @@ const click=(node,name)=>button(node,name).click()
 const sources=page=>page.evaluate(async()=>(await (await fetch('/platform/skills')).json()).sources)
 async function probe(row,call=false) {
   const input=`import {readFile} from 'node:fs/promises'
-    import {withDataClient} from '/opt/workthink/plugins/office-ui/data.js'
+    import {withDataClient} from '/opt/workthink/plugins/enterprise-tools/data.js'
     const config=JSON.parse(await readFile('/tmp/workthink-intake.json','utf8'))
     await withDataClient(config,undefined,async client=>{
       const {tools}=await client.listTools()

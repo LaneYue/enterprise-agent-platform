@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { constants, realpathSync } from 'node:fs'
 import { access, lstat, mkdir, open, readdir, realpath, rename, unlink } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { isAllowedSessionDirectory } from '../delivery.js'
+import { isAllowedSessionDirectory, visibleHomePath } from '../shared/session-directory.js'
 
 export const maxBytes = 20 * 1024 * 1024
 const hash = value => createHash('sha256').update(value).digest('hex')
@@ -66,7 +66,7 @@ export function officePath(root, supplied) {
   if (process.platform === 'win32') permitted(!path.slice(2).includes(':'))
   const format = extname(path).slice(1).toLowerCase()
   if (process.env.WORKTHINK_MANAGED === '1') {
-    permitted(root !== process.env.HOME || !relative(root, path).startsWith('.'))
+    permitted(root !== process.env.HOME || visibleHomePath(root, path))
   }
   check(officeFormats.includes(format), 415, '当前工作区不支持原生编辑此文件格式。')
   return { path, format }

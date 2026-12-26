@@ -4,9 +4,10 @@ import { mkdtemp,readFile,realpath,rm,writeFile,link } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { zipSync } from 'fflate'
+import { enterprise } from '../../apps/admin/src/enterprise.mjs'
 import { InvalidSkill } from '../../skills/definitions.mjs'
-import { snapshot,manifest } from '../../skills/package.mjs'
-import { unpack,packZip,readPackage,installPackage,personalPacks,hasLocalCommand } from '../../plugins/office-ui/packages.js'
+import { unpack,snapshot,manifest } from '../../skills/package.mjs'
+import { packZip,readPackage,installPackage,personalPacks,hasLocalCommand } from '../../plugins/skills/packages.js'
 
 const file=(path,bytes)=>({path,data:Buffer.from(bytes).toString('base64')})
 const skill=file('SKILL.md','---\nname: my-a\ndescription: 示例\ndisable-model-invocation: true\n---\n核对附件。')
@@ -31,6 +32,18 @@ test('portable archives retain binary assets, paths and DSH invocation policy',(
   assert.equal(a.invocation.userInvocable,true)
   assert(!JSON.stringify(manifest(a)).includes(assets[1].data))
   assert.equal(unpack(zip({'SKILL.md':Buffer.from(skill.data,'base64')})).name,'my-a')
+})
+
+test('enterprise preview preserves the imported digest and applies its own command rules',async()=>{
+  const entry=file('SKILL.md','---\nname: my-a\ndescription: 示例\n---\n核对附件。')
+  const pack=snapshot([entry,...assets.slice(1)])
+  const pool={query:async()=>({rows:[]})}
+  for(const input of [{files:pack.files},{zip:Buffer.from(packZip(pack)).toString('base64')}]) {
+    assert.deepEqual(await enterprise(pool,{action:'preview',...input}),
+      {...manifest(pack),name:'org-my-a',revision:1})
+  }
+  await assert.rejects(enterprise(pool,{action:'preview',files:assets}),{status:400,message:/企业技能需允许/})
+  await assert.rejects(enterprise(pool,{action:'preview',zip:'broken'}),{status:400,message:/ZIP/})
 })
 
 test('the exported wrapper does not consume the package-relative path or depth allowance',()=>{

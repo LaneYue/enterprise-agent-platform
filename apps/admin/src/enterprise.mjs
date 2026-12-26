@@ -1,5 +1,4 @@
-import { unpack } from '../../../plugins/office-ui/packages.js'
-import { manifest, snapshot } from '../../../skills/package.mjs'
+import { manifest, snapshot, unpack } from '../../../skills/package.mjs'
 import { InvalidSkill, field } from '../../../skills/definitions.mjs'
 import { transaction } from '../../platform/src/shared.mjs'
 import { HttpError } from '../../platform/src/store.mjs'

@@ -1,0 +1,19 @@
+{
+  "name": "@workthink/skills",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "dependencies": {
+    "fflate": "0.8.4",
+    "yaml": "2.9.1"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./discovery": "./discovery.js",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "manifestVersion": 1
+  }
+}

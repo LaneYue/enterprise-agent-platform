@@ -140,6 +140,52 @@ test('only managed employees get Apps and its selection survives a restart witho
   }
 })
 
+test('the original Web bundle registers each plugin once across editor switches and restarts', async t => {
+  const options = testHome(t)
+  initProfile(options)
+  const dir = checkProfile(options)
+  const file = join(dir, 'package.json')
+  const original = readFileSync(file, 'utf8')
+  assert.equal(JSON.parse(original).dsh.profile.bundles.at(-1), '@workthink/office-ui')
+  t.mock.property(process, 'env', { ...process.env })
+  const managed = { ...options, personal:true, managed:true, managedApps:true, host:'172.18.0.2' }
+  const overlay = readFileSync(join(project,'infra/docker/managed-models.yml'),'utf8').replace('{RELAY_PORT}','3100')
+  managed.localOverlay = join(dir, 'managed.yml')
+  writeFileSync(managed.localOverlay, overlay)
+  for (const mode of ['native','superdoc','native']) {
+    process.env.WORKTHINK_OFFICE_EDITOR = mode
+    initProfile(managed)
+    const profile = await resolvedWebProfile(managed)
+    const plan = await composition(managed, profile)
+    checkComposition(plan.entries, managed)
+    const rows = plan.entries.filter(e => e.name?.startsWith('@workthink/'))
+    assert.equal(rows.length, 8)
+    assert.equal(rows.filter(e => !e.disabled).length, mode === 'native' ? 8 : 7)
+    for (const item of rows) {
+      assert.equal(typeof (await import(item.name)).apply, 'function', item.name)
+      const without = plan.entries.filter(e => e !== item)
+      if (item.name === '@workthink/office-editor') {
+        assert.doesNotThrow(() => checkComposition(without, managed))
+      } else {
+        assert.throws(() => checkComposition(without, managed), /必要组件/)
+        assert.throws(() => checkComposition([...without,{...item,disabled:true}], managed), /必要组件/)
+      }
+      assert.throws(() => checkComposition([...without,{...item,name:'other'}], managed), /来源不符/)
+      assert.throws(() => checkComposition([...plan.entries,{...item,id:'second'}], managed), /重复/)
+    }
+    assert.throws(() => checkComposition([...plan.entries,{id:'legacy',name:'@workthink/office-ui'}], managed), /旧工作区/)
+    assert.throws(() => checkComposition([...plan.entries,{id:'extra',name:'@workthink/unknown'}], managed), /未知组件/)
+    const extra = {id:'other',name:'@workthink/delivery'}
+    const group = {id:'nested',name:'cordis:group',config:[extra]}
+    assert.throws(() => checkComposition([...plan.entries,group], managed), /重复/)
+    assert.throws(() => checkComposition([...plan.entries,{id:'preset',config:{plugins:[group]}}], managed), /重复/)
+    extra.name='@workthink/office-ui'
+    assert.throws(() => checkComposition([...plan.entries,group], managed), /旧工作区/)
+    assert.equal(readFileSync(file,'utf8'), original)
+    assert.equal(readFileSync(join(profile.dir,'package.json'),'utf8'), original)
+  }
+})
+
 test('only managed startup disables preview commands in the editable profile, once', async t => {
   const local = testHome(t)
   const managed = { ...local, personal: true, host: '172.18.0.2', managedApps: true }
@@ -432,23 +478,23 @@ test('installation is idempotent and retains login endpoints', async () => {
   assert(ellipse, 'wordmark.svg must include the letter o ellipse')
   const wordmarkTransforms = [...wordmark.matchAll(/transform="([^"]+)"/g)].map(([, t]) => t)
   assert.deepEqual(wordmarkTransforms, ['translate(3.2,0) skewX(-7.5)', 'rotate(14 88.6 6.7)'])
-  const officeClient = readFileSync(join(project, 'plugins/office-ui/client.js'), 'utf8')
+  const officeClient = readFileSync(join(project, 'plugins/workbench/client.js'), 'utf8')
   assert(officeClient.includes("h('span', { 'data-workthink-sr': '' }, 'WorkThink')"))
   assert(officeClient.includes("viewBox: '0 0 122 28'"))
   assert(officeClient.includes('strokeWidth: 2.4'))
   assert(officeClient.includes(`cx: ${ellipse[1]}, cy: ${ellipse[2]}, rx: ${ellipse[3]}, ry: ${ellipse[4]}`))
   for (const transform of wordmarkTransforms) {
-    assert(officeClient.includes(`transform: '${transform}'`), 'office-ui Name transform must match wordmark.svg')
+    assert(officeClient.includes(`transform: '${transform}'`), 'workbench Name transform must match wordmark.svg')
   }
   assert(wordmark.includes('fill="#83ca41"') && wordmark.includes('fill="#ff8621"') && wordmark.includes('opacity="0.92"'))
   assert(officeClient.includes("fill: '#83ca41'") && officeClient.includes("fill: '#ff8621'") && officeClient.includes('opacity: 0.92'))
   for (const [, d] of wordmarkPaths) {
-    assert(officeClient.includes(`d: '${d}'`), 'office-ui Name wordmark must match wordmark.svg')
+    assert(officeClient.includes(`d: '${d}'`), 'workbench Name wordmark must match wordmark.svg')
   }
   for (const [, d, fill] of paths) {
     assert(loginBrand.includes(`d="${d}" fill="${fill}"`), '3080 login SVG must match mark.svg')
     assert(officeClient.includes(`d: '${d}'`) && officeClient.includes(`fill: '${fill}'`),
-      'office-ui Mark SVG must match mark.svg')
+      'workbench Mark SVG must match mark.svg')
   }
   assert(officeClient.includes('function installShell(ctx)'))
   assert(officeClient.includes("'workthink-shell.css'"))

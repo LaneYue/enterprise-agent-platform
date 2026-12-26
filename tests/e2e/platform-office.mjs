@@ -393,6 +393,37 @@ export async function exerciseOffice(a, b, id, other, screenshot) {
       await closeOffice(page,id,table)
       await editWorkbook(page,id,openFile,screenshot)
       await editSlides(page,id,openFile,screenshot)
+    } else {
+      assert.equal(await page.locator('link[data-workthink-office]').count(),0)
+      // Exercise a script-produced workbook with an explicit default row height.
+      const report='pilot-a-preview.xlsx'
+      await run(id,'python','-c',`from openpyxl import load_workbook
+book=load_workbook('${workspace+sheet}')
+book.active.sheet_format.defaultRowHeight=15
+book.active['B4']=book.active['B2'].value+book.active['B3'].value
+book.save('${workspace+report}')`)
+      for(const name of [report,deck]) {
+        const original=await savedDoc(id,name)
+        await openFile(name)
+        const preview=page.locator('[data-document-preview="@deepseek-ai/dsh-client-ui-sidebar-documentpreview/office"]:visible')
+        if(name===report) {
+          await preview.getByText('月度业绩',{exact:true}).first().waitFor()
+          // The read-only grid announces the selected cell via a screen-reader alert.
+          const canvas=preview.locator('[data-excel-preview] canvas').first()
+          await canvas.waitFor()
+          const box=await canvas.boundingBox()
+          await page.mouse.click(box.x+244,box.y+92) // B4 on the overlay above the canvas
+          await preview.getByRole('alert').filter({hasText:/\b392\b/}).first().waitFor({state:'attached'})
+        } else {
+          await preview.locator('[data-pdf-page="1"] canvas[role="img"]').waitFor({timeout:75000})
+          await preview.getByText('月度经营简报',{exact:true}).first().waitFor()
+        }
+        assert.equal(await preview.locator('[data-textpreview-failed]').count(),0)
+        await screenshot(page,name.split('.').at(-1)+'-preview')
+        await page.getByRole('tab').filter({hasText:name}).locator('[data-dockkit-tab-close]').click()
+        assert.deepEqual(await savedDoc(id,name),original)
+      }
+      console.log('Without the native plugin, XLSX and PPTX previews preserved the original bytes')
     }
     const superdoc=page.getByRole('textbox',{name:/SuperDoc body/})
     const editor=native ? page.locator('.wo-paper[data-rendered="true"]:visible') : superdoc

@@ -4,8 +4,9 @@ import { test } from 'node:test'
 import { mkdtemp, mkdir, writeFile, readdir, readFile, rename, realpath, rm, link, symlink, truncate } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join,parse } from 'node:path'
-import { deliveryPaths, isAllowedSessionDirectory, maxFileBytes, publishDelivery, registerDelivery } from '../../plugins/office-ui/delivery.js'
-import { captureOriginal, drainSnapshots, interruptedBatch, prepareBatch, queuedSnapshots, scanOriginals } from '../../plugins/office-ui/outbox.js'
+import { deliveryPaths, maxFileBytes, publishDelivery, registerDelivery } from '../../plugins/delivery/delivery.js'
+import { isAllowedSessionDirectory } from '../../plugins/shared/session-directory.js'
+import { captureOriginal, drainSnapshots, interruptedBatch, prepareBatch, queuedSnapshots, scanOriginals } from '../../plugins/delivery/outbox.js'
 
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex')
 
