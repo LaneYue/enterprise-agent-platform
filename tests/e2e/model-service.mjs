@@ -29,7 +29,7 @@ function reply(openai,res,tool,text) {
 }
 
 export async function mock(label,openai) {
-  const state={key:token(),requests:0,direct:0,turns:0,completed:0,invalid:0}
+  const state={key:token(),posts:0,requests:0,direct:0,turns:0,completed:0,invalid:0}
   const server=createServer(async(req,res)=>{
     const key=openai?req.headers.authorization?.slice(7):req.headers['x-api-key']
     if(req.method==='GET'){
@@ -37,6 +37,8 @@ export async function mock(label,openai) {
       res.setHeader('content-type','application/json')
       return res.end(JSON.stringify({data:[{id,display_name:'月报助手',context_window:131072,max_output_tokens:16384}]}))
     }
+    // Count even failed, non-streaming and auxiliary calls without retaining messages.
+    if(req.method==='POST')state.posts++
     const data=[]
     for await(const part of req) data.push(part)
     const payload=JSON.parse(Buffer.concat(data))

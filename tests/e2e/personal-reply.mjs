@@ -55,6 +55,13 @@ export function apply(ctx) {
     async *stream({ purpose, tools, messages }) {
       // Bash exit notices also use the user role.
       const prompt=messages.findLast(m=>m.role==='user' && m.source.kind==='user')
+      if (!purpose && sales && prompt?.content.some(b=>b.type==='text' && b.text.includes('交付三份办公文件'))) {
+        const batch=messages.findLast(m=>m.role==='tool' && m.toolCallId==='pilot_office')
+        if (!batch) return yield* call(tools,'present','pilot_office',{
+          files:['pilot-a-sales.docx','pilot-a-totals.xlsx','pilot-a-report.pptx'].map(path=>({path})),
+        })
+        return yield* reply(batch.isError?'交付失败。':'已交付三份办公文件。')
+      }
       const selection=prompt?.content.find(b=>b.type==='text' && b.text.includes('文档选区'))?.text
       if (!purpose && sales && selection) {
         const reference=selection.match(/reference=([a-f0-9-]{36})/)?.[1]

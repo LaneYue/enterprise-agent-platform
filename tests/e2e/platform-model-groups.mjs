@@ -44,6 +44,7 @@ await withLab(async lab=>{
   const browser=await chromium.launch({channel:process.env.WORKTHINK_BROWSER||'chrome',headless:true})
   const admin=await browser.newPage({locale:'zh-CN',viewport:{width:1440,height:900}})
   const services=[await mock('默认服务',true),await mock('分析服务',false)]
+  const requests=()=>services.map(s=>s.state.posts)
   const errors=[]
   let chat
   try {
@@ -112,6 +113,7 @@ await withLab(async lab=>{
     await click(chat,'发送消息')
     await chat.getByText('分析服务 已核实 34。',{exact:true}).first().waitFor()
     assert(services[1].state.completed>0)
+    const analysisSession=(await rpc(chat,'session/list',{_request:{}})).items.find(s=>!s.blank).sessionId
     console.log('Existing DSH, same generation, intact draft and newly granted native Bash turn passed.')
     // Change the preference without granting any additional model.
     await assignPage()
@@ -176,17 +178,17 @@ await withLab(async lab=>{
     assert.equal(await direct(before,first),200)
     await setDepartment(pool,{login:a.name,department:'采购',previous:'运营',previousIdentity})
     assert.equal(await direct(before,first),403)
-    const cold=services.map(s=>s.state.turns)
+    const cold=requests()
     await insert(chat,'失效会话不能自动把历史发往其他模型')
     await click(chat,'发送消息')
     await chat.getByText(/原模型已不可用|当前模型不可用或授权已变化/).first().waitFor()
-    assert.deepEqual(services.map(s=>s.state.turns),cold)
+    assert.deepEqual(requests(),cold)
     await chat.close()
     chat=await a.open()
     await insert(chat,'重新连接后依然拒绝')
     await click(chat,'发送消息')
     await chat.getByText(/原模型已不可用|当前模型不可用或授权已变化/).first().waitFor()
-    assert.deepEqual(services.map(s=>s.state.turns),cold)
+    assert.deepEqual(requests(),cold)
     await commit(assignment(target,[alternate],false))
     assert.equal((await current()).source,'全体员工')
     await commit(assignment(all,[alternate],false))
@@ -217,7 +219,26 @@ await withLab(async lab=>{
     await configureModel(cfg,pool,a.name,'managed',{models:[first,alternate],preferred:first})
     const provider=providers.find(p=>alternate.startsWith(p.binding+'/'))
     const editable=await revision()
+    // Keep both grants. Disabling the supplier alone must block the conversation
+    // that used it, even when a different supplier offers the same model ID.
+    const blocked=await rpc(chat,'schedule/create',{request:{title:'供应商停用验证',prompt:'定时核对原分析服务的样本',
+      timing:{kind:'after',after_seconds:15},target:{kind:'session',sessionId:analysisSession}}})
     await manageProvider(cfg,pool,{action:'disable',id:provider.id,revision:provider.revision})
+    assert.equal(await direct(before,alternate),403)
+    assert.equal(await direct(before,first),200)
+    const stopped=requests()
+    const request={sessionId:analysisSession,requestId:crypto.randomUUID(),mode:'queue',
+      content:[{type:'text',text:'请继续核对分析服务的样本'}]}
+    assert((await rpc(chat,'session/prompt',{request})).accepted)
+    await until(async()=>{
+      const task=(await rpc(chat,'schedule/catalog',{})).find(item=>item.id===blocked.id)
+      return task.status==='ended' && !task.executionActive && task.lastDelivery?.targetSessionId===analysisSession
+    },'Stopped supplier check was not delivered to the original session')
+    const {records}=await rpc(chat,'session/events',{request:{address:{kind:'session',sessionId:analysisSession}}})
+    const failures=records.filter(({event})=>event.type==='turn/end' && event.data.reason?.kind==='error')
+    assert.equal(failures.length,2)
+    assert.deepEqual(requests(),stopped)
+    console.log('Supplier disabled with both grants retained. Neither the old chat nor its scheduled turn reached either supplier.')
     const retainPrimary={models:[first],preferred:first}
     await assert.rejects(configureModel(cfg,pool,a.name,'managed',retainPrimary,editable),{status:409})
     const disabled=await revision()
@@ -248,7 +269,7 @@ await withLab(async lab=>{
     await commit(assignment(target,[first],false))
     await commit(assignment(target,[alternate]))
     await pool.query("UPDATE workspaces SET sleep_until=automation_at+interval '2 seconds' WHERE id=$1",[before.id])
-    const attempts=services.map(s=>s.state.turns)
+    const attempts=requests()
     await up(cfg,false)
     const awake=await until(async()=>{
       const w=await row(a.name)
@@ -257,7 +278,7 @@ await withLab(async lab=>{
     chat=await a.open()
     const ended=(await rpc(chat,'schedule/catalog',{})).find(item=>item.id===job.id)
     assert.equal(ended.status,'ended')
-    assert.deepEqual(services.map(s=>s.state.turns),attempts)
+    assert.deepEqual(requests(),attempts)
     assert.equal(await direct(awake,first),403)
     assert.equal(await direct(before,alternate),403)
     assert.equal(await direct(awake,alternate),200)

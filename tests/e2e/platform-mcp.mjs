@@ -87,7 +87,7 @@ async function main(lab,mock,browser) {
   await installAdapter(lab,first,'mcp')
   await restartConfiguredWorkspace(cfg,pool,first)
   const actor=await row(user.name),other=await row(outsider.name)
-  const page=await user.open()
+  let page=await user.open()
   const ask=async(prompt,answer)=>{
     await page.locator('[data-composer-input]:visible').click()
     await page.keyboard.insertText(prompt)
@@ -232,7 +232,9 @@ async function main(lab,mock,browser) {
   await direct(user.name,'repair',2,false)
   console.log('A damaged credential requires a new preview, full reconfiguration and explicit regrant.')
 
-  const sessionId=(await rpc(page,'session/list',{_request:{}})).items[0].sessionId
+  const sessionId=(await rpc(page,'session/list',{_request:{}})).items.find(s=>!s.blank).sessionId
+  const title='原始净额核对会话'
+  await rpc(page,'session/rename',{request:{sessionId,title}})
   // Keep a team skill while changing only tool access for this same session.
   const skill={name:'my-reconcile',title:'核对净额',description:'合成核对方法',content:'复核退款后再计算净额。'}
   await modifySkill(pool,other,{...skill,action:'save'})
@@ -263,13 +265,24 @@ async function main(lab,mock,browser) {
     const state=await row(user.name)
     return state.state==='ready' && state.pulse_at && !state.runtime_busy && !state.automation_key
   },'Deferred schedule did not finish',100000)
-  const reopened=await user.open()
-  await reopened.getByText('本次定时核对仅可读取东区，净额 120 元。',{exact:true}).first().waitFor()
-  await checkSkill(reopened)
-  assert.equal(await probe(await row(user.name),'west'),'denied')
-  assert.equal(mock.west.calls,calls)
+  page=await user.open()
+  await page.getByText(title,{exact:true}).first().click()
+  await page.getByText('本次定时核对仅可读取东区，净额 120 元。',{exact:true}).first().waitFor()
+  await checkSkill(page)
   assert.equal(mock.east.calls,fresh+1)
-  console.log('A scheduled wake after withdrawal cannot reacquire the prior MCP tools.')
+  await ask('MCP-RESUME','原会话重连后仅可读取东区，净额 120 元。')
+  const {records}=await rpc(page,'session/events',{request:{address:{kind:'session',sessionId}}})
+  const resumed=records.filter(({event})=>event.type==='tool/call' && event.data.callId==='resume-method')
+  assert.equal(resumed.length,1)
+  assert.equal(resumed[0].event.data.name,'skill')
+  assert.equal(JSON.parse(resumed[0].event.data.arguments).name,'team-reconcile')
+  const awake=await row(user.name)
+  assert.deepEqual(await probe(awake),[alias('east',2)])
+  assert.equal(await probe(awake,'west'),'denied')
+  assert.equal(await probe(awake,'east',1),'denied')
+  assert.equal(mock.west.calls,calls)
+  assert.equal(mock.east.calls,fresh+2)
+  console.log('Scheduled wake and the reconnected original session each loaded the skill and used only the current tool once.')
 }
 
 const mock=await loopbackMcp()

@@ -4,7 +4,8 @@ import { chromium } from 'playwright-core'
 import { archive } from '../../apps/platform/src/files.mjs'
 import { digest } from '../../apps/platform/src/shared.mjs'
 import { compose,docker } from '../../apps/scheduler/src/deployment.mjs'
-import { inspect,resources } from '../../apps/scheduler/src/docker.mjs'
+import { inspect,resources,RuntimeHost } from '../../apps/scheduler/src/docker.mjs'
+import { reclaim } from '../../apps/scheduler/src/idle.mjs'
 import { reachable } from '../../apps/scheduler/src/maintenance.mjs'
 import { restartConfiguredWorkspace } from '../../apps/scheduler/src/model-access.mjs'
 import { withLab,until } from './platform-lab.mjs'
@@ -70,6 +71,19 @@ for(const [location,cwd] of [
     })
     assert.deepEqual(before,{results:0,cards:[409,409]})
     await page.close()
+    const markIdle=()=>pool.query("UPDATE workspaces SET last_active_at=now()-interval '36 hours' WHERE id=$1",[active.id])
+    const checkProtected=async pending=>{
+      const {rows:[policy]}=await pool.query('SELECT * FROM runtime_policy')
+      assert(policy.auto_sleep)
+      await markIdle()
+      await reclaim(pool,new RuntimeHost(cfg),policy)
+      const held=await row(name)
+      assert.equal(held.archive_pending,pending)
+      assert(held.runtime_busy)
+      assert.equal(held.state,'ready')
+      assert.equal(held.pending_at,null)
+    }
+    if(location==='默认工作区')await checkProtected(1)
     // Simulate a late edit and a process restart while the employee is away.
     // Only the immutable queued copy may appear in the final archive.
     await docker(['exec','-w',cwd,active.container_id,'sh','-ec',
@@ -83,19 +97,35 @@ for(const [location,cwd] of [
     assert.deepEqual(Object.keys(network.Containers??{}),[])
     await compose(cfg,['restart','gateway'])
     await until(()=>reachable(cfg),'Gateway unreachable with an interrupted archive')
-    await user.wake()
+    const recovered=await user.wake()
     await pool.query('UPDATE runtime_policy SET archive_mib=DEFAULT')
-    const {rows}=await until(async()=>{
-      const data=await pool.query("SELECT name,batch,batch_size,revision FROM file_versions WHERE kind='result'")
-      return data.rowCount>=2&&data
+    const results=async()=>(await pool.query("SELECT id,name,batch,batch_size,revision FROM file_versions WHERE kind='result' ORDER BY id")).rows
+    const rows=await until(async()=>{
+      const data=await results()
+      return data.length>=2&&data
     },'Missing delivered files')
     assert.deepEqual(rows.map(r=>r.name).sort(),['data.csv','report.txt'])
     assert.equal(new Set(rows.map(r=>r.batch)).size,1)
     assert(rows.every(r=>r.batch_size===2&&r.revision===1))
-    await until(async()=>{
+    const settled=()=>until(async()=>{
       const s=await row(name)
-      return !s.runtime_busy&&!s.archive_pending&&!s.archive_error
+      return s.pulse_at&&!s.runtime_busy&&!s.archive_pending&&!s.archive_error
     },'The failed attempt must not leave a sticky fault')
+    await settled()
+    if(location==='默认工作区'){
+      await markIdle()
+      await until(async()=>{
+        const s=await row(name)
+        return s.state==='stopped'&&!s.sleep_until
+      },'The recovered workspace did not sleep',60000)
+      assert.equal((await pool.query("SELECT 1 FROM activity WHERE kind='idle_stopped' AND owner_id=$1 AND generation=$2",
+        [recovered.owner_id,recovered.generation])).rowCount,1)
+      const awake=await user.wake()
+      assert.equal(awake.volume_id,recovered.volume_id)
+      assert.equal(awake.container_id,recovered.container_id)
+      assert.equal(awake.generation,recovered.generation+1)
+      await settled()
+    }
     page=await user.open()
     const cards=page.locator('[data-presented-file]')
     if(!await cards.count()) await page.getByText('合成交付',{exact:true}).first().click()
@@ -108,6 +138,8 @@ for(const [location,cwd] of [
       assert.equal((await readFile(await download.path(),'utf8')),expected)
     }
     if(location==='默认工作区'){
+      assert.deepEqual(await results(),rows)
+      console.log('Pending archive prevented sleep. After retry, idle sleep and wake preserved both original downloads without duplication.')
       for(const prompt of ['测试部分交付','测试手动停止']){
         await page.locator('[data-composer-input]:visible').click()
         await page.keyboard.insertText(prompt)
@@ -115,6 +147,12 @@ for(const [location,cwd] of [
         const stop=page.getByRole('button',{name:'停止生成',exact:true})
         if(prompt==='测试手动停止'){
           await page.getByText('等待手动停止').first().waitFor()
+          const pulse=(await row(name)).pulse_at
+          await until(async()=>{
+            const s=await row(name)
+            return s.pulse_at>pulse&&s.runtime_busy&&!s.archive_pending&&!s.archive_error
+          },'Missing active-turn heartbeat after the previous batch settled',12000)
+          await checkProtected(0)
           await stop.click()
         }else{
           await page.getByText('报告未交付',{exact:true}).first().waitFor()
