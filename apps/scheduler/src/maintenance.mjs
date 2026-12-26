@@ -78,11 +78,14 @@ export function quietReason(rows,scheduled) {
   return null
 }
 
-async function inventory(db,run,id=null) {
-  const {rows}=await db.query(`SELECT w.*,e.enabled,w.pulse_at>clock_timestamp()-interval '8 seconds' AS fresh,
-    w.automation_at<=now()+interval '2 minutes' AS due,w.sleep_until>now() AS sleeping,
+// Upgrade preflight also runs against releases predating automation_at.
+export const activityFlags=`w.pulse_at>clock_timestamp()-interval '8 seconds' AS fresh,
     EXISTS(SELECT 1 FROM transfers t WHERE workspace_id=w.id AND expires_at>now()) AS transferring,
-    EXISTS(SELECT 1 FROM model_usage u WHERE workspace_id=w.id AND outcome='pending') AS model_busy
+    EXISTS(SELECT 1 FROM model_usage u WHERE workspace_id=w.id AND outcome='pending') AS model_busy`
+
+async function inventory(db,run,id=null) {
+  const {rows}=await db.query(`SELECT w.*,e.enabled,${activityFlags},
+    w.automation_at<=now()+interval '2 minutes' AS due,w.sleep_until>now() AS sleeping
     FROM workspaces w JOIN employees e ON e.id=w.owner_id
     WHERE $1::uuid IS NULL OR w.id=$1 ORDER BY w.id`,[id])
   const reason=quietReason(rows,run.actor==='system')

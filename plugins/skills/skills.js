@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { snapshot } from '../../skills/package.mjs'
 import { installPackage,readPackage } from './packages.js'
 import { fileURLToPath } from 'node:url'
-import { setTimeout as delay } from 'node:timers/promises'
+import { requestSkills } from '../shared/intake.js'
 import { builtins } from '../../skills/definitions.mjs'
 
 const bundled=new Map(builtins.map(item=>[item.name,item]))
@@ -19,7 +19,7 @@ function candidate(item) {
   return info
 }
 
-export function provider(control,request,notify=()=>{},syncData=async()=>{}) {
+export function provider(ctx,control,request=requestSkills) {
   const stable=builtins.map(candidate)
   // Keep the same grant object only while its version remains continuously visible.
   const grants=new Map()
@@ -48,70 +48,36 @@ export function provider(control,request,notify=()=>{},syncData=async()=>{}) {
     }
     return (await grant.directory).path
   }
-  let changed, pending, initialized=false
-  async function discover() {
-    let entries=[],complete=false,tools=[]
-    try {
-      const {skills,data=[]}=await request('catalog','',control.signal)
-      control.signal.throwIfAborted()
-      entries=skills.map(candidate)
+  let changed,latest={candidates:stable,complete:false}
+  ctx.on('workthink/catalog',({skills,data=[]})=>{
+    if(control.signal.aborted) return
+    const entries=skills?.map(candidate)??[]
+    if(skills) {
       const visible=new Set(entries.filter(item=>item.name.startsWith('org-')).map(item=>item.locator))
       for(const [version,grant] of grants)if(!visible.has(version)){
         grants.delete(version)
         discard(grant)
       }
       for(const version of visible)if(!grants.has(version))grants.set(version,{})
-      complete=true
-      initialized=true
-      await syncData(data)
-      tools=data
-    } catch {
-      // Drop managed tools on a failed catalog or MCP listing, including
-      // after bootstrap. Built-ins and ordinary conversation remain usable.
-      await syncData([]).catch(()=>{})
     }
-    const signature=JSON.stringify([entries,tools])
+    latest={candidates:[...stable,...entries],complete:!!skills}
+    const signature=JSON.stringify([entries,data])
     if (changed!==undefined && changed!==signature) {
       control.invalidate()
-      notify()
+      ctx.emit('plugin-manager/changed',{reason:'plugin'})
     }
     changed=signature
-    return {candidates:[...stable,...entries],complete}
-  }
-  function list() {
-    pending??=discover().finally(()=>{pending=undefined})
-    return pending
-  }
-  // Invalidate DSH's per-directory catalog after edits or withdrawals. This
-  // metadata check never touches the activity lease or caches skill bodies.
-  const timer=setInterval(list,3000)
-  timer.unref()
+  })
   control.signal.addEventListener('abort',()=>{
-    clearInterval(timer)
     for(const grant of grants.values())discard(grant)
     grants.clear()
   },{once:true})
   return {
     name:'workthink',
-    list,
-    // A cold DSH can resume an overdue turn before bootstrap writes the
-    // intake file. A successful catalog proves the gateway accepted this
-    // home, address and generation in ready state. Never relax relay auth.
-    async beforeStep(signal=control.signal) {
-      const stop=AbortSignal.any([control.signal,signal,AbortSignal.timeout(95000)])
-      do {
-        stop.throwIfAborted()
-        await list()
-        stop.throwIfAborted()
-        if(initialized) return
-        await delay(250,undefined,{signal:stop})
-      } while(true)
-    },
-    // Do not reuse a poll that started before a new grant or withdrawal.
-    // The next request is metadata-only and cannot contact a remote service.
-    async refresh() {
-      if(pending) await pending
-      return list()
+    async list() {
+      await ctx.workthinkDiscovery.list()
+      control.signal.throwIfAborted()
+      return latest
     },
     async get({locator:version,rank,...summary},options={}) {
       const item=bundled.get(summary.name)
@@ -136,24 +102,4 @@ export function provider(control,request,notify=()=>{},syncData=async()=>{}) {
       return undefined
     },
   }
-}
-
-// DSH 0.3 takes its immutable ToolStep snapshot *before* agent/pre-step.
-// Refresh at the two native entry points that can start a managed turn.
-// Leave the request body, its authentication and the chosen Agent to DSH.
-export function bindDiscovery(ctx,registry) {
-  ctx.on('webserver/request',async(req,_res,next)=>{
-    if(req.method==='POST' && /^\/api\/session\/(?:prompt|updateQueue)(?:\?|$)/.test(req.url))
-      await registry.refresh()
-    return next()
-  })
-  ctx.on('schedule/resolve-agent',async(_sessionId,next)=>{
-    await registry.refresh()
-    await registry.beforeStep()
-    return next()
-  },{prepend:true})
-  ctx.on('agent/pre-step',async({signal},next)=>{
-    await registry.beforeStep(signal)
-    return next()
-  })
 }

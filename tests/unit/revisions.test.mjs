@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { strFromU8, unzipSync, zipSync } from 'fflate'
-import { inspectWord, prepareWord } from '../../plugins/office-ui/editor/revisions.js'
+import { inspectWord, prepareWord } from '../../plugins/office-editor/revisions.js'
 import { revisionWord, word } from '../office/fixtures.mjs'
 
 const path = 'word/settings.xml'

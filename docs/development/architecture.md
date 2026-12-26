@@ -2,16 +2,16 @@
 
 **员工在本人的 DeepSeek Harness（DSH）工作区内完成工作。平台在容器外管理身份、资源、授权和归档。** 每位员工的 DSH、Shell、Python 与工具在同一独立容器内运行。Agent 可以按任务需要装包、编写脚本、纠错并核对结果。员工决定业务取舍，随时可以补充要求或停止任务。
 
-[当前部署](#当前部署) · [当前插件架构](#当前插件架构) · [月报流程](#一次月报如何完成) · [数据与权限](#数据与权限归属) · [目标架构](#目标架构) · [插件拆分提案](#工作区插件拆分提案)
+[当前部署](#当前部署) · [当前插件架构](#当前插件架构) · [月报流程](#一次月报如何完成) · [数据与权限](#数据与权限归属) · [目标架构](#目标架构) · [插件加载与单项回退](#插件加载与单项回退)
 
 ## 版本与适用范围
 
 | 范围 | 如何判断 |
 |---|---|
 | 发布基线 | [v0.2.0](status.md#版本与部署) 已包含员工内网 HTTPS、个人应用、模型中继诊断和 Linux 原生 Office 编辑。早期验收见[第二阶段](phase-2.md)和[第三阶段](phase-3.md)。 |
-| 当前源码 | 在上述基线上增加了[企业技能库](phase-4.md#企业技能库)、[管理端内网 HTTPS](platform.md#管理端内网-https) 和 [Word 修订](office-editor.md#3090-多用户版)等功能。个人工作区仍由一个 `@workthink/office-ui` 包接入下文列出的六类功能。 |
+| 当前源码 | 在上述基线上增加了[企业技能库](phase-4.md#企业技能库)、[管理端内网 HTTPS](platform.md#管理端内网-https) 和 [Word 修订](office-editor.md#3090-多用户版)等功能。个人工作区通过同一配置包加载六个独立的功能插件。 |
 | 运行实例 | 以实际加载的宿主代码、数据库迁移、网关及各个人容器镜像为准。下载源码或构建新镜像后，已有容器仍可能运行旧版。通过[升级与复验](platform.md#停机备份与升级)确认结果。 |
-| 后续规划 | [工作区插件拆分](#工作区插件拆分提案)尚未实施。企业身份、生产业务应用、写操作及多宿主调度见[后续开发计划](status.md#后续开发计划)。 |
+| 后续规划 | 企业身份、生产业务应用、写操作及多宿主调度见[后续开发计划](status.md#后续开发计划)。 |
 
 [行动总纲](workthink.md#行动总纲) · [工程目录](workthink.md#当前工程) · [启动和恢复](platform.md) · [管理后台](phase-4.md)
 
@@ -54,56 +54,58 @@ flowchart TB
 
 一次员工消息可能触发标题生成、工具调用后的继续推理和原生重试。诊断和 Token 按模型请求记录，同一会话可能对应多条记录。
 
-1. [工作区插件](../../plugins/office-ui/models.js)同步 DSH 的可选模型。中继在实际转发前重查账号、工作区归属、代次、模型绑定、配置版本和有效授权。平台不自动跨供应商重放上下文。
+1. [工作区插件](../../plugins/models/models.js)同步 DSH 的可选模型。中继在实际转发前重查账号、工作区归属、代次、模型绑定、配置版本和有效授权。平台不自动跨供应商重放上下文。
 2. [响应校验](../../apps/scheduler/src/model-response.mjs)按协议检查内容和终止帧。[用量解析](../../apps/scheduler/src/usage.mjs)按请求结算 Token。[宿主诊断](../../apps/scheduler/src/relay-diagnostics.mjs)使用同一请求 ID 记录首个错误、各段耗时和结束状态。诊断文件只在宿主轮转，员工卷不保存该日志。
 3. 主分支分开记录上游收到终止帧与中继向下游写入终止帧。即使 HTTP 状态为 200，中间仍可能中断。核对员工收到的成果还需查看会话、交付批次和下载文件。旧部署的差异见[版本记录](status.md#版本与部署)。
 
 ## 当前插件架构
 
-员工让助手定时读取销售数据、制作并交付月报，即使从未打开文档编辑器，也会用到 `@workthink/office-ui`。[员工配置](../../dsh/profiles/employee/package.json)加载这个包，[启动检查](../../dsh/scripts/runtime.mjs)要求 `workthink-office-ui` 已启用。
+[员工清单](../../dsh/profiles/employee/package.json)中的 `@workthink/office-ui` 是一个 DSH 配置包。旧版把六类功能挂在同一个插件上，修改技能发现也要检查工具注册，切换界面还要顾及模型授权和容器权限。[拆分后](https://github.com/LaneYue/enterprise-agent-platform/issues/74)，这个名字只用于定位[装配清单](../../plugins/office-ui/cordis.patch.yml)和默认配置，包内已没有可执行的服务端或浏览器入口。
 
-下图从左到右列出[同一个包](../../plugins/office-ui/package.json)的三个入口和它们参与的功能。[`client.js`](../../plugins/office-ui/client.js) 在浏览器中扩展工作台，[`index.js`](../../plugins/office-ui/index.js) 在个人容器内注册服务，[`official.js`](../../plugins/office-ui/official.js) 由托管模型配置加载。
+每位员工仍使用一个 DSH 进程和一个个人卷。下面的六个包随个人镜像发布，由 DSH 分别注册。图中虚线表示按需加载。
 
 ```mermaid
 flowchart LR
-    P["@workthink/office-ui"] --> C["client.js"]
-    P --> I["index.js"]
-    P --> A["official.js"]
-    C --> U["工作台界面"]
-    C --> O["Office 编辑"]
-    I --> O
-    I --> S["个人与企业技能"]
-    I --> T["企业工具与数据"]
-    I --> W["工作区与交付"]
-    I --> M["模型接入"]
-    A --> M
+    D["个人工作区内的 DSH"] --> B["office-ui 配置包"]
+    B --> U["工作台 · workbench"]
+    B -.-> O["Office 编辑 · office-editor"]
+    B --> M["模型 · models"]
+    B --> S["技能 · skills"]
+    B --> T["企业工具 · enterprise-tools"]
+    B --> W["交付 · delivery"]
+    S --> C["目录同步服务"]
+    T --> C
+    C --> G["平台网关"]
+    U --> G
+    W --> G
+    M --> R["宿主模型中继"]
 ```
 
-| 职责 | 当前实现 | 与 DSH 和平台的分工 |
+| 功能和入口 | 依赖与职责 | 针对性验证 |
 |---|---|---|
-| 工作台 | 在 DSH 侧栏接入账号、[技能库](../../apps/platform/web/skills.js)和文件记录，将技能命令填入草稿 | DSH 管理会话与输入框，平台核验登录和下载权限。 |
-| 模型 | [模型目录](../../plugins/office-ui/models.js)同步可选模型，官方适配器按授权过滤选项 | 宿主模型中继在每次转发前复核授权，并按请求记录用量。 |
-| 技能 | [个人包管理](../../plugins/office-ui/packages.js)读写个人卷，[技能发现](../../plugins/office-ui/skills.js)接入内置和平台下发的技能 | DSH 发现并执行技能，平台核验共享范围与企业版本。 |
-| 企业工具与数据 | [工具注册](../../plugins/office-ui/data.js)向 DSH 提供当前可用的只读 MCP 工具和数据表 | [MCP 网关](../../mcp/gateway/service.mjs)在发现和调用时分别核验授权。 |
-| 工作区与交付 | [交付检查](../../plugins/office-ui/delivery.js)准备批次快照，[运行监控](../../plugins/office-ui/runtime.js)上传快照并报告忙闲、归档和定时任务状态 | 平台按完整批次提供历史下载，调度器决定何时唤醒或休眠。 |
-| Office 编辑 | [编辑器入口](../../plugins/office-ui/editor/http.js)注册侧栏资源、同源接口和选区工具 | [编辑服务](../../plugins/office-ui/editor/service.js)核对会话和文件版本，写回前复核权限。 |
+| [工作台](../../plugins/workbench/client.js) | 使用 DSH 插槽接入账号、[技能库](../../apps/platform/web/skills.js)、草稿和历史下载，平台核验登录和下载权限。 | `npm run test:platform:packages` |
+| [Office 编辑](../../plugins/office-editor/index.js) | [浏览器](../../plugins/office-editor/client.js)注册文件查看器。[同源接口](../../plugins/office-editor/http.js)和选区工具复核登录、会话归属、文件版本与写权限。 | `npm run test:office`、`npm run test:platform:web` |
+| [模型](../../plugins/models/index.js) | [目录服务](../../plugins/models/models.js)提供 `workthinkCatalog`，与[官方适配器](../../plugins/models/official.js)共同约束可用模型。中继逐次复核有效授权。 | `npm run test:platform:model-groups` |
+| [个人与企业技能](../../plugins/skills/index.js) | [个人包管理](../../plugins/skills/packages.js)保留 `/workthink/skill-packages`，供平台核对重名。[技能提供方](../../plugins/skills/skills.js)向 DSH 提供内置、个人、团队和企业技能。 | `npm run test:platform:enterprise` |
+| [企业工具与数据](../../plugins/enterprise-tools/index.js) | [工具注册](../../plugins/enterprise-tools/data.js)按版本增删只读工具。[MCP 网关](../../mcp/gateway/service.mjs)在发现和调用时分别核验授权。 | `npm run test:platform:mcp`、`npm run test:platform:data` |
+| [工作区与交付](../../plugins/delivery/index.js) | [交付检查](../../plugins/delivery/delivery.js)暂存整批快照，[运行监控](../../plugins/delivery/runtime.js)在 DSH 确认交付后上传并报告忙闲、归档和定时任务状态。 | `npm run test:platform:delivery`、`npm run test:platform:automation` |
 
-**原生编辑可以单独关闭。** 按[编辑指南](office-editor.md#3090-多用户版)切回备用模式后，Word 使用 SuperDoc，Excel 和 PPT 使用预览。模型、技能和交付仍由原插件加载。删除整个包会使启动检查失败。
+**可选编辑器。** 切到 [SuperDoc 模式](office-editor.md#3090-多用户版)时，[启动配置](../../dsh/profiles/employee/patches/office-fallback.yml)停用原生编辑器的浏览器入口、HTTP 接口和选区工具。Word 使用备用编辑器，Excel 和 PPT 使用预览。模型、技能、企业工具和脚本交付仍可用。
 
 ### 修改一项功能时还要检查什么
 
-- **调整启动配置。** [个人镜像构建](../../infra/docker/personal.Dockerfile)把[权限和聊天预设](../../dsh/scripts/managed-presets.mjs)追加到插件配置中。[托管模型配置](../../infra/docker/managed-models.yml)还引用该包的 `official` 导出。改包名或加载顺序时，要同时核对默认权限和模型选择。
-- **更新技能和企业工具。** [平台目录](../../apps/platform/src/skills.mjs)分别查询技能、数据表和 MCP 授权，一次返回结果。技能刷新同时触发工具的注册和移除。目录或工具清单获取失败时，插件会清除受管工具。排查工具缺失时要检查这两步，普通对话和定时唤醒都要验证。
-- **修改技能包校验。** [管理端企业技能导入](../../apps/admin/src/enterprise.mjs)直接复用员工插件的解包函数。修改个人包导入规则时，也要验证企业包入库。
-- **修改工作目录规则。** [交付模块](../../plugins/office-ui/delivery.js)提供 `isAllowedSessionDirectory`。修改后要分别验证成果交付、授权数据表副本写入和[编辑器文件访问](../../plugins/office-ui/editor/files.js)。
-- **调整交付流程。** 交付卡片、[快照队列](../../plugins/office-ui/outbox.js)和历史下载分步完成。[空闲回收](../../apps/scheduler/src/idle.mjs)还依赖有效心跳及归档状态。心跳过期、有待上传批次或归档报错时，调度器不会自动休眠该工作区。
+- **调整启动配置。** [启动检查](../../dsh/scripts/runtime.mjs)校验必需组件的身份、来源、启用状态和重复注册。[个人镜像](../../infra/docker/personal.Dockerfile)把[权限与聊天预设](../../dsh/scripts/managed-presets.mjs)放在单独的 `presets.yml` 层，优先级低于员工设置。本机开发时该层为空。登录限制仍由容器启动配置强制执行。
+- **更新技能和企业工具。** [目录服务](../../plugins/skills/discovery.js)独立注册为 `@workthink/skills/discovery`，每个工作区共享一轮[平台查询](../../apps/platform/src/skills.mjs)。普通会话和定时唤醒均在 DSH 确定本轮工具列表前等候两类订阅者完成更新。平台目录失败时移除受管工具，内置技能仍在。仅 MCP 清单失败时，已获授权技能仍可发现。技能加载和工具调用各自复核权限。
+- **修改技能包校验。** [个人导入](../../plugins/skills/packages.js)和[企业入库](../../apps/admin/src/enterprise.mjs)共用[解包与校验](../../skills/package.mjs)。核对同一份文件夹与 ZIP 得到相同的摘要，再分别验证个人命令重名和企业命令前缀、版本冲突。
+- **修改工作目录规则。** [目录校验](../../plugins/shared/session-directory.js)由[成果交付](../../plugins/delivery/delivery.js)、[数据副本导出](../../plugins/enterprise-tools/data.js)和[文档编辑](../../plugins/office-editor/files.js)共用。三个入口各自核验具体操作权限。复测默认工作区、自选目录、主目录顶层隐藏项和目录链接。
+- **调整交付流程。** 交付卡片、[快照队列](../../plugins/delivery/outbox.js)和历史下载分步完成。[空闲回收](../../apps/scheduler/src/idle.mjs)还依赖有效心跳及归档状态。心跳过期、有待上传批次或归档报错时，调度器不会自动休眠该工作区。
 
 ## 一次月报如何完成
 
 1. **进入工作区。** [平台](../../apps/platform/src/store.mjs)根据登录身份定位工作区，合并同一人的并发进入请求。调度器核对容器、卷与网络，再标记就绪。浏览器持一次性票据进入工作区。本机使用 `*.localhost` 子域，内网 HTTPS 使用 `/w-<工作区 UUID>/` 路径。[网关](../../apps/platform/src/gateway.mjs)按工作区和启动代次转发 HTTP 及 WebSocket 请求。
-2. **取得材料。** 员工上传明细或选择获授权的企业数据表。[MCP 服务](../../mcp/gateway/service.mjs)在发现和读取时核验身份、权限与版本。[数据工具](../../plugins/office-ui/data.js)核对摘要，将表格副本写入本人工作区。授权读取整张表时，数据源应预先按可见范围分表。
+2. **取得材料。** 员工上传明细或选择获授权的企业数据表。[MCP 服务](../../mcp/gateway/service.mjs)在发现和读取时核验身份、权限与版本。[数据工具](../../plugins/enterprise-tools/data.js)核对摘要，将表格副本写入本人工作区。授权读取整张表时，数据源应预先按可见范围分表。
 3. **核算并制表。** Agent 可用 [`/wt-monthly`](../../skills/departments/sales/wt-monthly/SKILL.md)、[`wt-office`](../../skills/common/workthink_office/__main__.py) 或自编脚本核对金额和订单。如果退款归属月份仍有歧义，先完成不受影响的检查，向员工说明两种口径的差异再继续。
-4. **核验与交付。** 复核 Excel、Word、PowerPoint 的关键数字，把成果放在当前会话工作目录内，一次调用 `present`。[交付检查](../../plugins/office-ui/delivery.js)在显示卡片前验证整批文件并暂存快照。DSH 确认交付事件后，[运行监控](../../plugins/office-ui/runtime.js)将快照排队上传。[归档服务](../../apps/platform/src/files.mjs)核对归属与摘要，整批到齐后开放历史下载。再次编辑工作副本不会改写旧版。
+4. **核验与交付。** 复核 Excel、Word、PowerPoint 的关键数字，把成果放在当前会话工作目录内，一次调用 `present`。[交付检查](../../plugins/delivery/delivery.js)在显示卡片前验证整批文件并暂存快照。DSH 确认交付事件后，[运行监控](../../plugins/delivery/runtime.js)将快照排队上传。[归档服务](../../apps/platform/src/files.mjs)核对归属与摘要，整批到齐后开放历史下载。再次编辑工作副本不会改写旧版。
 5. **定时复用。** 员工创建定时计划后，DSH 保存任务正文和目标会话，插件上报下一次触发时间及摘要。[调度器](../../apps/scheduler/src/automation.mjs)提前请求唤醒，DSH 负责执行和补发。验收时检查最终文件、核算结果和交付次数。
 
 关闭网页不会主动停止运行中的任务。[空闲回收](../../apps/scheduler/src/idle.mjs)复查会话、进程、模型请求、传输和归档。尚未保存的页面编辑无法靠恢复个人卷找回，切换服务前应先保存。
@@ -115,13 +117,13 @@ flowchart LR
 | 个人卷 `/home/workthink` | 会话、工作副本、定时计划、个人依赖、归档暂存和 `$DSH_HOME/skills/` 下的个人技能包 | 休眠、唤醒和升级复用原卷。已登记卷丢失时停止启动，避免把空目录当作原工作区。 |
 | [PostgreSQL](../../apps/platform/src/schema.sql) | 账号、组织、授权、技能版本、表格快照、归档字节、模型用量和事件，另有加密保存的外部连接配置 | [独立恢复](../../apps/scheduler/src/recovery.mjs)保留本地业务记录，清除外部模型及 MCP 连接凭据，停用相应服务与计划备份。 |
 | 宿主部署目录 | 部署密钥、工作区授权记录、运行状态和加密备份 | 原地升级保留原授权。独立恢复使用新部署密钥，重新配置上游授权。备份与原部署密钥需分开保管。 |
-| 版本库与镜像 | [员工配置](../../dsh/profiles/employee)、[工作区插件](../../plugins/office-ui/index.js)、[内置技能](../../skills/catalog.json)、[模板](../../templates/reports/workthink.json)和办公工具 | 固定依赖版本。升级时复测兼容补丁、个人工具和存量数据，保留原版启动与回退方式。 |
+| 版本库与镜像 | [员工配置](../../dsh/profiles/employee)、[工作区插件](../../plugins/office-ui/cordis.patch.yml)、[内置技能](../../skills/catalog.json)、[模板](../../templates/reports/workthink.json)和办公工具 | 固定依赖版本。升级时复测兼容补丁、个人工具和存量数据，保留原版启动与回退方式。 |
 
 [模型授权](phase-4.md#授权优先级与员工资源)和其他资源共用成员关系。员工激活后加入预设用户组，模型目录按当前有效授权更新。默认模型由个人、用户组、部门和全员四个层级的有效选择决定。
 
 **不同资源分别授权。** 获得团队技能并不授予模型、数据表、工具或外发权限。个人卷中的完整技能包限本人使用。需要共享方法时，员工提交单文件技能的固定版本，管理员审核后选择发布范围。具体操作见[个人技能和团队发布](phase-3.md#个人技能与团队发布)。
 
-**企业技能包按版本调用。** [管理员入口](../../apps/admin/src/enterprise.mjs)复用个人包校验，向 PostgreSQL 的 `enterprise_skills` 追加完整版本。资源目录只提供元数据，`resource_grants` 按命令和范围固定版本。员工从授权来源中使用最高版本。[网关](../../apps/platform/src/skills.mjs)分别核对目录和指定版本请求。只有通过调用校验，才向该工作区返回脚本和模板。[DSH 提供器](../../plugins/office-ui/skills.js)核对摘要并在容器临时目录展开，发现撤权或换版后清理旧目录。切换版本不会写入或覆盖个人技能目录。
+**企业技能包按版本调用。** [管理员入口](../../apps/admin/src/enterprise.mjs)在校验技能包和版本后，向 PostgreSQL 的 `enterprise_skills` 追加完整版本。资源目录只提供元数据，`resource_grants` 按命令和范围固定版本。员工从授权来源中使用最高版本。[网关](../../apps/platform/src/skills.mjs)分别核对目录和指定版本请求。只有通过调用校验，才向该工作区返回脚本和模板。[DSH 提供器](../../plugins/skills/skills.js)核对摘要并在容器临时目录展开，发现撤权或换版后清理旧目录。切换版本不会写入或覆盖个人技能目录。
 
 **每项权限保留来源。** 一名员工最多归属一个部门，可加入多个跨部门用户组。团队技能、只读工具和表格支持按个人、部门、用户组及全员分发。[授权视图](../../apps/platform/src/groups.sql)合并有效范围。例如员工同时通过销售组和项目组获得同一表格，退出销售组后仍可按项目组授权访问。撤销最后一个来源后阻止新读取，已下载的文件和已进入对话的内容无法追回。
 
@@ -152,28 +154,14 @@ flowchart TB
 - **业务接入。** 技能描述工作方法，MCP 提供工具和数据接口，应用连接器负责业务系统及账号授权。读取、写回和对外发送分别授权，员工个人凭据不能跨账号复用。
 - **扩大部署。** 企业内网需要另行评估域名、HTTPS、WSS、身份接入、网络出口、跨机卷归属与异地恢复。应在目标环境复测集中登录、长任务和文件交付。[离线压力测试](phase-4.md#20-人离线交付实测)只覆盖本机短时样本。
 
-### 工作区插件拆分提案
+### 插件加载与单项回退
 
-[Issue #74](https://github.com/LaneYue/enterprise-agent-platform/issues/74) 建议将[当前六类职责](#当前插件架构)拆成可分别注册、测试和回退的 DSH 插件。**下图是提案，尚未实施。** 左侧表示 DSH 加载插件，右侧表示插件依赖的现有服务。仍为每人一个容器和持久卷，插件可随同一镜像发布。
+**个人卷保留原清单。** 新旧镜像均读取 `profiles/web/package.json`。已启用个人应用时，`profiles/web/workthink-apps/package.json` 在固定清单后记录所选官方应用。尚未生成的个人应用目录由原有初始化流程处理。两个文件中都沿用 `@workthink/office-ui`，无需把六个包名写回个人卷。未知应用、次序不符和重复项会被拒绝。员工无需逐个安装插件。
 
-```mermaid
-flowchart LR
-    D["个人工作区内的 DSH"] --> U["工作台界面"]
-    D --> O["Office 编辑"]
-    D --> S["个人与企业技能"]
-    D --> T["企业工具与数据"]
-    D --> W["工作区与交付"]
-    D --> M["模型接入"]
-    U -->|"账号与下载"| G["平台网关"]
-    O -->|"会话与归属复核"| G
-    S -->|"技能目录与版本"| G
-    T -->|"工具发现与调用"| G
-    W -->|"交付快照与心跳"| G
-    M -->|"模型目录与请求"| R["宿主模型中继"]
-```
+| 目的 | 操作 | 验证 |
+|---|---|---|
+| 临时关闭原生编辑 | 设置 `WORKTHINK_OFFICE_EDITOR=superdoc`，按[编辑指南](office-editor.md#3090-多用户版)更新个人容器。 | 重开 Word，确认技能、对话、文件交付和历史下载可用。 |
+| 只回退一项功能 | 用[单插件回退命令](platform.md#单插件回退)从本机兼容镜像取回一个包，生成独立的个人候选镜像。 | 对照上表验证目标功能，核对其他包、公共校验和网关保持原版本。`npm run test:platform:plugin-rollback` 分别演练 Office 编辑和交付。 |
+| 一起回退整次升级 | 使用本次升级备份编号执行[原地回退](platform.md#原地升级和回退)，保留原网关和个人容器。 | 核对实际镜像、个人卷、升级前后两份成果、应用和会话。宿主进程仍运行当前源码。 |
 
-拆分的目标是缩小每次改动需要一起发布和回退的范围。只拆出编辑器，管理端仍要引用员工插件的解包代码，企业工具仍依赖技能刷新。建议按以下顺序迁移。
-
-1. **先明确共用规则。** 提取技能包安全校验和工作目录校验，保留个人、企业各自的命名和版本规则。让容器权限预设独立于界面插件加载，停用可选界面时仍执行服务端授权检查。
-2. **分批迁移注册入口。** 沿用 DSH 的服务注入和事件机制，避免新旧入口重复注册。普通会话和定时任务都要在确定本轮工具列表前同步授权目录。只撤销数据权限时，技能仍可用，旧会话和已唤醒任务不能再读取该数据。
-3. **用交付结果验证回退。** 在隔离环境分别回退一个非编辑功能和 Office 编辑器。用合成月报复测草稿、跨账号隔离、归档中断重试和定时唤醒，核对无重复交付且历史下载版本不变。完整验收项见 [#74](https://github.com/LaneYue/enterprise-agent-platform/issues/74)。
+单项回退也要构建并切换个人镜像。构建器要求插件清单、依赖锁与 DSH 上游补丁清单相同。需要更换依赖时，从当前发布创建独立源码副本，在兼容的拆分后提交上执行 `git restore --source=<提交> -- plugins/office-editor` 或 `plugins/delivery`，同步版本与锁文件并重新验证完整发布。先核对目标包与当前 DSH、公共校验、目录事件、网关协议和个人卷格式的兼容性，再按[备份与独立恢复](platform.md#备份和独立恢复)和[升级演练](platform.md#原地升级和回退)验证。拆分前的综合包不能直接覆盖单个新插件。升级时先比对回退清单与已验证备份中的个人卷，再逐个保留旧容器并在原卷上创建停机的新容器。调度器恢复时只主动唤醒原在线工作区，休眠员工连续跨版本也有可核对的容器。回退直接使用原卷，避免覆盖后续修改。

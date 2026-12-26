@@ -1,0 +1,29 @@
+{
+  "name": "@workthink/office-editor",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "dependencies": {
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.1",
+    "fflate": "0.8.4",
+    "saxes": "6.0.0",
+    "sharp": "0.35.5"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "dsh-better-sidebar"
+      ],
+      "platform": "web"
+    }
+  }
+}

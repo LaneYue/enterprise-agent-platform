@@ -4,23 +4,27 @@ import { token } from '../../apps/platform/src/shared.mjs'
 import { manageMcp } from '../../apps/admin/src/mcp.mjs'
 import { validateEndpoint,probeRemote,remoteName,signature,invokeRemote } from '../../mcp/gateway/remote.mjs'
 import { loopbackMcp } from '../e2e/mcp-fixture.mjs'
-import { provider,bindDiscovery } from '../../plugins/office-ui/skills.js'
-import { registerDataBridge } from '../../plugins/office-ui/data.js'
+import { Context } from '@deepseek-ai/cordis'
+import { provider } from '../../plugins/skills/skills.js'
+import { registerDiscovery } from '../../plugins/skills/discovery.js'
+import { registerDataBridge } from '../../plugins/enterprise-tools/data.js'
 
 const cfg={stack:'qa'+'0'.repeat(18),adminKey:token(),userKey:token()}
 
 test('one personal tool collision leaves the remaining tools live and retries on the next poll',async t=>{
-  const abort=new AbortController()
-  t.after(()=>abort.abort())
+  const ctx=new Context()
+  t.after(()=>ctx.fiber.dispose())
   const active=new Set()
   let conflict=true
   const tools=['x-east','x-west'].map(name=>({name,description:'',inputSchema:{type:'object'}}))
   const keys=tools.map(t=>t.name+'@1')
-  const sync=registerDataBridge({tools:{register({name}) {
+  ctx.provide('tools',{register({name}) {
     if(conflict && name.endsWith('x-east')) throw Error('already taken')
     active.add(name)
     return ()=>active.delete(name)
-  }}},abort.signal,async()=>({tools}))
+  }})
+  registerDataBridge(ctx,async()=>({tools}))
+  const sync=data=>ctx.parallel('workthink/catalog',{data})
   await sync(keys)
   assert.deepEqual([...active],['mcp__workthink__x-west'])
   conflict=false
@@ -28,60 +32,63 @@ test('one personal tool collision leaves the remaining tools live and retries on
   assert.deepEqual([...active].sort(),['mcp__workthink__x-east','mcp__workthink__x-west'])
   await sync([keys[0]])
   assert.deepEqual([...active],['mcp__workthink__x-east'])
-  abort.abort()
+  await ctx.fiber.dispose()
   assert.equal(active.size,0)
 })
 
 test('a managed prompt and wake both capture fresh tools even when an earlier poll is in flight',async t=>{
-  const abort=new AbortController()
-  t.after(()=>abort.abort())
+  const ctx=new Context()
+  t.after(()=>ctx.fiber.dispose())
   const pending=Promise.withResolvers()
   let registered=[],current=[],first=true
-  const catalog=provider({signal:abort.signal,invalidate(){}},async()=>{
+  const catalog=registerDiscovery(ctx,async()=>{
     const data=current
     if(first) {first=false;await pending.promise}
     return {skills:[],data}
-  },undefined,async entries=>{registered=entries})
-  const hooks={}
-  bindDiscovery({on:(event,listener)=>{hooks[event]=listener}},catalog)
+  })
+  ctx.on('workthink/catalog',({data})=>{registered=data})
   const poll=catalog.list()
   current=['regional@1','x-east@1']
   const capture=async()=>[...registered]
-  const prompt=hooks['webserver/request']({url:'/api/session/prompt',method:'POST'},null,capture)
+  const send=url=>ctx.waterfall('webserver/request',{url,method:'POST'},null,capture)
+  const prompt=send('/api/session/prompt')
   pending.resolve()
   await poll
   assert.deepEqual(await prompt,current)
   current=['x-west@1']
-  assert.deepEqual(await hooks['schedule/resolve-agent']('session',capture),current)
+  assert.deepEqual(await ctx.waterfall('schedule/resolve-agent','session',capture),current)
   current=[]
-  assert.deepEqual(await hooks['webserver/request']({url:'/api/session/cancel',method:'POST'},null,capture),['x-west@1'])
-  assert.deepEqual(await hooks['webserver/request']({url:'/api/session/prompt?x',method:'POST'},null,capture),[])
+  assert.deepEqual(await send('/api/session/cancel'),['x-west@1'])
+  assert.deepEqual(await send('/api/session/prompt?x'),[])
 })
 
 test('a failed refresh removes managed tools without blocking a warm conversation and restores them on recovery',async t=>{
+  const ctx=new Context()
+  t.after(()=>ctx.fiber.dispose())
   const abort=new AbortController()
   t.after(()=>abort.abort())
-  const active=new Set(),hooks={}
+  const active=new Set()
   let offline=false,unlisted=false
-  const sync=registerDataBridge({tools:{register({name}) {
+  ctx.provide('tools',{register({name}) {
     active.add(name)
     return ()=>active.delete(name)
-  }}},abort.signal,async()=>{
+  }})
+  registerDataBridge(ctx,async()=>{
     if(unlisted) throw Error('MCP listing unavailable')
     return {tools:[{name:'x-east',description:'',inputSchema:{type:'object'}}]}
   })
-  const catalog=provider({signal:abort.signal,invalidate(){}},async()=>{
+  const catalog=registerDiscovery(ctx,async()=>{
     if(offline) throw Error('catalog unavailable')
     return {skills:[],data:unlisted?['x-east@1','x-west@1']:['x-east@1']}
-  },undefined,sync)
-  bindDiscovery({on:(event,listener)=>{hooks[event]=listener}},catalog)
+  })
+  const skills=provider(ctx,{signal:abort.signal,invalidate(){}})
   await catalog.beforeStep(abort.signal)
   assert.deepEqual([...active],['mcp__workthink__x-east'])
   offline=true
-  const result=await catalog.refresh()
+  const result=await skills.list()
   assert(!result.complete && result.candidates.some(entry=>entry.name==='wt-analysis'))
   assert.equal(active.size,0)
-  const step=await hooks['agent/pre-step']({signal:AbortSignal.timeout(1500)},async()=>'continues')
+  const step=await ctx.waterfall('agent/pre-step',{signal:AbortSignal.timeout(1500)},async()=>'continues')
   assert.equal(step,'continues')
   offline=false
   await catalog.refresh()
@@ -92,6 +99,46 @@ test('a failed refresh removes managed tools without blocking a warm conversatio
   unlisted=false
   await catalog.refresh()
   assert.deepEqual([...active],['mcp__workthink__x-east'])
+})
+
+test('skills and enterprise tools share one poll but revoke and unload independently',async t=>{
+  const ctx=new Context()
+  t.after(()=>ctx.fiber.dispose())
+  const active=new Set()
+  let polls=0,registrations=0,data=['x-east@1'],skills
+  const catalog=registerDiscovery(ctx,async()=>{
+    polls++
+    return {skills:[{name:'org-sales',source:'team',revision:1}],data}
+  })
+  ctx.provide('tools',{register({name}) {
+    registrations++
+    active.add(name)
+    return ()=>active.delete(name)
+  }})
+  const tools=await ctx.inject(['workthinkDiscovery','tools'],fork=>{
+    registerDataBridge(fork,async()=>({tools:[{name:'x-east',description:'',inputSchema:{type:'object'}}]}))
+  })
+  const library=await ctx.inject(['workthinkDiscovery'],fork=>{
+    const abort=new AbortController()
+    fork.effect(()=>()=>abort.abort())
+    skills=provider(fork,{signal:abort.signal,invalidate(){}})
+  })
+  const [first]=await Promise.all([skills.list(),catalog.list()])
+  assert.equal(polls,1)
+  assert.deepEqual([...active],['mcp__workthink__x-east'])
+  await catalog.refresh()
+  assert.equal(registrations,1)
+  data=[]
+  const second=await skills.list()
+  assert.deepEqual(second,first)
+  assert(second.candidates.some(item=>item.name==='org-sales'))
+  assert.equal(active.size,0)
+  await library.dispose()
+  data=['x-east@1']
+  await catalog.refresh()
+  assert.equal(active.size,1)
+  await tools.dispose()
+  assert.equal(active.size,0)
 })
 
 test('only explicit server destinations and the disposable lab fixture are accepted',()=>{

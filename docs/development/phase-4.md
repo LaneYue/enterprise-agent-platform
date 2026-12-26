@@ -91,7 +91,7 @@ Agent 可以在工作区和临时目录中运行脚本、创建虚拟环境并�
 - **检查授权来源。** 从「员工」点击账号，或者打开「用户组与授权 → 员工权限」。这里显示工作区状态、所属部门和组、当月 Token、有效模型及其默认来源、技能和工具等。暂停模型调用优先于各来源的授权。员工在个人卷中制作的技能包不进入此表。
 - **修改直授。** 员工行里的「模型授权」管理个人来源。切换凭据来源会替换该员工的个人直授，不影响组织授权。暂时停用的供应商会保留原授权，编辑其他可用模型不会删除它。需要单独移除时在「下发资源」选择「撤销」。多人编辑冲突时刷新列表并重新核对。
 
-[工作区插件](../../plugins/office-ui/models.js)在 DSH 原生目录注册模型。它定期同步，在发送、新建会话及定时唤醒时重新查询。授权与默认模型的更新不要求重启工作区。中继在发送前复核账号、个人卷、代次、供应商绑定、配置版本及权限。旧版静态授权只迁移一次，回退到上一个静态镜像时，宿主根据当前授权重建该镜像可用的配置。旧镜像不支持动态更新，后续变更须保存工作后重启对应个人容器。
+[模型插件](../../plugins/models/models.js)在 DSH 原生目录注册模型。它定期同步，在发送、新建会话及定时唤醒时重新查询。授权与默认模型的更新不要求重启工作区。中继在发送前复核账号、个人卷、代次、供应商绑定、配置版本及权限。旧版静态授权只迁移一次，回退到上一个静态镜像时，宿主根据当前授权重建该镜像可用的配置。旧镜像不支持动态更新，后续变更须保存工作后重启对应个人容器。
 
 ### 个人技能包与团队技能
 
@@ -169,7 +169,8 @@ Agent 可以在工作区和临时目录中运行脚本、创建虚拟环境并�
 | `npm run test:platform:maintenance`、`npm run test:platform:maintenance:failure` | 资源与任务、计划延后、连续两次独立恢复、数据流超时、并发启动和中断复工 |
 | `npm run test:platform:web`、`npm run test:platform:model`、`npm run test:platform:data`、`npm run test:platform:automation` | 原生工作台、个人容器、宿主中继、原表格数据源和自动化 |
 | `npm run test:platform:migration` | 从原三期数据库直接升级和从迁移前备份恢复，核对旧登录、Token 用量、技能和表格 |
-| `npm run test:platform:recovery`、`npm run test:platform:upgrade`、`node tests/e2e/platform-interruption.mjs` | 离线命令、升级、回退、数据库和容器中断恢复 |
+| `npm run test:platform:recovery`、`npm run test:platform:upgrade`、`node tests/e2e/platform-interruption.mjs` | 离线命令、连续休眠升级与回退、缺项拦截、数据库和容器中断恢复 |
+| `npm run test:platform:plugin-rollback` | [单插件回退](platform.md#单插件回退)、编辑器切换与重启去重、原卷和历史下载 |
 
 独立 Compose 兼容测试可运行 `npm run test:personal -- --candidate`，仅为临时项目选择本次构建的个人镜像，保留现有的 `workthink-personal:local` 标签。
 

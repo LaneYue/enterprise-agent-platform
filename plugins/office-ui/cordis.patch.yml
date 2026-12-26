@@ -4,5 +4,17 @@
 - id: ui-brand-official
   disabled: true
 - insert:
-    - id: workthink-office-ui
-      name: '@workthink/office-ui'
+    - id: workthink-workbench
+      name: '@workthink/workbench'
+    - id: workthink-models
+      name: '@workthink/models'
+    - id: workthink-discovery
+      name: '@workthink/skills/discovery'
+    - id: workthink-skills
+      name: '@workthink/skills'
+    - id: workthink-enterprise-tools
+      name: '@workthink/enterprise-tools'
+    - id: workthink-delivery
+      name: '@workthink/delivery'
+    - id: workthink-office-editor
+      name: '@workthink/office-editor'

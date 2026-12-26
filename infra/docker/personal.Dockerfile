@@ -9,9 +9,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
 COPY package.json package-lock.json ./
 COPY dsh/package.json ./dsh/
 COPY plugins/office-ui/package.json ./plugins/office-ui/
+COPY plugins/workbench/package.json ./plugins/workbench/
+COPY plugins/office-editor/package.json ./plugins/office-editor/
+COPY plugins/models/package.json ./plugins/models/
+COPY plugins/skills/package.json ./plugins/skills/
+COPY plugins/enterprise-tools/package.json ./plugins/enterprise-tools/
+COPY plugins/delivery/package.json ./plugins/delivery/
 RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --no-audit --no-fund
 COPY dsh/ ./dsh/
-COPY plugins/office-ui/ ./plugins/office-ui/
+COPY plugins/ ./plugins/
 RUN WORKTHINK_HOME=/tmp/workthink-build node dsh/scripts/setup.mjs
 
 FROM base AS personal
@@ -44,7 +50,7 @@ COPY --from=build /opt/workthink/ ./
 # DSH treats launch overlays as immutable. Provide the selectable presets
 # below the user layer in this image only. Login policy remains an overlay.
 COPY infra/docker/personal-presets.yml ./infra/docker/personal-presets.yml
-RUN node dsh/scripts/managed-presets.mjs >> plugins/office-ui/cordis.patch.yml
+RUN node dsh/scripts/managed-presets.mjs > plugins/office-ui/presets.yml
 COPY skills/ ./skills/
 COPY templates/reports/workthink.json ./templates/reports/workthink.json
 COPY --chmod=755 skills/common/wt-office /usr/local/bin/wt-office

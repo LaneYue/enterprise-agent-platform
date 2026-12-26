@@ -1,33 +1,20 @@
 // Managed Linux containers only. A committed event publishes the staged
 // snapshot so later edits cannot silently change an older delivery card.
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { intake, post } from '../shared/intake.js'
 import { drainSnapshots, interruptedBatch, queuedSnapshots, scanOriginals } from './outbox.js'
 import { join } from 'node:path'
 import { publishDelivery } from './delivery.js'
 import { activeWork, automationStatus } from './automation.js'
 
-const home=process.env.WORKTHINK_HOME
-const outbox=join(home,'archive-outbox')
-const uploads=join(home,'attachments/v1/files')
-
-async function post(config,action,body,extra={},signal) {
-  const url='http://'+config.host+':3091/internal/'+config.id+'/'+config.generation+'/'+action
-  const timeout=AbortSignal.timeout(action==='snapshot'?45000:3500)
-  const result=await fetch(url,{method:'POST',headers:{authorization:'Bearer '+config.key,...extra},body,
-    redirect:'error',signal:signal?AbortSignal.any([timeout,signal]):timeout})
-  if (!result.ok) throw Error('platform unavailable')
-  return result
-}
-
-export async function requestSkills(action,name,signal) {
-  const config=JSON.parse(await readFile('/tmp/workthink-intake.json','utf8'))
-  return (await post(config,action,name,{},signal)).json()
-}
-
-export function monitor(ctx) {
+export function monitor(ctx,load=intake) {
+  const home=process.env.WORKTHINK_HOME
+  const outbox=join(home,'archive-outbox')
+  const uploads=join(home,'attachments/v1/files')
   mkdirSync(outbox,{mode:0o700,recursive:true})
-  let running=false, sending=false, pending=0, retry=false, changed=true
+  const lifetime=new AbortController()
+  const {signal}=lifetime
+  let archiving,reporting,pending=0,retry=false,changed=true
   let lastScan=0, originalError=false, legacyHints=new Map()
   const problem=join(outbox,'capture.error')
   // An interrupted native commit is ambiguous. Preserve staged bytes for
@@ -61,52 +48,64 @@ export function monitor(ctx) {
     void tick()
   })
 
-  async function flush(config,files) {
-    sending=true
-    try {
-      retry=!await drainSnapshots(outbox,files,(header,bytes)=>
-        post(config,'snapshot',bytes,{'x-workthink-snapshot':header.toString('base64url')}),legacyHints)
-    } catch {
-      retry=true
-    } finally {sending=false}
+  // Slow scans and uploads still need a busy heartbeat.
+  function tick() {
+    if(signal.aborted||reporting) return
+    if(archiving) return report()
+    archiving=scan().finally(()=>{archiving=undefined})
   }
 
-  async function tick() {
-    if (running) return
-    running=true
+  async function scan() {
+    let config
+    try {config=await load()} catch {changed=true;return}
+    if(signal.aborted) return
+    if(changed || Date.now()-lastScan>10000) {
+      legacyHints=new Map()
+      try {originalError=!await scanOriginals(outbox,uploads,legacyHints)} catch {originalError=true}
+      lastScan=Date.now()
+    }
+    let files
+    try {files=await queuedSnapshots(outbox)} catch {retry=true;return report(config,false)}
+    if(signal.aborted) return
+    pending=files.length
+    if(!pending) retry=false
+    report(config,pending>0)
+    if(!pending) return
     try {
-      const config=JSON.parse(await readFile('/tmp/workthink-intake.json','utf8'))
-      let scanFailed=false
-      if (!sending && (changed || Date.now()-lastScan>10000)) {
-        legacyHints=new Map()
-        try {originalError=!await scanOriginals(outbox,uploads,legacyHints)} catch {originalError=true}
-        lastScan=Date.now()
-      }
-      if(!sending) {
-        try {
-          const files=await queuedSnapshots(outbox)
-          pending=files.length
-          if(pending) void flush(config,files)
-          else retry=false
-        } catch {scanFailed=true}
-      }
+      retry=!await drainSnapshots(outbox,files,(header,bytes)=>
+        post(config,'snapshot',bytes,{'x-workthink-snapshot':header.toString('base64url')},signal),legacyHints)
+    } catch {retry=true}
+  }
+
+  function report(config,busy=true) {
+    if(signal.aborted||reporting) return
+    reporting=pulse(config,busy).finally(()=>{reporting=undefined})
+  }
+
+  async function pulse(config,busy) {
+    try {
+      config??=await load()
       const {running:executing,occurrence}=schedule?await automationStatus(schedule):{running:false,occurrence:null}
-      let busy=sending||executing
+      busy||=executing
       for (const session of ctx.sessions.list()) {
         const activity=await ctx.waterfall('workspace/session-activity',{sessionId:session.id},()=>Promise.resolve([]))
         if (activeWork(activity,occurrence)) {busy=true;break}
       }
-      const pulse={busy,pending,error:retry||originalError||scanFailed||interrupted||existsSync(problem),changed,occurrence}
+      const status={busy,pending,error:retry||originalError||interrupted||existsSync(problem),changed,occurrence}
       changed=false
-      await post(config,'pulse',JSON.stringify(pulse))
+      await post(config,'pulse',JSON.stringify(status),{},signal)
     } catch {
       // No heartbeat is safer than asserting idle on an incomplete check.
       changed=true
-    } finally {running=false}
+    }
   }
   ctx.effect(()=>{
     const timer=setInterval(tick,2000)
     timer.unref()
-    return ()=>clearInterval(timer)
+    return async()=>{
+      clearInterval(timer)
+      lifetime.abort()
+      await Promise.all([archiving,reporting])
+    }
   },'workthink: report active sessions and commit pending snapshots')
 }

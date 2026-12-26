@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { activeWork,automationStatus } from '../../plugins/office-ui/automation.js'
+import { activeWork,automationStatus } from '../../plugins/delivery/automation.js'
 
 const plan={id:'schedule-1',title:'private',prompt:'do not forward',scheduledAt:'2027-01-01T00:00:00Z',status:'active'}
 const state=(...items)=>automationStatus({catalog:async()=>items})

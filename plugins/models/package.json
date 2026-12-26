@@ -1,0 +1,18 @@
+{
+  "name": "@workthink/models",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "dependencies": {
+    "@deepseek-ai/dsh-llm-deepseek-api-key": "0.3.0-rc.1"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./official": "./official.js",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "manifestVersion": 1
+  }
+}

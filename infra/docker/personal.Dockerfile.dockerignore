@@ -19,10 +19,12 @@
 !dsh/scripts/
 !dsh/scripts/*.mjs
 !plugins/
-!plugins/office-ui/
-!plugins/office-ui/package.json
+!plugins/*/package.json
 !plugins/office-ui/cordis.patch.yml
-!plugins/office-ui/*.js
+!plugins/office-ui/presets.yml
+!plugins/*/*.js
+!plugins/office-editor/web/*.js
+!plugins/office-editor/web/office.css
 !skills/
 !skills/**/SKILL.md
 !skills/**/references/*.md

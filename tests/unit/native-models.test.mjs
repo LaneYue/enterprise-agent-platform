@@ -13,8 +13,9 @@ import { TokenMeter } from '@deepseek-ai/dsh-token-meter'
 import { BasicCompactionEngine } from '@deepseek-ai/dsh-compaction-basic'
 import * as compact from '@deepseek-ai/dsh-command-compact'
 import { beginUsage } from '../../apps/scheduler/src/usage.mjs'
-import { bindModelCatalog, compactPolicies } from '../../plugins/office-ui/models.js'
-import { protectManagedModels } from '../../plugins/office-ui/index.js'
+import { bindModelCatalog, compactPolicies } from '../../plugins/models/models.js'
+import { protectManagedModels } from '../../plugins/models/index.js'
+import * as official from '../../plugins/models/official.js'
 
 const summary='Invoice 27 total 34'
 const protocols=['openai-completions','anthropic-messages']
@@ -86,6 +87,26 @@ async function fixture(t) {
   }
   return {ctx,llm,state,refresh,sent,send}
 }
+
+test('a newly mounted official picker sees the current family without waiting for another change',async t=>{
+  const {ctx,llm,state,refresh}=await fixture(t)
+  ctx.provide('deepseekAuth',{connect:()=>()=>{},authorize:async()=>({headers:{}})})
+  state.official='synthetic'
+  state.family='pro'
+  await refresh()
+  const mount=()=>ctx.inject(['llm','deepseekAuth'],fork=>official.apply(fork,official.Config({
+    baseURL:'http://host.docker.internal:4012/anthropic',
+  })))
+  const ids=async()=>(await llm.listModels('deepseek-official')).map(model=>model.id)
+  const first=await mount()
+  assert.deepEqual(await ids(),['deepseek-v4-pro'])
+  state.family='flash'
+  await refresh()
+  assert.deepEqual(await ids(),['deepseek-flash'])
+  await first.dispose()
+  await mount()
+  assert.deepEqual(await ids(),['deepseek-flash'])
+})
 
 test('managed picker, native effort defaults and per-model sampling survive live replacement',async t=>{
   const {ctx,llm,state,refresh,send}=await fixture(t)

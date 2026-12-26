@@ -1,0 +1,3 @@
+# Leave the native server, tool and browser plugin unloaded in preview mode.
+- id: workthink-office-editor
+  disabled: true

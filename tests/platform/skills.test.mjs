@@ -4,10 +4,22 @@ import { existsSync,readFileSync,writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { builtins, InvalidSkill, parseSkill } from '../../skills/definitions.mjs'
-import { provider } from '../../plugins/office-ui/skills.js'
+import { Context } from '@deepseek-ai/cordis'
+import { provider } from '../../plugins/skills/skills.js'
+import { registerDiscovery } from '../../plugins/skills/discovery.js'
 import { snapshot } from '../../skills/package.mjs'
 import { modifySkill } from '../../apps/platform/src/skills.mjs'
 import { review } from '../../apps/admin/src/publications.mjs'
+
+function fixture(t,request,invalidate=()=>{},notify=()=>{}) {
+  const ctx=new Context()
+  const abort=new AbortController()
+  t.after(()=>ctx.fiber.dispose())
+  ctx.effect(()=>()=>abort.abort())
+  ctx.on('plugin-manager/changed',notify)
+  registerDiscovery(ctx,request)
+  return provider(ctx,{signal:abort.signal,invalidate},request)
+}
 
 test('skill files contain instructions only and cannot take a reserved name',()=>{
   const text='\uFEFF---\r\nname: my-weekly\r\ntitle: 每周报告\r\ndescription: 每周例会\r\n---\r\n保留数据来源。'
@@ -22,9 +34,7 @@ test('skill files contain instructions only and cannot take a reserved name',()=
 })
 
 test('all bundled definitions are available offline with a local resource base',async t=>{
-  const abort=new AbortController()
-  t.after(()=>abort.abort())
-  const skills=provider({signal:abort.signal,invalidate(){}},async()=>{throw Error('offline')})
+  const skills=fixture(t,async()=>{throw Error('offline')})
   const {candidates,complete}=await skills.list()
   assert.equal(complete,false)
   assert.deepEqual(candidates.map(s=>s.name),['wt-analysis','wt-clean','wt-writing','wt-slides','wt-monthly'])
@@ -38,16 +48,16 @@ test('all bundled definitions are available offline with a local resource base',
 })
 
 test('cold steps wait for the authenticated catalog and honor employee cancellation',async t=>{
-  const abort=new AbortController()
-  t.after(()=>abort.abort())
+  const ctx=new Context()
+  t.after(()=>ctx.fiber.dispose())
   let attempts=0
-  const skills=provider({signal:abort.signal,invalidate(){}},async()=>{
+  const catalog=registerDiscovery(ctx,async()=>{
     if(++attempts===1) throw Error('starting')
     return {skills:[]}
   })
-  await skills.beforeStep(abort.signal)
+  await catalog.beforeStep()
   assert.equal(attempts,2)
-  await assert.rejects(skills.beforeStep(AbortSignal.abort()),{name:'AbortError'})
+  await assert.rejects(catalog.beforeStep(AbortSignal.abort()),{name:'AbortError'})
 })
 
 function enterpriseSkill(){
@@ -58,10 +68,8 @@ function enterpriseSkill(){
 }
 
 test('same-version calls preserve bundled Python caches and ignore newly generated caches',async t=>{
-  const abort=new AbortController()
-  t.after(()=>abort.abort())
   const skill=enterpriseSkill()
-  const registry=provider({signal:abort.signal,invalidate(){}},async()=>({skill,skills:[skill]}))
+  const registry=fixture(t,async()=>({skill,skills:[skill]}))
   const candidate=(await registry.list()).candidates.find(c=>c.name===skill.name)
   const path=(await registry.get(candidate)).resourceBase.path
   writeFileSync(join(path,'scripts/__pycache__/generated.pyc'),'generated')
@@ -74,21 +82,19 @@ test('same-version calls preserve bundled Python caches and ignore newly generat
 })
 
 test('a delayed skill response cannot outlive withdrawal, regrant or replacement',async t=>{
-  const abort=new AbortController()
-  t.after(()=>abort.abort())
   const skill=enterpriseSkill()
   let skills=[skill],pending
-  const registry=provider({signal:abort.signal,invalidate(){}},async action=>
+  const registry=fixture(t,async action=>
     action==='catalog'?{skills}:pending.promise)
   const candidate=(await registry.list()).candidates.find(c=>c.name===skill.name)
   for(const next of [[],[{...skill,revision:2}]]) {
     pending=Promise.withResolvers()
     const old=registry.get(candidate)
     skills=next
-    await registry.refresh()
+    await registry.list()
     if(!next.length) {
       skills=[skill]
-      await registry.refresh()
+      await registry.list()
     }
     pending.resolve({skill})
     assert.equal(await old,undefined)
@@ -96,12 +102,10 @@ test('a delayed skill response cannot outlive withdrawal, regrant or replacement
 })
 
 test('a failed catalog poll preserves active files without authorizing a new invocation',async t=>{
-  const abort=new AbortController()
-  t.after(()=>abort.abort())
   const pack=snapshot([{path:'SKILL.md',data:Buffer.from('---\nname: sales\ndescription: sales\n---\nrun').toString('base64')}])
   const skill={...pack,name:'org-sales',publication:'org-sales',revision:1,source:'team'}
   let state='active'
-  const registry=provider({signal:abort.signal,invalidate(){}},async action=>{
+  const registry=fixture(t,async action=>{
     if(state==='timeout')throw Error('timeout')
     if(action==='catalog')return {skills:state==='active'?[skill]:[]}
     if(state!=='active')throw Error('revoked')
@@ -110,29 +114,27 @@ test('a failed catalog poll preserves active files without authorizing a new inv
   const candidate=(await registry.list()).candidates.find(c=>c.name===skill.name)
   const path=(await registry.get(candidate)).resourceBase.path
   state='timeout'
-  assert.equal((await registry.refresh()).complete,false)
+  assert.equal((await registry.list()).complete,false)
   assert.equal(await registry.get(candidate),undefined)
   state='active'
-  await registry.refresh()
+  await registry.list()
   assert.equal((await registry.get(candidate)).resourceBase.path,path)
   assert(existsSync(join(path,'SKILL.md')))
   state='revoked'
-  await registry.refresh()
+  await registry.list()
   assert.equal(await registry.get(candidate),undefined)
   for(let i=0;i<150&&existsSync(path);i++)await delay(20)
   assert(!existsSync(path),'Revoked package still present')
 })
 
 test('a cached candidate cannot load a disabled, newer or reassigned team definition',async t=>{
-  const abort=new AbortController()
-  t.after(()=>abort.abort())
   let invalidated=0,notice=0
   let item={name:'team-weekly',description:'周报',source:'team',publication:'first',revision:1,content:'初版'}
-  const skills=provider({signal:abort.signal,invalidate:()=>invalidated++},async(action,name)=>{
+  const skills=fixture(t,async(action,name)=>{
     if(action==='catalog') return {skills:item?[item]:[]}
     if(name!==item?.name) throw Error('unknown')
     return {skill:item}
-  },()=>notice++)
+  },()=>invalidated++,()=>notice++)
   const candidate=async()=>(await skills.list()).candidates.find(s=>s.name==='team-weekly')
   const first=await candidate()
   assert(!('content' in first || 'resourceBase' in first))

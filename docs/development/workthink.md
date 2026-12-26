@@ -44,8 +44,16 @@ enterprise-agent-platform/
 │   ├── patches/                     DOCX 打开规则、交互兼容代码与上游校验值
 │   ├── profiles/employee/           Web 模板与可选显示配置
 │   └── scripts/                     初始化、检查、品牌适配、启动
-├── plugins/office-ui/               工作台、模型、技能、企业工具、交付与状态上报、可选编辑器
-├── skills/                          内置办公技能、个人包校验、报表口径和公共 Python 工具
+├── plugins/
+│   ├── office-ui/                   兼容已有配置的静态 bundle 和独立预设层
+│   ├── workbench/                   品牌、工作台、账号入口与对话草稿
+│   ├── office-editor/               可选的 Office 编辑器、选区工具与版本恢复
+│   ├── models/                      模型目录与请求授权检查
+│   ├── skills/                      技能包管理、技能发现与共享目录服务
+│   ├── enterprise-tools/            企业只读 MCP 工具与数据表
+│   ├── delivery/                    成果交付、快照、任务与工作区状态上报
+│   └── shared/                      会话目录校验与容器内部请求
+├── skills/                          内置办公技能、技能包解包与校验、报表口径和公共 Python 工具
 ├── mcp/                             私有 MCP 网关、企业只读服务和本地表格快照
 ├── templates/reports/               可校验的公司报表模板参数
 ├── infra/docker/                    网关、数据库、个人镜像、权限预设及 Compose
@@ -62,17 +70,18 @@ enterprise-agent-platform/
 
 ### 如何选择扩展位置
 
-表中 `plugins/office-ui/` 下的模块目前共用一个工作区插件。修改前先核对[当前插件架构和跨模块依赖](architecture.md#当前插件架构)。[按职责拆分插件](architecture.md#工作区插件拆分提案)仍是提案。
+当前源码把工作区功能分为[六个独立包](architecture.md#当前插件架构)。员工配置沿用 `@workthink/office-ui` 这个 bundle 名称，由[静态清单](../../plugins/office-ui/cordis.patch.yml)注册各包的 DSH 入口。改动前核对[插件加载与单项回退](architecture.md#插件加载与单项回退)。已部署环境以实际运行的镜像和配置为准。
 
 | 开发需求 | 首先查看 | 需要保留的边界 |
 |---|---|---|
-| 简化员工页面、增加办公入口 | [员工显示配置](../../dsh/profiles/employee/patches/office-native.yml)、[工作台界面](../../plugins/office-ui/client.js) | 优先使用 DSH 插槽，保留草稿、附件、浏览器、提问和停止操作。收起技术入口不改变 Agent 的工具权限。 |
+| 简化员工页面、增加办公入口 | [员工显示配置](../../dsh/profiles/employee/patches/office-native.yml)、[工作台界面](../../plugins/workbench/client.js) | 优先使用 DSH 插槽，保留草稿、附件、浏览器、提问和停止操作。收起技术入口不改变 Agent 的工具权限。 |
+| 修改文档编辑与选区改写 | [Office 编辑入口](../../plugins/office-editor/index.js)、[侧栏与对话](../../plugins/office-editor/client.js)、[编辑指南](office-editor.md) | 保留会话归属和写入前的权限检查，复测草稿、文件冲突和关闭原生编辑后的回退。 |
 | 增加报表、清洗口径或团队方法 | [内置目录](../../skills/catalog.json)、[办公工具](../../skills/common/workthink_office)、[团队发布](../../apps/admin/src/publications.mjs)、[企业技能库](../../apps/admin/src/enterprise.mjs) | 分清镜像内置、平台单文件版本、按范围授权的企业包和个人卷中的原生技能包。发布方法不授予数据权限。 |
-| 改进个人技能复用 | [技能库](../../apps/platform/web/skills.js)、[个人包管理](../../plugins/office-ui/packages.js)、[校验规则](../../skills/package.mjs) | 只在技能库内保留「创建技能」按钮，允许 Agent 从普通对话自主创建。导入和预览不运行脚本。 |
-| 接入模型和核对用量 | [模型中继](../../apps/scheduler/src/model-relay.mjs)、[Token 统计](../../apps/scheduler/src/usage.mjs)、[断流诊断](../../apps/scheduler/src/relay-diagnostics.mjs)、[管理接口](../../apps/admin/src/server.mjs) | 核对授权范围、请求去向和 Token 归属，供应商长期密钥留在服务端。 |
-| 分发企业数据和工具 | [用户组与授权](../../apps/admin/src/groups.mjs)、[MCP 目录](../../mcp/gateway/catalog.mjs)、[个人桥接](../../plugins/office-ui/data.js) | 在发现和实际调用时分别核对身份、资源版本及有效授权，复测撤权和多来源授权。 |
+| 改进个人技能复用 | [技能库](../../apps/platform/web/skills.js)、[个人包管理](../../plugins/skills/packages.js)、[校验规则](../../skills/package.mjs) | 只在技能库内保留「创建技能」按钮，允许 Agent 从普通对话自主创建。导入和预览不运行脚本。 |
+| 接入模型和核对用量 | [模型插件](../../plugins/models/index.js)、[模型中继](../../apps/scheduler/src/model-relay.mjs)、[Token 统计](../../apps/scheduler/src/usage.mjs)、[断流诊断](../../apps/scheduler/src/relay-diagnostics.mjs)、[管理接口](../../apps/admin/src/server.mjs) | 核对授权范围、请求去向和 Token 归属，供应商长期密钥留在服务端。 |
+| 分发企业数据和工具 | [用户组与授权](../../apps/admin/src/groups.mjs)、[MCP 目录](../../mcp/gateway/catalog.mjs)、[目录发现](../../plugins/skills/discovery.js)、[企业工具插件](../../plugins/enterprise-tools/data.js) | 在发现和实际调用时分别核对身份、资源版本及有效授权，复测撤权和多来源授权。 |
 | 修改工作区生命周期 | [宿主调度器](../../apps/scheduler/src/worker.mjs)、[容器模板](../../apps/scheduler/src/docker.mjs) | 操作 Docker 的能力留在宿主。工作区启动可排队，员工脚本由所在实例直接执行。 |
-| 修改交付与下载 | [交付检查](../../plugins/office-ui/delivery.js)、[归档与状态上报](../../plugins/office-ui/runtime.js)、[文件服务](../../apps/platform/src/files.mjs) | 检查整批快照、跨账号隔离和历史版本，下载后重开核对文件。 |
+| 修改交付与下载 | [交付检查](../../plugins/delivery/delivery.js)、[归档与状态上报](../../plugins/delivery/runtime.js)、[文件服务](../../apps/platform/src/files.mjs) | 检查整批快照、跨账号隔离和历史版本，下载后重开核对文件。 |
 
 企业身份、生产系统接入和写操作见[目标架构](architecture.md#目标架构)。优先扩展现有模块，目录树只列出当前仓库中的代码。
 
@@ -193,7 +202,7 @@ npm run doctor
 npm start
 ```
 
-此模式以 `--patch` 追加公司品牌插件，不向原有 bundle 列表写入新项，不重建账号。启动入口通过 DSH 的 `runProfile` 将安装源指向工作区的 `dsh/package.json`，确保项目外的数据目录也能加载办公插件。
+此模式以 `--patch` 追加[工作区插件清单](../../plugins/office-ui/cordis.patch.yml)，不向原有 bundle 列表写入新项，不重建账号。启动入口通过 DSH 的 `runProfile` 将安装源指向工作区的 `dsh/package.json`，确保项目外的数据目录也能加载办公插件。
 
 兼容模式首次启动会在同一个数据目录的 `profiles/workthink-web/` 中创建轻量的运行清单。这样原 `profiles/web/node_modules/` 中的同名插件不会优先于发布版加载。原版插件留在原处，个人设置仍指向原来的 `profiles/web/cordis.patch.yml`，账号和会话沿用原数据目录。设置编辑器读取和写入同一份个人设置，同时保留主目录偏好层。不要在 `workthink-web` 中安装其他插件。
 
@@ -202,7 +211,7 @@ npm start
 ## 品牌与兼容补丁
 
 - 通过 `ui-sidebar-browser` 启用 DSH 内置的网页标签。员工配置将 `ui-chat.linkOpening` 设为 `sidebar`。网页在客户端内嵌框架中打开，沿用上游默认沙箱。切回标签时可能重新加载网页，页内表单和滚动位置可能丢失。需登录或限制嵌入的页面可转到系统浏览器访问。
-- `plugins/office-ui/cordis.patch.yml` 关闭原品牌插件，使用官方 `sidebar.brand.mark`、`sidebar.brand.name` 和 `conversation.hero.brand.mark` 插槽；`plugins/office-ui/client.js` 在不依赖上游 CSS Module 哈希类名的前提下，通过语义标注器与 `workthink-shell.css` 注入极窄左侧图标导航轨、浮岛分栏、悬浮磨砂玻璃底栏和纯灰阶层级；`conversation.input.dock` 仅挂载隐藏的 `ComposerBridge` 以供 3090 技能库向当前对话插入技能命令，不再在空白页渲染办公示例按钮。
+- `plugins/office-ui/cordis.patch.yml` 关闭原品牌插件。[工作台插件](../../plugins/workbench/client.js)使用官方 `sidebar.brand.mark`、`sidebar.brand.name` 和 `conversation.hero.brand.mark` 插槽。语义标注器与 `workthink-shell.css` 提供极窄左侧图标导航轨、浮岛分栏、悬浮磨砂玻璃底栏和纯灰阶层级，不依赖上游 CSS Module 哈希类名。`conversation.input.dock` 仅挂载隐藏的 `ComposerBridge` 以供 3090 技能库向当前对话插入技能命令，不在空白页渲染办公示例按钮。
 - 网页标题、登录模板、首次使用提示和 PWA 资源有部分内容由上游构建时写入。`dsh/scripts/branding.mjs` 只处理当前安装目录中已核对的文件。保留原有登录表单、接口和模型提供商名称。
 - `dsh/patches/dsh-better-sidebar-0.34.1-docx.patch` 让同一会话的文件树和交付卡以相同地址打开 Office 文档。3090 的 Linux x64 托管容器优先用 `workthink:office` 编辑 DOCX、XLSX 和 PPTX，Word 保留 SuperDoc 回退。旧共享版默认使用 SuperDoc，可在支持的主机上[启用原生编辑](office-editor.md)。保存会写回当前文件，正式文件须独立备份。
 - 如需只读预览，在 Better Sidebar 的 `viewersEnabled` 中将 `workthink:office` 和 `superdoc:docx` 均设为 `false`。这只改变界面，写权限仍由服务端策略决定。保留 SuperDoc 插件以满足组件检查。
@@ -214,8 +223,8 @@ npm start
 [模型能力分支](https://github.com/LaneYue/enterprise-agent-platform/issues/27) 以 DSH `0.3.0-rc.1`、pi-ai `1.10.0` 和 dsh-login `0.3.26` 为验证基线。[配置说明和验证命令](phase-4.md#选择模型能力与生成参数)适用于配套个人镜像与调度器。共享版沿用原有权限和服务入口。
 
 - [模型兼容补丁](../../dsh/patches/managed-models.mjs)在托管环境中为注册的模型补充独立的默认推理等级和选填的生成参数。使用 DSH 请求级温度与 pi-ai 提供的采样、载荷扩展点。只传递对应协议支持的数值字段，保留内部任务和显式调用参数。旧的个人供应商配置不会作为可用的托管路由。
-- 每个 Agent 预设都有独立的 `compaction-basic` 实例。补丁让实例读取[工作区当前模型目录](../../plugins/office-ui/models.js)生成的原生 `modelPolicies`。从上下文窗口扣除模型最大输出后，预留量取原生预留、剩余空间的一半和窗口四分之一中的最小值，向下取整。摘要上限仍受实际摘要模型和原生上限约束。压缩时机、内容和模型切换仍由 DSH 处理。
-- [个人镜像](../../infra/docker/personal.Dockerfile)把可选权限预设和初始显示偏好放在用户配置之下，登录策略保留在启动覆盖层。[登录适配](../../dsh/patches/personal-settings.mjs)复用工作区所有者和在线会话检查，只开放指定设置字段和本人会话。启动时保留有效的聊天偏好，缺失或无效的选项使用默认值。网页链接沿用平台指定的侧边栏打开方式。管理端继续独占供应商设置。托管工作区的原生插件面板用于「应用」，原有三张运行设置表单通过 `plugins.item` 挂到「设置 → 运行设置」。
+- 每个 Agent 预设都有独立的 `compaction-basic` 实例。补丁让实例读取[工作区当前模型目录](../../plugins/models/models.js)生成的原生 `modelPolicies`。从上下文窗口扣除模型最大输出后，预留量取原生预留、剩余空间的一半和窗口四分之一中的最小值，向下取整。摘要上限仍受实际摘要模型和原生上限约束。压缩时机、内容和模型切换仍由 DSH 处理。
+- [个人镜像](../../infra/docker/personal.Dockerfile)构建时将可选权限预设和初始显示偏好写入独立的 [presets.yml](../../plugins/office-ui/presets.yml)。源码中的这一层为空，镜像内的预设在用户配置之下生效，登录策略保留在启动覆盖层。[登录适配](../../dsh/patches/personal-settings.mjs)复用工作区所有者和在线会话检查，只开放指定设置字段和本人会话。启动时保留有效的聊天偏好，缺失或无效的选项使用默认值。网页链接沿用平台指定的侧边栏打开方式。管理端继续独占供应商设置。托管工作区的原生插件面板用于「应用」，原有三张运行设置表单通过 `plugins.item` 挂到「设置 → 运行设置」。
 - [Issue #30](https://github.com/LaneYue/enterprise-agent-platform/issues/30) 的设置校验只作用于托管个人工作区。权限预设须在个人镜像的四个选项内，工作模式须对应已启用的 DSH 预设。Shell 超时为 1 至 600,000 毫秒，输出上限为 1 至 67,108,864 字节，均为整数。任一值无效时整批拒绝。
 - 托管工作区启动时如需修复旧版设置，先在原文件旁备份为 `cordis.patch.yml.<随机标识>.before-settings`，再原子替换。未知权限回退到只读，非法 Shell 值按字段恢复为 60,000 毫秒或 64,000 字节。未知工作模式回退到标准模式。若标准模式缺失或已禁用，保留该字段，避免每次启动都为它生成备份。仅检查配置时不写入。若需回退，先停用该工作区并核对备份，修正无效值后再恢复，保留其他设置。
 

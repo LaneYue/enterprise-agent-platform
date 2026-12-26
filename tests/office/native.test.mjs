@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import sharp from 'sharp'
 import { discoverRuntime } from '@deepseek-ai/libreoffice-kit'
 import { openDocument } from '@deepseek-ai/libreoffice-kit/editor'
-import { EditorService } from '../../plugins/office-ui/editor/service.js'
+import { EditorService } from '../../plugins/office-editor/service.js'
 import { word, revisionWord, workbook, gridWorkbook, slides, xml } from './fixtures.mjs'
 
 const runtime = await discoverRuntime()

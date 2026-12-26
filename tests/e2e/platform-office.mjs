@@ -8,6 +8,7 @@ import { checkPagedTable } from './office.mjs'
 import { docker } from '../../apps/scheduler/src/deployment.mjs'
 import { onlyRuntime } from '../../apps/scheduler/src/idle.mjs'
 import { until } from './platform-lab.mjs'
+import { rpc } from './mcp-fixture.mjs'
 
 const doc = 'pilot-a-sales.docx'
 const sheet = 'pilot-a-totals.xlsx'
@@ -270,11 +271,12 @@ async function checkGrid(page,id,openFile,screenshot) {
   console.log('XLSX rendered fill, headers, cursor, click and saved cell agree after zoom and scroll')
 }
 
-async function editWorkbook(page,id,openFile,screenshot) {
+async function editWorkbook(page,id,openFile,screenshot,fromCard=false) {
   const editor=page.locator('.wo-editor[data-format="xlsx"]:visible')
   const address=editor.getByLabel('定位单元格')
   const cell=editor.getByLabel('单元格内容')
   const formula='=SUM(B2:B3)'
+  const amount=fromCard?'438':'338'
   async function select(target,expected) {
     await address.fill(target)
     await address.press('Enter')
@@ -284,46 +286,51 @@ async function editWorkbook(page,id,openFile,screenshot) {
   }
   await openFile(sheet)
   await editor.locator('.wo-paper[data-rendered="true"]').waitFor()
-  await select('B2','210')
-  await cell.fill('338')
+  await select('B2',fromCard?'338':'210')
+  await cell.fill(amount)
   await cell.press('Enter')
-  await select('B4','0')
-  await cell.fill(formula)
-  await cell.press('Enter')
+  await select('B4',fromCard?formula:'0')
+  if (!fromCard) {
+    await cell.fill(formula)
+    await cell.press('Enter')
+  }
   await editor.getByRole('button',{name:'保存',exact:true}).click()
   await editor.getByText('已保存',{exact:true}).waitFor()
   const body=xml(await savedDoc(id,sheet),'xl/worksheets/sheet1.xml')
-  assert.match(body,/<c r="B2"[^>]*><v>338<\/v><\/c>/)
-  assert.match(body,/<c r="B4"[^>]*><f[^>]*>SUM\(B2:B3\)<\/f><v>520<\/v><\/c>/)
+  assert.equal(body.match(/<c r="B2"[^>]*><v>(\d+)<\/v><\/c>/)?.[1],amount)
+  assert.equal(body.match(/<c r="B4"[^>]*><f[^>]*>SUM\(B2:B3\)<\/f><v>(\d+)<\/v><\/c>/)?.[1],fromCard?'620':'520')
   await closeOffice(page,id,sheet)
   await openFile(sheet)
   await editor.locator('.wo-paper[data-rendered="true"]').waitFor()
-  await select('B2','338')
+  await select('B2',amount)
   await select('B4',formula)
-  await screenshot(page,'excel-reopened')
+  await screenshot(page,fromCard?'excel-card-reopened':'excel-reopened')
   await closeOffice(page,id,sheet)
   console.log('XLSX cell, formula, cached total, headers and reopen passed')
 }
 
-async function editSlides(page,id,openFile,screenshot) {
+async function selectedLine(page) {
+  await page.keyboard.press('Home')
+  const selected=page.waitForResponse(r=>r.url().endsWith('/office/edit') &&
+    r.request().postDataJSON().event?.key==='End' && r.request().postDataJSON().event.shift)
+  await page.keyboard.press('Shift+End')
+  const {id,sessionId}=(await selected).request().postDataJSON()
+  return page.evaluate(async data=>{
+    const r=await fetch('/workthink/office/edit',{method:'POST',body:JSON.stringify(data),
+      headers:{'Content-Type':'application/json','X-Workthink-Office':'1'}})
+    if (!r.ok) throw Error('Cannot read selected line: '+r.status)
+    return (await r.json()).text.trim()
+  },{id,sessionId,action:'selection'})
+}
+
+async function editSlides(page,id,openFile,screenshot,fromCard=false) {
   const editor=page.locator('.wo-editor[data-format="pptx"]:visible')
   const picker=editor.getByLabel('幻灯片',{exact:true})
   const paper=editor.locator('.wo-paper[data-rendered="true"]')
   async function selectTitle() {
     const box=await paper.boundingBox()
     await paper.dblclick({position:{x:box.width*.112,y:box.height*.18}})
-    await page.keyboard.press('Home')
-    const selected=page.waitForResponse(r=>r.url().endsWith('/office/edit') &&
-      r.request().postDataJSON().event?.key==='End')
-    await page.keyboard.press('Shift+End')
-    const response=await selected
-    const {id,sessionId}=response.request().postDataJSON()
-    return page.evaluate(async data=>{
-      const r=await fetch('/workthink/office/edit',{method:'POST',body:JSON.stringify(data),
-        headers:{'Content-Type':'application/json','X-Workthink-Office':'1'}})
-      if (!r.ok) throw Error('Cannot read slide title: '+r.status)
-      return (await r.json()).text.trim()
-    },{id,sessionId,action:'selection'})
+    return selectedLine(page)
   }
   const switchTo=part=>switchPart(page,paper,picker,part)
   const original=await savedDoc(id,deck)
@@ -332,8 +339,10 @@ async function editSlides(page,id,openFile,screenshot) {
   assert.equal(await picker.inputValue(),'0')
   assert.equal(await picker.locator('option').count(),2)
   assert.equal((await switchTo(1)).dirty,false)
-  assert.equal(await selectTitle(),'下月工作安排')
-  await page.keyboard.insertText('下月重点项目')
+  const before=fromCard?'下月重点项目':'下月工作安排'
+  const after=fromCard?'季度复核计划':'下月重点项目'
+  assert.equal(await selectTitle(),before)
+  await page.keyboard.insertText(after)
   const save=editor.getByRole('button',{name:'保存',exact:true})
   await save.waitFor()
   assert((await switchTo(0)).dirty)
@@ -344,16 +353,104 @@ async function editSlides(page,id,openFile,screenshot) {
   const bytes=await savedDoc(id,deck)
   assert.match(xml(bytes,'ppt/slides/slide1.xml'),/月度经营简报/)
   const second=xml(bytes,'ppt/slides/slide2.xml')
-  assert.match(second,/下月重点项目/)
-  assert.doesNotMatch(second,/下月工作安排/)
+  assert(second.includes(after) && !second.includes(before))
   await closeOffice(page,id,deck)
   await openFile(deck)
   await paper.waitFor()
   assert.equal((await switchTo(1)).dirty,false)
-  await screenshot(page,'pptx-reopened')
-  assert.equal(await selectTitle(),'下月重点项目')
+  await screenshot(page,fromCard?'pptx-card-reopened':'pptx-reopened')
+  assert.equal(await selectTitle(),after)
   await closeOffice(page,id,deck)
   console.log('PPTX slide switching, unsaved text, save and reopen passed')
+}
+
+export async function checkOfficeCards(page,id,screenshot) {
+  if (!native) return
+  const button=name=>page.getByRole('button',{name,exact:true})
+  const draft=page.locator('[data-composer-input]:visible')
+  await draft.click()
+  await page.keyboard.insertText('交付三份办公文件')
+  await button('发送消息').click()
+  await page.getByText('已交付三份办公文件。',{exact:true}).first().waitFor({timeout:35000})
+  const title='海棠验收月报'
+  const {sessionId}=(await rpc(page,'session/list',{_request:{}})).items.find(s=>!s.blank)
+  await rpc(page,'session/rename',{request:{sessionId,title}})
+  async function openCard(name) {
+    const card=page.locator('[data-presented-file]').filter({hasText:name})
+    await card.getByRole('button',{name:/^在侧边栏预览 /}).first().click()
+    await page.locator('.wo-editor:visible .wo-paper[data-rendered="true"]').waitFor()
+    assert.equal(await page.getByRole('tab').filter({hasText:name}).count(),1)
+  }
+  await editWorkbook(page,id,openCard,screenshot,true)
+  await editSlides(page,id,openCard,screenshot,true)
+  await openCard(doc)
+  const input=page.getByRole('textbox',{name:'文档输入'})
+  const original=await savedDoc(id)
+  assert.match(xml(original),/PILOT-A-EDIT/)
+  await input.press('Control+End')
+  await input.press('Enter')
+  await page.keyboard.insertText('CARD-EDIT')
+  await button('保存').waitFor()
+  await draft.drop({files:{name:'keep.csv',mimeType:'text/csv',buffer:Buffer.from('数量\n42\n')}})
+  const attachment=page.locator('div[title="keep.csv"]').getByText(/^CSV /)
+  await attachment.waitFor()
+  const viewport=page.viewportSize()
+  const sidebar=page.locator('[data-sidebar-opener]:visible')
+  const showSidebar=async()=>{if(await sidebar.isVisible()) await sidebar.click()}
+  const library=page.getByRole('dialog',{name:'技能库'})
+  const checkDraft=async text=>{
+    await draft.waitFor()
+    assert.equal((await draft.innerText()).trim(),text)
+    await attachment.waitFor()
+    assert.deepEqual(await savedDoc(id),original)
+  }
+  for (const [width,scheme] of [[1440,'light'],[390,'light'],[1440,'dark'],[390,'dark']]) {
+    await page.setViewportSize({width,height:viewport.height})
+    await page.emulateMedia({colorScheme:scheme})
+    if (width===390 && await button('收起右侧边栏').isVisible()) await button('收起右侧边栏').click()
+    await draft.click()
+    await page.keyboard.insertText('保留工作草稿')
+    await showSidebar()
+    await button('搜索会话').click()
+    await page.getByPlaceholder('搜索会话名称').fill('海棠验收')
+    await page.getByLabel('搜索结果').first().getByText(title).first().click()
+    await checkDraft('保留工作草稿')
+    await showSidebar()
+    await button('技能库').click()
+    await library.getByRole('button',{name:'使用 清洗表格',exact:true}).click()
+    await library.waitFor({state:'hidden'})
+    if (width===390) {
+      if (await button('收起侧边栏').isVisible()) await button('收起侧边栏').click()
+      await page.waitForFunction(()=>getComputedStyle(document.querySelector('[data-sidebar-mask]')).opacity==='0')
+    }
+    await checkDraft('/wt-clean 保留工作草稿')
+    await screenshot(page,'draft-'+width+'-'+scheme)
+    await showSidebar()
+    await button('应用').click()
+    await button('添加 MCP 服务器').waitFor()
+    await showSidebar()
+    await page.getByText(title,{exact:true}).first().click()
+    await checkDraft('/wt-clean 保留工作草稿')
+    await until(async()=>{
+      await draft.click()
+      await draft.press('Escape')
+      await draft.press('Control+a')
+      await draft.press('Backspace')
+      return !(await draft.innerText()).trim()
+    },'Failed to clear skill command',5000)
+  }
+  await page.setViewportSize(viewport)
+  await page.emulateMedia({colorScheme:'light'})
+  if (await button('打开右侧边栏').isVisible()) await button('打开右侧边栏').click()
+  await button('保存').click()
+  await page.locator('.wo-editor:visible').getByText('已保存',{exact:true}).waitFor()
+  assert.match(xml(await savedDoc(id)),/CARD-EDIT/)
+  await closeOffice(page,id,doc)
+  await openCard(doc)
+  await input.press('Control+End')
+  assert.equal(await selectedLine(page),'CARD-EDIT')
+  await closeOffice(page,id,doc)
+  console.log('All three delivery cards, session search, skill draft, attachment and unsaved Word edits passed in wide/narrow light/dark layouts')
 }
 
 export async function exerciseOffice(a, b, id, other, screenshot) {
@@ -393,6 +490,37 @@ export async function exerciseOffice(a, b, id, other, screenshot) {
       await closeOffice(page,id,table)
       await editWorkbook(page,id,openFile,screenshot)
       await editSlides(page,id,openFile,screenshot)
+    } else {
+      assert.equal(await page.locator('link[data-workthink-office]').count(),0)
+      // Exercise a script-produced workbook with an explicit default row height.
+      const report='pilot-a-preview.xlsx'
+      await run(id,'python','-c',`from openpyxl import load_workbook
+book=load_workbook('${workspace+sheet}')
+book.active.sheet_format.defaultRowHeight=15
+book.active['B4']=book.active['B2'].value+book.active['B3'].value
+book.save('${workspace+report}')`)
+      for(const name of [report,deck]) {
+        const original=await savedDoc(id,name)
+        await openFile(name)
+        const preview=page.locator('[data-document-preview="@deepseek-ai/dsh-client-ui-sidebar-documentpreview/office"]:visible')
+        if(name===report) {
+          await preview.getByText('月度业绩',{exact:true}).first().waitFor()
+          // The read-only grid announces the selected cell via a screen-reader alert.
+          const canvas=preview.locator('[data-excel-preview] canvas').first()
+          await canvas.waitFor()
+          const box=await canvas.boundingBox()
+          await page.mouse.click(box.x+244,box.y+92) // B4 on the overlay above the canvas
+          await preview.getByRole('alert').filter({hasText:/\b392\b/}).first().waitFor({state:'attached'})
+        } else {
+          await preview.locator('[data-pdf-page="1"] canvas[role="img"]').waitFor({timeout:75000})
+          await preview.getByText('月度经营简报',{exact:true}).first().waitFor()
+        }
+        assert.equal(await preview.locator('[data-textpreview-failed]').count(),0)
+        await screenshot(page,name.split('.').at(-1)+'-preview')
+        await page.getByRole('tab').filter({hasText:name}).locator('[data-dockkit-tab-close]').click()
+        assert.deepEqual(await savedDoc(id,name),original)
+      }
+      console.log('Without the native plugin, XLSX and PPTX previews preserved the original bytes')
     }
     const superdoc=page.getByRole('textbox',{name:/SuperDoc body/})
     const editor=native ? page.locator('.wo-paper[data-rendered="true"]:visible') : superdoc
@@ -455,6 +583,7 @@ export async function exerciseOffice(a, b, id, other, screenshot) {
       await until(async()=>xml(await savedDoc(id)).includes('FALLBACK'),'SuperDoc fallback did not save',12000)
       assert(await checkSaved(id))
       await screenshot(page,'word-fallback')
+      await page.getByRole('tab').filter({hasText:doc}).locator('[data-dockkit-tab-close]').click()
     }
     await page.getByRole('button',{name:'收起右侧边栏',exact:true}).click()
     console.log('Sidebar browser and',native?'LibreOffice Kit':'SuperDoc','edits reached the correct employee volume')

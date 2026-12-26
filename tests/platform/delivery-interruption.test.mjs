@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { UsageTap } from '../../apps/scheduler/src/usage.mjs'
 import { test } from 'node:test'
 import { checkedReply } from '../../apps/scheduler/src/model-response.mjs'
-import { explainModelError } from '../../plugins/office-ui/index.js'
+import { explainModelError } from '../../plugins/models/index.js'
 
 async function collect(text,streaming=true,protocol) {
   const bytes=Buffer.from(text)

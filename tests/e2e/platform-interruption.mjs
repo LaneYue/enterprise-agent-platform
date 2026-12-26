@@ -64,7 +64,13 @@ await withLab(async({cfg,pool,row})=>{
 
   const {id}=await backup(cfg)
   await verifyBackup(cfg,id)
-  await writeFile(join(cfg.state,'backups',id,'upgrade.json'),JSON.stringify(plan),{flag:'wx',mode:0o600})
+  const record=join(cfg.state,'backups',id,'upgrade.json')
+  // Legacy plans could silently omit a registered home. Do not even start
+  // the database or touch container names for an incomplete rollback.
+  await writeFile(record,JSON.stringify({...plan,workspaces:plan.workspaces.slice(0,1)}),{flag:'wx',mode:0o600})
+  await assert.rejects(rollback(cfg,id),/清单与备份个人卷不一致/)
+  assert.equal(await compose(cfg,['ps','-q','db']),'')
+  await writeFile(record,JSON.stringify(plan))
   for(const count of [1,2]) {
     for(const entry of plan.workspaces.slice(0,count)) {
       const spec=resources(cfg.project,entry,cfg.relayBridge)
@@ -85,7 +91,32 @@ await withLab(async({cfg,pool,row})=>{
         assert.equal(restored.state,'ready')
         assert((await inspect('container',entry.previous)).State.Running)
       }
-      if(count===1) await stopStack(cfg,db)
+      if(count===1) {
+        await stopStack(cfg,db)
+        // A replacement can fail its first start without ever publishing an address.
+        await db.query("UPDATE workspaces SET state='failed',failure='start_failed' WHERE id=$1",[first.id])
+      } else {
+        const allReady=async()=>!(await db.query(`SELECT 1 FROM workspaces WHERE volume_registered AND
+          (state<>'ready' OR runtime_busy OR pulse_at IS NULL OR pulse_at<now()-interval '8 seconds')`)).rowCount
+        await until(allReady,'Original workspaces did not settle')
+        const {rows:[transfer]}=await db.query(`INSERT INTO transfers(workspace_id,generation)
+          SELECT id,generation FROM workspaces WHERE id=$1 RETURNING id`,[first.id])
+        await assert.rejects(rollback(cfg,id),/文件传输/)
+        await db.query('DELETE FROM transfers WHERE id=$1',[transfer.id])
+        // A new employee is not in this backup. A rollback must not stop
+        // their work or leave a newer personal container under the old gateway.
+        await db.query('UPDATE runtime_policy SET max_running=3')
+        const later=await session(db,await activate(db,await invite(db,'later'),token()))
+        await ensure(db,later)
+        const active=await until(async()=>{
+          const {rows:[entry]}=await db.query("SELECT * FROM workspaces WHERE owner_id=(SELECT id FROM employees WHERE login='later')")
+          return entry.state==='ready' && entry
+        },'Later workspace did not start',100000)
+        await assert.rejects(rollback(cfg,id),/未纳入切换清单/)
+        assert((await inspect('container',active.container_id)).State.Running)
+        assert((await db.query('SELECT requested FROM scheduler_state')).rows[0].requested)
+        console.log('Failed launch recovered. File transfers and a later registration both vetoed rollback before shutdown.')
+      }
     } finally {await db.end()}
     if(count===1) await compose(cfg,['stop'])
   }

@@ -3,9 +3,10 @@ import { Client,StreamableHTTPClientTransport } from '@modelcontextprotocol/clie
 import { createMcpToolDefinition } from '@deepseek-ai/dsh-mcp-client'
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { mkdtemp,readFile,rename,rm } from 'node:fs/promises'
+import { mkdtemp,rename,rm } from 'node:fs/promises'
 import { join,relative } from 'node:path'
-import { isAllowedSessionDirectory } from './delivery.js'
+import { isAllowedSessionDirectory } from '../shared/session-directory.js'
+import { intake } from '../shared/intake.js'
 
 const failure=text=>({isError:true,content:[{type:'text',text}]})
 
@@ -27,8 +28,6 @@ export async function withDataClient(config,signal,operation) {
     return await operation(client)
   } finally {await client.close()}
 }
-
-const intake=async()=>JSON.parse(await readFile('/tmp/workthink-intake.json','utf8'))
 
 export function dataDirectory(ctx,session,env=process.env) {
   // The session header keeps its initial path after a workspace switch.
@@ -65,11 +64,21 @@ async function discoverTools(signal) {
   return withDataClient(await intake(),signal,client=>client.listTools())
 }
 
-export function registerDataBridge(ctx,signal,discover=discoverTools) {
+export function registerDataBridge(ctx,discover=discoverTools) {
+  const abort=new AbortController()
+  const {signal}=abort
   const registered=new Map()
   const remove=name=>{registered.get(name)?.();registered.delete(name)}
-  signal.addEventListener('abort',()=>{for(const key of registered.keys())remove(key)},{once:true})
-  return async keys=>{
+  const clear=()=>{for(const key of registered.keys())remove(key)}
+  ctx.effect(()=>()=>{
+    abort.abort()
+    clear()
+  })
+  ctx.on('workthink/catalog',async({data=[]})=>{
+    // Failed discovery withdraws tools without blocking skill discovery.
+    try {await sync(data)} catch {clear()}
+  })
+  async function sync(keys) {
     for(const key of registered.keys()) if(!keys.includes(key)) remove(key)
     if(!keys.some(key=>!registered.has(key))) return
     const {tools}=await discover(signal)

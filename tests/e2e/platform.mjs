@@ -8,7 +8,7 @@ import { invite, inviteFile, stopStack, up, workerLive } from '../../apps/schedu
 import { compose, database, docker } from '../../apps/scheduler/src/deployment.mjs'
 import { inspect, resources, verifyContainer } from '../../apps/scheduler/src/docker.mjs'
 import { until, withLab } from './platform-lab.mjs'
-import { prepareOffice, exerciseOffice, checkSaved, checkTools } from './platform-office.mjs'
+import { prepareOffice, exerciseOffice, checkOfficeCards, checkSaved, checkTools } from './platform-office.mjs'
 import { code, checkBoundaries, disableActive, observeDisconnect, post, spaceCookie } from './platform-access.mjs'
 
 const output = 'output/playwright/platform/'
@@ -215,6 +215,8 @@ async function scenario({cfg,pool,row}) {
       assert(latest.includes('合计已复核') && !earlier.includes('合计已复核'))
       assert.equal(await a.page.evaluate(async url=>(await fetch(url)).text(),firstCard),earlier)
       console.log('Timed-out tool retried without approval. Both published versions are independently downloadable')
+      await checkOfficeCards(a.page,a2.container_id,screenshot)
+      assert.deepEqual([...a.traffic.failures],[])
     } catch(error) {
       console.log('Workbench HTTP failures', [...a.traffic.failures])
       await screenshot(a.page,'office-error')

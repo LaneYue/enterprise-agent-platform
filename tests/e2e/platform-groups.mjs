@@ -31,7 +31,7 @@ const serviceAlias=remoteName('east','sales',1)
 // directly by name. A browser hiding the entry does not prove revocation.
 async function probe(owner,enabled) {
   const input=`import {readFile} from 'node:fs/promises'
-    import {withDataClient} from '/opt/workthink/plugins/office-ui/data.js'
+    import {withDataClient} from '/opt/workthink/plugins/enterprise-tools/data.js'
     const info=JSON.parse(await readFile('/tmp/workthink-intake.json','utf8'))
     await withDataClient(info,undefined,async client=>{
       const tools=(await client.listTools()).tools.map(t=>t.name).sort()
