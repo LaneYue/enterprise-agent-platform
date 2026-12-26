@@ -3,15 +3,14 @@ import { join } from 'node:path'
 import { writeFile,readFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import { archive } from '../../apps/platform/src/files.mjs'
-import { internalUsername } from '../../apps/platform/src/internal-login.mjs'
 import { digest,token,transaction } from '../../apps/platform/src/shared.mjs'
 import { compose,database,docker,gatewayImage,managedImage } from '../../apps/scheduler/src/deployment.mjs'
-import { createPersonal,inspect,resources,RuntimeHost,verifyContainer } from '../../apps/scheduler/src/docker.mjs'
+import { inspect,resources,RuntimeHost,verifyContainer } from '../../apps/scheduler/src/docker.mjs'
 import { stopStack } from '../../apps/scheduler/src/cli.mjs'
 import { reachable,repairColdGateway } from '../../apps/scheduler/src/maintenance.mjs'
 import { configureModel,restartConfiguredWorkspace } from '../../apps/scheduler/src/model-access.mjs'
 import { replacePersonalModels } from '../../apps/scheduler/src/personal-models.mjs'
-import { grantFile,relayLive,relayPort } from '../../apps/scheduler/src/model-relay.mjs'
+import { grantFile,relayLive } from '../../apps/scheduler/src/model-relay.mjs'
 import { upgrade,rollback,preflightUpgrade } from '../../apps/scheduler/src/upgrade.mjs'
 import { employee } from './employee.mjs'
 import { rpc } from './mcp-fixture.mjs'
@@ -26,9 +25,13 @@ async function images(personal,gateway) {
   assert(a&&b,'Build both local WorkThink images before the upgrade test')
   return {personal:a.Id,gateway:b.Id}
 }
-const next=await images(managedImage,gatewayImage)
-const old=from?await images('workthink-managed:'+from,'workthink-control:'+from):next
-if(from)assert.notEqual(old.personal,next.personal,'Expected a distinct baseline workspace image')
+// Exercise an actual candidate without replacing the shared release tag.
+const candidate=process.argv[2]
+if(candidate)assert.match(candidate,/^workthink-managed:rollback-[a-z-]+-[a-f0-9-]{36}$/)
+const release=await images(managedImage,gatewayImage)
+const next=candidate?await images(candidate,gatewayImage):release
+const old=from?await images('workthink-managed:'+from,'workthink-control:'+from):release
+if(from||candidate)assert.notEqual(old.personal,next.personal,'Expected a distinct baseline workspace image')
 
 // As in platform-legacy-models, provision only this random lab's initial
 // container by image ID. All subsequent starts use the real scheduler.
@@ -40,16 +43,8 @@ async function provision(lab,user) {
   const host=new RuntimeHost(cfg,pool)
   await host.initialize()
   await host.volume(initial,spec,()=>pool.query('UPDATE workspaces SET volume_registered=true WHERE id=$1',[initial.id]))
-  await host.network(spec)
-  const port=await relayPort(cfg)
-  assert(port)
-  await createPersonal(spec,async()=>old.personal,args=>docker([
-    ...args.slice(0,-1),'-e','WORKTHINK_RELAY_PORT='+port,
-    '-e','WORKTHINK_CONNECTOR_OWNER='+internalUsername({...initial,login:user.name}),
-    '-e','WORKTHINK_OAUTH_ORIGIN=http://w-'+initial.id+'.localhost:'+cfg.port,args.at(-1),
-  ]),cfg.relayBridge)
-  const original=await inspect('container',spec.name)
-  verifyContainer(original,spec)
+  const net=await host.network(spec)
+  const original=await host.createStopped({...initial,login:user.name},spec,net,()=>old.personal)
   await pool.query('UPDATE workspaces SET container_id=$2 WHERE id=$1',[initial.id,original.Id])
   await user.wake()
 }
@@ -125,9 +120,9 @@ await withLab(async lab=>{
     }
     await inspectOnline(old,'pre')
     await until(async()=>!(await stateOf()).runtime_busy,'Expected the initial workspace to become idle')
-    assert.deepEqual((await preflightUpgrade(cfg)).workspaces.map(w=>w.wasReady),[true])
+    assert.deepEqual((await preflightUpgrade(cfg,next)).workspaces.map(w=>w.wasReady),[true])
     await db.end()
-    const id=await upgrade(cfg)
+    const id=await upgrade(cfg,next)
     db=await database(cfg)
     const replacement=await inspectOnline(next,'post')
     assert.notEqual(replacement.container_id,current.container_id)
@@ -159,6 +154,8 @@ await withLab(async lab=>{
       const {rows:[sample]}=await db.query(`INSERT INTO model_usage(owner_id,workspace_id,generation,model,outcome)
         VALUES($1,$2,$3,'synthetic','pending') RETURNING id`,[previous.owner_id,previous.id,previous.generation])
       await assert.rejects(restartConfiguredWorkspace(cfg,db,previous),{status:409})
+      await assert.rejects(preflightUpgrade(cfg),/模型请求尚未结束/)
+      await assert.rejects(rollback(cfg,id),/模型请求尚未结束/)
       const stillRunning=await inspect('container',previous.container_id)
       assert(stillRunning.State.Running)
       assert.equal(stillRunning.State.StartedAt,previous.started_at)
@@ -170,15 +167,62 @@ await withLab(async lab=>{
       await until(async()=>!(await stateOf()).runtime_busy,'Rolled-back workspace did not settle')
       await db.query("UPDATE workspaces SET last_active_at=now()-interval '36 hours' WHERE id=$1",[previous.id])
       await until(async()=>{const w=await stateOf();return w.state==='stopped'&&!w.sleep_until},'Expected idle sleep',60000)
-      assert.deepEqual((await preflightUpgrade(cfg)).workspaces.map(w=>w.wasReady),[false])
+      assert.deepEqual((await preflightUpgrade(cfg,next)).workspaces.map(w=>w.wasReady),[false])
       await db.end()
-      await upgrade(cfg)
+      await upgrade(cfg,next)
+      db=await database(cfg)
+      const spec=resources(cfg.project,previous,cfg.relayBridge)
+      async function sleeping(expected) {
+        const state=await stateOf()
+        assert.equal(state.state,'stopped')
+        assert.equal(state.generation,fresh.generation)
+        const container=await inspect('container',spec.name)
+        verifyContainer(container,spec)
+        assert.equal(container.Id,state.container_id)
+        assert.equal(container.Image,expected.personal)
+        assert.equal(container.State.Status,'created')
+        assert.deepEqual(Object.keys((await inspect('network',spec.network)).Containers??{}),[])
+        return container
+      }
+      const middle=await sleeping(next)
+      const name=spec.name
+      // An older release may have parked the only container without creating its replacement.
+      await docker(['rename',middle.Id,name+'-missing'])
+      try {
+        await assert.rejects(upgrade(cfg),/登记个人卷 1，可回退工作区 0/)
+        assert(await reachable(cfg))
+      } finally {await docker(['rename',middle.Id,name])}
+      const plan=await preflightUpgrade(cfg)
+      assert.equal(plan.registered,1)
+      assert.deepEqual(plan.workspaces.map(w=>w.previous),[middle.Id])
+      await db.end()
+      // Two consecutive upgrades with no intervening wake. Even a same-tag run
+      // must restore the exact middle container, not the most recent settings.
+      const mode=process.env.WORKTHINK_OFFICE_EDITOR
+      process.env.WORKTHINK_OFFICE_EDITOR=mode==='superdoc'?'native':'superdoc'
+      let second
+      try {second=await upgrade(cfg,old)}
+      finally {
+        if(mode===undefined)delete process.env.WORKTHINK_OFFICE_EDITOR
+        else process.env.WORKTHINK_OFFICE_EDITOR=mode
+      }
+      db=await database(cfg)
+      const latest=await sleeping(old)
+      assert.notEqual(latest.Id,middle.Id)
+      const editor=c=>c.Config.Env.find(s=>s.startsWith('WORKTHINK_OFFICE_EDITOR='))
+      assert.notEqual(editor(latest),editor(middle))
+      const awake=await inspectOnline(old)
+      assert.equal(awake.container_id,latest.Id)
+      assert(awake.generation>fresh.generation)
+      await until(async()=>!(await stateOf()).runtime_busy,'First login did not settle')
+      await db.end()
+      await rollback(cfg,second)
       db=await database(cfg)
       assert.equal((await stateOf()).state,'stopped')
-      const awake=await inspectOnline(next)
-      assert(awake.generation>fresh.generation)
-      assert.notEqual(awake.container_id,replacement.container_id)
-      console.log('Re-upgraded a sleeping workspace. First wake reused the same home, sessions and file history.')
+      const restored=await inspectOnline(next)
+      assert.equal(restored.container_id,middle.Id)
+      assert.equal(editor(await inspect('container',name)),editor(middle))
+      console.log('Two sleeping upgrades, first login and rollback recovered the middle image, settings, home and both downloads.')
       const gateway=await compose(cfg,['ps','-q','gateway'])
       const repair=()=>transaction(db,conn=>repairColdGateway(cfg,conn,gateway))
       assert.equal(await repair(),false)

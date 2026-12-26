@@ -142,7 +142,7 @@ export class RuntimeHost {
     }
   }
 
-  async network(spec) {
+  async network(spec, {attach=true}={}) {
     let net = await inspect('network', spec.network)
     if (!net) {
       await createWorkspaceNetwork(this.cfg.state,spec,options=>
@@ -152,7 +152,7 @@ export class RuntimeHost {
     requireLabels(net.Labels, spec)
     if (net.Driver !== 'bridge' || Object.values(net.Containers ?? {}).some(
       item => item.Name !== spec.name && item.Name !== this.cfg.project + '-gateway-1')) throw problem('network_mismatch')
-    if (!net.Containers?.[this.gateway]) {
+    if (attach && !net.Containers?.[this.gateway]) {
       // The gateway may have been recreated by Compose during an update.
       const current = await compose(this.cfg, ['ps', '-q', 'gateway'])
       if (!/^[a-f0-9]{12,64}$/.test(current)) throw problem('gateway_missing')
@@ -163,6 +163,35 @@ export class RuntimeHost {
       }
     }
     return net
+  }
+
+  // Upgrades must pin the same image and runtime settings for sleeping homes
+  // as for live ones, without a login, a gateway attachment or a task wake.
+  async createStopped(row, spec, net, resolveImage=currentImage) {
+    const port=await relayPort(this.cfg)
+    if(!port)throw problem('account_check')
+    const proxyConfig = await readWorkspaceProxy(this.cfg.state)
+    const workspaceBridge = (net.IPAM?.Config ?? []).map(item => item?.Gateway).filter(Boolean)
+    const proxy = proxyArgs(workspaceProxyEnv(proxyConfig, {
+      project: this.cfg.project,
+      relayBridge: this.cfg.relayBridge,
+      workspaceBridge,
+      lanIP: this.cfg.lanIP,
+    }))
+    const oauthOrigin = this.cfg.lanIP
+      ? this.cfg.origin + '/w-' + row.id
+      : 'http://w-' + row.id + '.localhost:' + this.cfg.port
+    const image = await createPersonal(spec,resolveImage,args=>docker([
+      ...args.slice(0,-1),'-e','WORKTHINK_RELAY_PORT='+port,
+      ...(this.cfg.project===process.env.WORKTHINK_OFFLINE_LAB && /^wt-qa[a-f0-9]{18}$/.test(this.cfg.project)
+        ? ['-e','WORKTHINK_OFFLINE_LAB=1'] : []),
+      '-e','WORKTHINK_CONNECTOR_OWNER='+internalUsername(row),
+      '-e','WORKTHINK_OAUTH_ORIGIN='+oauthOrigin,...proxy,args.at(-1)]),this.cfg.relayBridge)
+    const container = await inspect('container', spec.name)
+    verifyContainer(container, spec)
+    if (container.Image !== image) throw problem('image_changed')
+    await this.volume(row, spec)
+    return container
   }
 
   async wake(row, register) {
@@ -176,29 +205,7 @@ export class RuntimeHost {
       // image. An unregistered container must match the current build.
       if (container.Id !== row.container_id && container.Image !== await currentImage()) throw problem('image_changed')
     } else {
-      const port=await relayPort(this.cfg)
-      if(!port)throw problem('account_check')
-      const proxyConfig = await readWorkspaceProxy(this.cfg.state)
-      const workspaceBridge = (net.IPAM?.Config ?? []).map(item => item?.Gateway).filter(Boolean)
-      const proxy = proxyArgs(workspaceProxyEnv(proxyConfig, {
-        project: this.cfg.project,
-        relayBridge: this.cfg.relayBridge,
-        workspaceBridge,
-        lanIP: this.cfg.lanIP,
-      }))
-      const oauthOrigin = this.cfg.lanIP
-        ? this.cfg.origin + '/w-' + row.id
-        : 'http://w-' + row.id + '.localhost:' + this.cfg.port
-      const image = await createPersonal(spec,currentImage,args=>docker([
-        ...args.slice(0,-1),'-e','WORKTHINK_RELAY_PORT='+port,
-        ...(this.cfg.project===process.env.WORKTHINK_OFFLINE_LAB && /^wt-qa[a-f0-9]{18}$/.test(this.cfg.project)
-          ? ['-e','WORKTHINK_OFFLINE_LAB=1'] : []),
-        '-e','WORKTHINK_CONNECTOR_OWNER='+internalUsername(row),
-        '-e','WORKTHINK_OAUTH_ORIGIN='+oauthOrigin,...proxy,args.at(-1)]),this.cfg.relayBridge)
-      container = await inspect('container', spec.name)
-      verifyContainer(container, spec)
-      if (container.Image !== image) throw problem('image_changed')
-      await this.volume(row, spec)
+      container = await this.createStopped(row, spec, net)
     }
     const starting = !container.State.Running
     if(starting&&container.Config.Labels?.['io.workthink.live-models']!=='1')

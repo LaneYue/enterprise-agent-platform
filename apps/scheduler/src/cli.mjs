@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { compose, database, deployment, docker, gatewayImage, managedImage, migrate, root } from './deployment.mjs'
 import { digest, event, lockLogin, token, transaction, validAccount, validLogin, shortLogin, activationURL } from '../../platform/src/shared.mjs'
 import { RuntimeHost } from './docker.mjs'
-import { keepBeforeBuild } from './image-history.mjs'
+import { keepBeforeBuild,keepImage } from './image-history.mjs'
 import { withDeploymentLock } from './deployment-lock.mjs'
 import { reachable, repairColdGateway } from './maintenance.mjs'
 import { configureModel, restartConfiguredWorkspace } from './model-access.mjs'
@@ -157,13 +157,14 @@ export async function setEnabled(pool, login, enabled) {
   })
 }
 
-async function stopScheduler(pool) {
+async function stopScheduler(pool,beforeStop) {
   await transaction(pool,async db=>{
     await db.query('SELECT 1 FROM scheduler_state FOR UPDATE')
     // Upgrades may stop a deployment whose schema predates maintenance.
     if((await db.query("SELECT to_regclass('public.maintenance_runs') IS NOT NULL AS journal")).rows[0].journal &&
        (await db.query('SELECT 1 FROM maintenance_runs WHERE finished_at IS NULL')).rowCount)
       throw Error('备份或恢复尚未结束，请在系统设置核对进度后重试。')
+    await beforeStop?.(db)
     await db.query('UPDATE scheduler_state SET requested=false')
   })
   const timeout = Date.now() + 130000
@@ -177,8 +178,8 @@ async function stopScheduler(pool) {
   await pool.query('UPDATE scheduler_state SET instance=NULL, heartbeat_at=NULL WHERE NOT requested')
 }
 
-export async function stopStack(cfg, pool) {
-  await stopScheduler(pool)
+export async function stopStack(cfg, pool, beforeStop) {
+  await stopScheduler(pool,beforeStop)
   const host = new RuntimeHost(cfg)
   const {rows} = await pool.query('SELECT * FROM workspaces WHERE volume_registered')
   for (const row of rows) await host.stop(row)
@@ -215,6 +216,15 @@ async function run([action, arg, source, option, ...rest]) {
   }
   if (action === 'budget') throw Error('已停止按金额设置预算。请用 model-scope 设置模型范围或暂停调用。')
   if (action === 'build') return build()
+  if (action === 'build-plugin-rollback') {
+    if(option!==undefined)throw Error('请仅指定插件名和旧版镜像摘要。')
+    const {buildPluginRollback}=await import('./plugin-rollback.mjs')
+    const candidate=await buildPluginRollback(arg,source)
+    await keepImage(managedImage,candidate.base)
+    console.log('当前个人镜像已保留',candidate.base)
+    console.log('候选镜像',candidate.tag,candidate.id,'尚未切换发布标签',managedImage)
+    return
+  }
   if (action === 'doctor') {
     try {
       const result=await docker(['run','--rm','--pull=never','--network','none','--read-only','--user','workthink',
@@ -233,7 +243,8 @@ async function run([action, arg, source, option, ...rest]) {
     if(action==='upgrade') return upgrade(cfg)
     if(action==='rollback') return rollback(cfg,arg)
     const plan=await preflightUpgrade(cfg)
-    console.log('升级前检查通过，个人卷数量',plan.workspaces.length)
+    console.log('升级前检查通过，登记个人卷',plan.registered,'可回退工作区',plan.workspaces.length,
+      '原在线工作区',plan.workspaces.filter(row=>row.wasReady).length)
     return
   }
   if (['backup','restore','verify-backup'].includes(action)) {
@@ -256,6 +267,7 @@ async function run([action, arg, source, option, ...rest]) {
     console.log('npm run platform -- publish-data <JSON 文件> [要替换的当前版本号]')
     console.log('npm run platform -- admin | model-scope <账号> <all|flash|pro> <active|paused>')
     console.log('npm run platform -- backup | verify-backup <编号> | restore <编号> <新部署名> <端口>')
+    console.log('npm run platform -- build-plugin-rollback <插件名> <旧版个人镜像完整摘要>')
     console.log('npm run platform -- check-upgrade | upgrade | rollback <升级备份编号>')
     console.log('npm run platform -- build | doctor | up [--no-build] | status | invite <账号> | disable <账号> | enable <账号> | model <账号> local-dsh|platform|off [--restart] | restart-scheduler | stop')
     return

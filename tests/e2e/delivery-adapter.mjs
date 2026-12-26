@@ -10,13 +10,33 @@ function* call(id,name,input) {
   yield {type:'finish',reason:{kind:'tool-calls'}}
 }
 
+function* reply(text) {
+  yield {type:'block-start',index:0,blockType:'text'}
+  yield {type:'text-delta',index:0,text}
+  yield {type:'block-end',index:0,block:{type:'text',text}}
+  yield {type:'finish',reason:{kind:'stop'}}
+}
+
 export const inject=['llm']
 export function apply(ctx) {
   ctx.llm.registerAdapter(['test-plan'],new class extends LlmAdapter {
     async listModels(provider){return [{provider,id:'local',name:'交付验收'}]}
-    async *stream({purpose,messages,system,signal}) {
+    async *stream({purpose,messages,system,signal,tools=[]}) {
       const result=id=>messages.findLast(m=>m.role==='tool'&&m.toolCallId===id)
       const prompt=JSON.stringify([messages,system])
+      const sample=[...prompt.matchAll(/QA-PLUGIN-(\d+)/g)].at(-1)?.[1]
+      if(sample&&!purpose){
+        const id='publish-'+sample
+        if(!result(id)) return yield* call(id,'present',{files:[{path:'review.docx'}]})
+        const names=tools.map(t=>t.name)
+        // DSH keeps previous context snapshots when a session crosses releases.
+        const latest=[...prompt.matchAll(/workthink (新版交付验收|文件交付规则)：当前会话工作目录为/g)].at(-1)
+        const edition=!latest?'缺失':latest[1]==='新版交付验收'?'新版':'原版'
+        const ok=!result(id).isError && names.length===new Set(names).size &&
+          ['present','skill','bash','mcp__workthink__regional'].every(name=>names.includes(name))
+        const text=ok?`第${sample}次 ${edition}交付 ${names.includes('office_edit_selection')?'原生':'备用'}编辑`:'交付或工具目录异常'
+        return yield* reply(text)
+      }
       const home=prompt.includes('请在主目录')
       const cwd=home?'/home/workthink':prompt.includes('请在自定义工作区')?
         '/home/workthink/newyork':'/home/workthink/.workthink/workspaces/default-workspace'
@@ -63,10 +83,7 @@ export function apply(ctx) {
         !result('probe')?.isError&&result('probe')?.content.some(b=>b.text?.includes('QA_PROBE'))
       const text=purpose?'合成交付':result('missing')?'报告未交付':!guided?'缺少全局路径提示':!checked?'命令退出状态异常':
         !result('bad')?.isError?'未拦截错误路径':!result('good')||result('good').isError?'未成功重试':'两份成果已重新提交'
-      yield {type:'block-start',index:0,blockType:'text'}
-      yield {type:'text-delta',index:0,text}
-      yield {type:'block-end',index:0,block:{type:'text',text}}
-      yield {type:'finish',reason:{kind:'stop'}}
+      yield* reply(text)
     }
   })
 }
