@@ -45,6 +45,16 @@ for(const [location,cwd] of [
       throw err
     })
     assert.equal(await response.innerText(),'两份成果已重新提交')
+    const checkTodos=async(complete=true)=>{
+      const panel=page.getByTestId('todo-panel')
+      const summary=panel.getByRole('button')
+      await summary.filter({hasText:complete?/2 已完成$/:/1 已完成.*1 待处理$/}).waitFor()
+      await summary.click()
+      assert.deepEqual(await panel.locator('li').evaluateAll(items=>items.map(i=>[i.textContent,i.dataset.status])),
+        [['生成明细','completed'],['交付报告',complete?'completed':'pending']])
+      await summary.click()
+    }
+    await checkTodos()
     assert.equal(await page.locator('[data-approval-key]:visible').count(),0)
     await until(async()=>{
       const s=await row(name)
@@ -91,10 +101,28 @@ for(const [location,cwd] of [
     if(!await cards.count()) await page.getByText('合成交付',{exact:true}).first().click()
     await cards.nth(1).waitFor()
     assert.equal(await cards.count(),2)
+    await checkTodos()
     for(const [file,expected] of [['report.txt','TEST42'],['data.csv','123']]){
       const [download]=await Promise.all([page.waitForEvent('download'),
         cards.filter({hasText:file}).first().getByRole('link',{name:'下载文件',exact:true}).click()])
       assert.equal((await readFile(await download.path(),'utf8')),expected)
+    }
+    if(location==='默认工作区'){
+      for(const prompt of ['测试部分交付','测试手动停止']){
+        await page.locator('[data-composer-input]:visible').click()
+        await page.keyboard.insertText(prompt)
+        await page.getByRole('button',{name:'发送消息',exact:true}).click()
+        const stop=page.getByRole('button',{name:'停止生成',exact:true})
+        if(prompt==='测试手动停止'){
+          await page.getByText('等待手动停止').first().waitFor()
+          await stop.click()
+        }else{
+          await page.getByText('报告未交付',{exact:true}).first().waitFor()
+          await cards.nth(2).waitFor()
+        }
+        await stop.waitFor({state:'hidden'})
+        await checkTodos(false)
+      }
     }
     await page.getByRole('button',{name:'文件记录',exact:true}).click()
     const link=page.getByRole('link',{name:'下载 report.txt 第 1 版',exact:true})

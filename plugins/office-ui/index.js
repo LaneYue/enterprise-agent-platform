@@ -55,7 +55,7 @@ export async function explainModelError({provider,failure,signal},next) {
 export function apply(ctx) {
   const managed = process.platform === 'linux' && process.env.WORKTHINK_MANAGED === '1'
   if (managed) {
-    ctx.inject(['systemPrompt','workingDirectory','tools'],async fork=>{
+    ctx.inject(['systemPrompt','workingDirectory','tools','sessionProjections'],async fork=>{
       const { registerDelivery }=await import('./delivery.js')
       registerDelivery(fork)
       fork.systemPrompt.context({
