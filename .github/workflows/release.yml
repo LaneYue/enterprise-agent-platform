@@ -1,0 +1,187 @@
+name: WorkThink release
+
+on:
+  pull_request:
+    branches: [main]
+    paths: [RELEASE_NOTES.md, CHANGELOG.md, .github/workflows/release.yml, tools/release-version.mjs]
+  workflow_dispatch:
+    inputs:
+      publish_tag:
+        description: 留空只演练。正式或预发布须从 main 运行并填写已核准的完整标签
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: >-
+      startsWith(github.head_ref, 'release/') || github.ref == 'refs/heads/main' ||
+      startsWith(github.ref, 'refs/heads/release/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.22.3
+          package-manager-cache: false
+      - name: 核对版本、发布说明和提交
+        id: version
+        env:
+          PUBLISH_TAG: ${{ inputs.publish_tag }}
+        run: |
+          npm run release:check
+          tag="v$(node -p 'require("./package.json").version')"
+          [[ "$(head -n 1 RELEASE_NOTES.md)" == "# WorkThink $tag" ]]
+          grep -Fxq "## ${tag%%-*}（未发布）" CHANGELOG.md || grep -Fxq "## ${tag%%-*}" CHANGELOG.md
+          if [[ -n "$PUBLISH_TAG" ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main && "$PUBLISH_TAG" == "$tag" ]]
+            if [[ "$tag" != *-* ]]; then grep -Fxq "## $tag" CHANGELOG.md; fi
+            [[ "$(git cat-file -t "refs/tags/$tag")" == tag ]]
+            [[ "$(git rev-parse "refs/tags/$tag^{commit}")" == "$GITHUB_SHA" ]]
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: 工作台和平台测试
+        run: |
+          npm ci
+          WORKTHINK_HOME="$RUNNER_TEMP/workthink-test" npm run setup
+          npm test
+          npm run test:platform
+      - name: 构建目标镜像并检查托管工作区
+        run: |
+          npm run platform -- build
+          npm run platform -- doctor
+      - name: 验证员工、在线编辑、管理员和交付
+        run: |
+          npm run test:platform:web
+          npm run test:platform:admin
+          npm run test:platform:admin-lan
+          npm run test:platform:enterprise
+          npm run test:platform:delivery
+          npm run test:platform:recovery
+          npm run test:platform:plugin-rollback
+      - name: 从上一正式版本升级并回退
+        env:
+          WORKTHINK_UPGRADE_FROM_TAG: v0.2.0
+        run: |
+          old="$WORKTHINK_UPGRADE_FROM_TAG"
+          git worktree add --detach "$RUNNER_TEMP/previous" "refs/tags/$old"
+          (
+            cd "$RUNNER_TEMP/previous"
+            docker build -f infra/docker/personal.Dockerfile -t "workthink-managed:$old" .
+            docker build -f infra/docker/platform.Dockerfile -t "workthink-control:$old" .
+          )
+          npm run test:platform:upgrade
+      - name: 仅打包已提交的源码和发布说明
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          mkdir dist
+          git archive --format=zip --prefix="workthink-$TAG/" -o "dist/workthink-$TAG.zip" "$GITHUB_SHA"
+          git show "$GITHUB_SHA:RELEASE_NOTES.md" > dist/RELEASE_NOTES.md
+          cd dist
+          sha256sum "workthink-$TAG.zip" RELEASE_NOTES.md > SHA256SUMS
+          echo "WorkThink $TAG · $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: workthink-source
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+      - name: 导出已通过验收的两份镜像
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_tag != ''
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        shell: bash
+        run: docker save "workthink-managed:$TAG" "workthink-control:$TAG" | gzip -1 > images.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_tag != ''
+        with:
+          name: workthink-images
+          path: images.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  office:
+    needs: verify
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.22.3
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run setup
+        env:
+          WORKTHINK_HOME: ${{ runner.temp }}/workthink-office
+      - name: 确认 Windows 原生编辑引擎可用
+        run: node --input-type=module -e "import { discoverRuntime } from '@deepseek-ai/libreoffice-kit'; if (!(await discoverRuntime()).nativePreview) process.exit(1)"
+      - run: npm run test:office
+
+  publish:
+    needs: [verify, office]
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      inputs.publish_tag != '' && inputs.publish_tag == needs.verify.outputs.tag
+    environment: release
+    concurrency: workthink-publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: workthink-source
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: workthink-images
+          digest-mismatch: error
+      - name: 按已核准的标签发布镜像和 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        shell: bash
+        run: |
+          sha256sum -c SHA256SUMS
+          docker load -i images.tar.gz
+          check_refs() {
+            [[ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" == "$GITHUB_SHA" ]]
+            [[ "$(gh api "repos/$GH_REPO/commits/refs/tags/$TAG" --jq .sha)" == "$GITHUB_SHA" ]]
+          }
+          check_refs
+          existing=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[].tag_name')
+          if grep -Fxq "$TAG" <<< "$existing"; then
+            echo "该版本已有发布记录或草稿，请先核对现有文件和镜像。" >&2
+            exit 1
+          fi
+          flags=()
+          if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$TAG" --verify-tag --draft "${flags[@]}" --title "WorkThink $TAG" \
+            --notes-file RELEASE_NOTES.md "workthink-$TAG.zip" SHA256SUMS RELEASE_NOTES.md
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          printf '\n## Linux x64 容器镜像\n\n' >> RELEASE_NOTES.md
+          for image in workthink-control workthink-managed; do
+            ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$image:$TAG"
+            docker tag "$image:$TAG" "$ref"
+            docker push "$ref"
+            printf -- '- `%s`\n' "$ref" >> RELEASE_NOTES.md
+          done
+          check_refs
+          gh release edit "$TAG" --notes-file RELEASE_NOTES.md --draft=false
