@@ -918,6 +918,10 @@ dialog form{
   scrollbar-width:thin;
 }
 #fields p{font-size:13px;color:var(--muted);line-height:1.6}
+#fields .app-options summary{cursor:pointer;color:var(--muted);font-size:13px}
+#fields .app-options label{margin-top:12px}
+#fields .app-preview{padding:12px 14px;background:var(--surface-subtle);border:1px solid var(--line);border-radius:10px}
+#fields .app-preview p{margin:5px 0 0}
 #fields label{display:grid;font-size:13px;gap:6px;font-weight:550;color:var(--ink)}
 #fields :is(input,select,textarea){width:100%;min-width:0;font-size:14px;font-weight:400}
 #fields .check{

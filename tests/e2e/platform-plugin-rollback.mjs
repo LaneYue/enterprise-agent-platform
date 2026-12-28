@@ -21,7 +21,7 @@ const stable=(await inspect('image',managedImage)).Id
 const trial='workthink-managed:qa-plugins-'+randomUUID()
 const temporary=new Map()
 
-// A reproducible two-change next release, even on the first split commit.
+// A reproducible next release, even on the first split commit.
 // Only alter observable labels. Both versions still use real editing and present.
 async function candidates() {
   assert(!await inspect('image',trial))
@@ -29,6 +29,7 @@ async function candidates() {
 FROM ${managedImage}
 USER root
 RUN sed -i 's/直接编辑/直接编辑新版/g' plugins/office-editor/web/view.js && \\
+    sed -i 's/应用同步暂不可用/新版应用同步暂不可用/g' plugins/apps/index.js && \\
     sed -i 's/workthink 文件交付规则/workthink 新版交付验收/g' plugins/delivery/delivery.js
 USER workthink
 `})
@@ -45,6 +46,8 @@ USER workthink
     assert.deepEqual((await hashes(id)).sort(),[...after.filter(line=>!selected(line)),...before.filter(selected)].sort())
     return id
   }
+  await restore('apps')
+  console.log('Verified application plugin rollback, all other plugin files unchanged')
   return {both,office:await restore('office-editor'),delivery:await restore('delivery')}
 }
 

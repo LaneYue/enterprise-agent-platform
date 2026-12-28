@@ -9,6 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
 COPY package.json package-lock.json ./
 COPY dsh/package.json ./dsh/
 COPY plugins/office-ui/package.json ./plugins/office-ui/
+COPY plugins/apps/package.json ./plugins/apps/
 COPY plugins/workbench/package.json ./plugins/workbench/
 COPY plugins/office-editor/package.json ./plugins/office-editor/
 COPY plugins/models/package.json ./plugins/models/

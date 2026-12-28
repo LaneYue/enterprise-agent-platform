@@ -161,5 +161,28 @@ export function employeeConnectors(input, replaceOnce) {
   const preview = '(0,react_jsx_runtime.jsx)(`img`,{className:ConnectorsTab_module_css_default.preview,'
   edit(preview, 'failed?(0,react_jsx_runtime.jsx)(`p`,{' +
     'className:ConnectorsTab_module_css_default.notice,role:`alert`,children:t(`switchFailed`,{name:title})}):null,' + preview)
+  // Keep the official row and native account component. A distributed bundle
+  // is not a personal installation and must not toggle the employee manifest.
+  edit('function statusOf(bundle){if(employeeApps&&bundle?.enabled',
+    'function statusOf(bundle){if(employeeApps&&bundle?.workthinkManaged)return "managed";if(employeeApps&&bundle?.enabled')
+  edit('ConnectorsTab_module_css_default.end,children:[installed?',
+    'ConnectorsTab_module_css_default.end,children:[status==="managed"?' +
+    '(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Tag,{children:"已下发"}):null,installed?')
+  edit('icon:ICONS[opened.id],status:state.connectors[opened.packageName]',
+    'icon:ICONS[opened.id],managedAccount:state.connectors[opened.packageName]==="managed"?' +
+    'props.renderFactorySlot("connector.account",{account:"mcp:"+opened.id,presentation:"section"}):null,status:state.connectors[opened.packageName]')
+  edit('function ConnectorPage({connector,icon,status,version,language,t,install,openPackage,busy,failed})',
+    'function ConnectorPage({connector,icon,status,version,language,t,install,openPackage,busy,failed,managedAccount})')
+  edit(preview, 'managedAccount,' + preview)
+
+  // The custom list follows the existing authenticated stream. No connection
+  // state is copied to the distribution service.
+  edit('revision:list.revision,servers:list.servers','revision:list.revision,managed:list.managed??[],servers:list.servers')
+  const heading='"data-custom-servers":true,children:[(0,react_jsx_runtime.jsx)(`h3`,'
+  edit(heading,'"data-custom-servers":true,children:[...(state.managed??[]).map(app=>' +
+    '(0,react_jsx_runtime.jsxs)("section",{className:CustomServers_module_css_default.section,children:[' +
+    '(0,react_jsx_runtime.jsx)("h3",{className:CustomServers_module_css_default.heading,children:app.title}),' +
+    'renderFactorySlot("connector.account",{account:app.key,presentation:"section"})]},app.key)),' +
+    '(0,react_jsx_runtime.jsx)(`h3`,')
   return input
 }

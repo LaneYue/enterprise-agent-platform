@@ -9,7 +9,7 @@
 | 范围 | 如何判断 |
 |---|---|
 | 发布基线 | [v0.2.0](status.md#版本与部署) 已包含员工内网 HTTPS、个人应用、模型中继诊断和 Linux 原生 Office 编辑。早期验收见[第二阶段](phase-2.md)和[第三阶段](phase-3.md)。 |
-| 当前源码 | 在上述基线上增加了[企业技能库](phase-4.md#企业技能库)、[管理端内网 HTTPS](platform.md#管理端内网-https) 和 [Word 修订](office-editor.md#3090-多用户版)等功能。个人工作区通过同一配置包加载六个独立的功能插件。 |
+| 当前源码 | 在上述基线上增加了[企业技能库](phase-4.md#企业技能库)、[管理端内网 HTTPS](platform.md#管理端内网-https) 和 [Word 修订](office-editor.md#3090-多用户版)等功能。个人工作区通过同一配置包加载七个独立的功能插件。本分支新增[应用分发](apps.md#应用分发)能力。 |
 | 运行实例 | 以实际加载的宿主代码、数据库迁移、网关及各个人容器镜像为准。下载源码或构建新镜像后，已有容器仍可能运行旧版。通过[升级与复验](platform.md#停机备份与升级)确认结果。 |
 | 后续规划 | 企业身份、生产业务应用、写操作及多宿主调度见[后续开发计划](status.md#后续开发计划)。 |
 
@@ -62,7 +62,7 @@ flowchart TB
 
 [员工清单](../../dsh/profiles/employee/package.json)中的 `@workthink/office-ui` 是一个 DSH 配置包。旧版把六类功能挂在同一个插件上，修改技能发现也要检查工具注册，切换界面还要顾及模型授权和容器权限。[拆分后](https://github.com/LaneYue/enterprise-agent-platform/issues/74)，这个名字只用于定位[装配清单](../../plugins/office-ui/cordis.patch.yml)和默认配置，包内已没有可执行的服务端或浏览器入口。
 
-每位员工仍使用一个 DSH 进程和一个个人卷。下面的六个包随个人镜像发布，由 DSH 分别注册。图中虚线表示按需加载。
+每位员工仍使用一个 DSH 进程和一个个人卷。下面的七个包随个人镜像发布，由 DSH 分别注册。图中虚线表示按需加载。
 
 ```mermaid
 flowchart LR
@@ -73,6 +73,8 @@ flowchart LR
     B --> S["技能 · skills"]
     B --> T["企业工具 · enterprise-tools"]
     B --> W["交付 · delivery"]
+    B --> A["应用分发 · apps"]
+    A --> G
     S --> C["目录同步服务"]
     T --> C
     C --> G["平台网关"]
@@ -86,6 +88,7 @@ flowchart LR
 | [工作台](../../plugins/workbench/client.js) | 使用 DSH 插槽接入账号、[技能库](../../apps/platform/web/skills.js)、草稿和历史下载，平台核验登录和下载权限。 | `npm run test:platform:packages` |
 | [Office 编辑](../../plugins/office-editor/index.js) | [浏览器](../../plugins/office-editor/client.js)注册文件查看器。[同源接口](../../plugins/office-editor/http.js)和选区工具复核登录、会话归属、文件版本与写权限。 | `npm run test:office`、`npm run test:platform:web` |
 | [模型](../../plugins/models/index.js) | [目录服务](../../plugins/models/models.js)提供 `workthinkCatalog`，与[官方适配器](../../plugins/models/official.js)共同约束可用模型。中继逐次复核有效授权。 | `npm run test:platform:model-groups` |
+| [应用分发](../../plugins/apps/index.js) | 复用目录变动通知，后台核对分发范围、包摘要和版本。DSH 和应用提供个人授权、连接状态及原生账号组件。 | `npm run test:platform:distribution` |
 | [个人与企业技能](../../plugins/skills/index.js) | [个人包管理](../../plugins/skills/packages.js)保留 `/workthink/skill-packages`，供平台核对重名。[技能提供方](../../plugins/skills/skills.js)向 DSH 提供内置、个人、团队和企业技能。 | `npm run test:platform:enterprise` |
 | [企业工具与数据](../../plugins/enterprise-tools/index.js) | [工具注册](../../plugins/enterprise-tools/data.js)按版本增删只读工具。[MCP 网关](../../mcp/gateway/service.mjs)在发现和调用时分别核验授权。 | `npm run test:platform:mcp`、`npm run test:platform:data` |
 | [工作区与交付](../../plugins/delivery/index.js) | [交付检查](../../plugins/delivery/delivery.js)暂存整批快照，[运行监控](../../plugins/delivery/runtime.js)在 DSH 确认交付后上传并报告忙闲、归档和定时任务状态。 | `npm run test:platform:delivery`、`npm run test:platform:automation` |
@@ -131,7 +134,7 @@ flowchart LR
 
 ## 目标架构
 
-沿用本机试点已有的个人工作区和分组授权。虚线表示策略和成员关系，实线表示调用路径。托管工作区已支持[员工自主连接应用](apps.md)，个人连接不会增加企业资源授权。图中的企业统一下发应用连接器仍属后续规划。
+沿用本机试点已有的个人工作区和分组授权。虚线表示策略和成员关系，实线表示调用路径。托管工作区已支持[员工自主连接应用](apps.md)，个人连接不会增加企业资源授权。本分支支持[按范围持续下发应用](apps.md#应用分发)，不代替员工授权。
 
 ```mermaid
 flowchart TB
@@ -146,7 +149,7 @@ flowchart TB
     P --> R["模型中继与 Token 记录"]
     P --> K["已发布技能版本"]
     P --> X["只读数据表与 MCP 工具"]
-    P --> U["后续应用连接器"]
+    P --> U["下发应用 · 本人授权"]
 ```
 
 - **统一授权。** 以[管理后台手册](phase-4.md)为准核对每种资源当前支持的范围。管理员已能查看模型授权来源和新会话默认值。默认值只能从已授权模型中选择。成员变化、旧会话重连和定时任务均须重新核对有效权限。
@@ -156,7 +159,7 @@ flowchart TB
 
 ### 插件加载与单项回退
 
-**个人卷保留原清单。** 新旧镜像均读取 `profiles/web/package.json`。已启用个人应用时，`profiles/web/workthink-apps/package.json` 在固定清单后记录所选官方应用。尚未生成的个人应用目录由原有初始化流程处理。两个文件中都沿用 `@workthink/office-ui`，无需把六个包名写回个人卷。未知应用、次序不符和重复项会被拒绝。员工无需逐个安装插件。
+**个人卷保留原清单。** 新旧镜像均读取 `profiles/web/package.json`。已启用个人应用时，`profiles/web/workthink-apps/package.json` 在固定清单后记录所选官方应用。尚未生成的个人应用目录由原有初始化流程处理。两个文件中都沿用 `@workthink/office-ui`，无需把七个包名写回个人卷。未知应用、次序不符和重复项会被拒绝。员工无需逐个安装插件。
 
 | 目的 | 操作 | 验证 |
 |---|---|---|

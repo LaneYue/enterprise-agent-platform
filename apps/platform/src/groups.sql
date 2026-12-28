@@ -43,7 +43,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS enterprise_skill_per_scope
 -- are retired. A key rotation leaves the binding and model grants intact.
 ALTER TABLE resource_grants DROP CONSTRAINT IF EXISTS resource_grants_kind_check;
 ALTER TABLE resource_grants ADD CONSTRAINT resource_grants_kind_check
-  CHECK(kind IN ('skill','data','mcp','model'));
+  CHECK(kind IN ('skill','data','mcp','model','app'));
+-- A new assignment of the same app must not inherit an old delivery receipt.
+ALTER TABLE resource_grants ADD COLUMN IF NOT EXISTS assignment_id uuid NOT NULL DEFAULT gen_random_uuid();
 CREATE SEQUENCE IF NOT EXISTS model_choice_order;
 ALTER TABLE resource_grants ADD COLUMN IF NOT EXISTS preferred_order bigint
   CHECK(preferred_order IS NULL OR kind='model');
@@ -96,6 +98,39 @@ CREATE TABLE IF NOT EXISTS enterprise_skills (
 );
 GRANT SELECT ON enterprise_skills TO wt_web;
 
+-- Only the administrator publishes versions. These tables contain public
+-- application settings, never an employee's account or OAuth state.
+CREATE TABLE IF NOT EXISTS app_releases (
+  app_id text NOT NULL CHECK(app_id ~ '^[a-z][a-z0-9-]{1,19}$'),
+  revision integer NOT NULL CHECK(revision>0),
+  manifest jsonb NOT NULL,
+  digest text NOT NULL CHECK(digest ~ '^[a-f0-9]{64}$'),
+  archive bytea CHECK(octet_length(archive)<=1048576),
+  published_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(app_id,revision)
+);
+CREATE TABLE IF NOT EXISTS managed_apps (
+  app_id text PRIMARY KEY,
+  revision integer NOT NULL,
+  previous integer,
+  enabled boolean NOT NULL,
+  publication uuid NOT NULL DEFAULT gen_random_uuid(),
+  FOREIGN KEY(app_id,revision) REFERENCES app_releases,
+  FOREIGN KEY(app_id,previous) REFERENCES app_releases
+);
+CREATE TABLE IF NOT EXISTS app_receipts (
+  workspace_id uuid REFERENCES workspaces(id) ON DELETE CASCADE,
+  app_id text NOT NULL REFERENCES managed_apps,
+  generation integer NOT NULL,
+  target text NOT NULL,
+  applied integer,
+  failure text,
+  synced_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(workspace_id,app_id),
+  FOREIGN KEY(app_id,applied) REFERENCES app_releases
+);
+GRANT SELECT,INSERT,UPDATE,DELETE ON app_receipts TO wt_web;
+
 -- Read only metadata when computing/displaying authorizations. A team skill
 -- is identified by the approved request UUID (not the reusable command).
 CREATE OR REPLACE VIEW resource_catalog AS
@@ -107,6 +142,9 @@ CREATE OR REPLACE VIEW resource_catalog AS
   SELECT 'skill',name,revision,title||' /'||name,true FROM enterprise_skills
   UNION ALL
   SELECT 'mcp',resource,revision,title,enabled FROM mcp_catalog
+  UNION ALL
+  SELECT 'app',app_id,revision,manifest->>'title',enabled FROM managed_apps
+    JOIN app_releases USING(app_id,revision)
   UNION ALL
   SELECT 'model',resource,1,label||' · '||name,enabled FROM managed_models;
 
@@ -134,6 +172,18 @@ CREATE OR REPLACE VIEW effective_grants AS
     JOIN resource_scopes s USING(scope_kind,scope_id)
   WHERE e.enabled AND s.enabled;
 GRANT SELECT ON effective_grants TO wt_web;
+
+-- One target per employee, regardless of how many active scopes apply.
+-- Changing the release or the grant set invalidates delayed confirmations.
+CREATE OR REPLACE VIEW app_targets AS
+  SELECT a.owner_id,m.app_id,m.revision,m.previous,
+    encode(sha256(convert_to(m.publication::text||string_agg(g.assignment_id::text,',' ORDER BY g.assignment_id),'UTF8')),'hex') AS target
+  FROM effective_grants a JOIN managed_apps m ON a.resource=m.app_id AND m.revision=a.revision
+  JOIN resource_grants g ON g.kind='app' AND g.resource=m.app_id AND g.revision=m.revision
+    AND a.scope_kind=g.scope_kind AND (g.scope_kind='all' OR g.employee_id=a.owner_id
+      OR g.group_id::text=a.scope_id OR g.department=a.scope_id)
+  WHERE a.kind='app' AND m.enabled GROUP BY a.owner_id,m.app_id;
+GRANT SELECT ON app_targets, app_releases TO wt_web;
 
 -- Keep the choice on the granting scope. Membership, service and account
 -- changes take effect on the next read without copying grants per employee.

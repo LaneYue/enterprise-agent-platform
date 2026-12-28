@@ -29,6 +29,7 @@ const path=output+(live?'/load-live':'/load-offline')+'-'+peakRunning
 await mkdir(output,{recursive:true})
 const count=Number(process.argv[4]??20)
 assert(Number.isInteger(count) && count>=peakRunning && count<=20)
+const distribute=!live && process.argv[5]==='apps'
 const prompt='这是一项月报验收。请在当前工作目录用 Bash 直接运行已安装的 wt-report 命令。它无需参数，自动读取本次上传的数据.xlsx、计算金额并核验三个文件。请使用一次 present 同时交付当前工作区的 月报.xlsx、月报.docx 和 月报.pptx，在回复里报出合计。工具成功时不要再生成文件，不访问其他资料。'
 const report=readFileSync(new URL('./load-report.py',import.meta.url),'utf8').replaceAll('\r\n','\n')
 const fake=readFileSync(new URL('./load-adapter.mjs',import.meta.url),'utf8')
@@ -244,6 +245,16 @@ await withLab(async lab=>{
     }
     stats.distinctNetworks=subnets.size
     assert.equal(stats.distinctNetworks,count)
+    let catalog
+    if(distribute) {
+      const {lifecycle,sample,notion}=await import('./distribution-fixture.mjs')
+      catalog=lifecycle(lab)
+      for(const app of [sample,notion]) {
+        await catalog.publish(app)
+        await catalog.grant(app.id,{kind:'all'})
+      }
+      assert.equal((await catalog.list()).deliveries.filter(d=>d.status==='pending').length,count*2)
+    }
     const start=Date.now()
     stats.preparation=round((start-preparing)/1000)
     stats.started=new Date(start).toISOString()
@@ -258,6 +269,13 @@ await withLab(async lab=>{
     stats.duration=round((Date.now()-start)/1000)
     stats.completed=measured.length
     stats.downloads=measured.length*3
+    if(distribute) {
+      await until(async()=>{
+        const {deliveries}=await catalog.list()
+        stats.appDeliveries=deliveries.filter(d=>d.status==='synced'&&d.applied===1).length
+        return stats.appDeliveries===count*2
+      },'Offline applications did not synchronize',45000)
+    }
     stats.intakeWindowSeconds=measured.length ? round(Math.max(...measured.map(m=>m.sent))-Math.min(...measured.map(m=>m.sent))):null
     stats.pagesWaitedTogether=peakRunning===count && barrier.arrived===count && !barrier.earlyRelease
     stats.simultaneous=measured.length===count && Math.max(...measured.map(m=>m.sent))<Math.min(...measured.map(m=>m.published))

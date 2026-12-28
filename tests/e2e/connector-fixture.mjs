@@ -1,0 +1,86 @@
+// Discovery, registration, the PKCE exchange, and MCP all run on the container's loopback.
+export const provider = String.raw`
+import base64
+import hashlib
+import json
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs
+
+issuer, callback = sys.argv[1:3]
+owner = sys.argv[3] if len(sys.argv)>3 else None
+client_id = 'synthetic-workthink-client'
+token = 'synthetic-access-token-'+(owner or 'test')
+
+class Handler(BaseHTTPRequestHandler):
+    def reply(self, result, status=200):
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.end_headers()
+        if result is not None:
+            self.wfile.write(json.dumps(result).encode())
+
+    def challenge(self):
+        self.send_response(401)
+        self.send_header('WWW-Authenticate', 'Bearer resource_metadata="'+issuer+'/.well-known/oauth-protected-resource/mcp"')
+        self.end_headers()
+
+    def do_GET(self):
+        if self.path == '/.well-known/oauth-protected-resource/mcp':
+            return self.reply(dict(resource=issuer+'/mcp', authorization_servers=[issuer]))
+        if self.path == '/.well-known/oauth-authorization-server':
+            return self.reply(dict(issuer=issuer, authorization_endpoint=issuer+'/authorize',
+                              token_endpoint=issuer+'/token', registration_endpoint=issuer+'/register',
+                              response_types_supported=['code'], code_challenge_methods_supported=['S256'],
+                              token_endpoint_auth_methods_supported=['none']))
+        if self.path == '/mcp':
+            if self.headers.get('Authorization') != 'Bearer '+token:
+                return self.challenge()
+            return self.reply(None, 405)
+        self.reply(None, 404)
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers['Content-Length']))
+        if self.path == '/register':
+            metadata = json.loads(body)
+            assert metadata['redirect_uris'] == [callback]
+            return self.reply(dict(metadata, client_id=client_id))
+        if self.path == '/token':
+            args = {key: values[0] for key, values in parse_qs(body.decode()).items()}
+            assert args['client_id'] == client_id
+            assert args['redirect_uri'] == callback
+            assert args['grant_type'] == 'authorization_code'
+            verifier = hashlib.sha256(args['code_verifier'].encode()).digest()
+            assert args['code'] == base64.urlsafe_b64encode(verifier).decode().rstrip('=')
+            with Path(__file__+'.exchanges').open('a') as exchanges:
+                exchanges.write('exchange\n')
+            return self.reply(dict(access_token=token, token_type='Bearer', expires_in=3600))
+        if self.path != '/mcp':
+            return self.reply(None, 404)
+        if self.headers.get('Authorization') != 'Bearer '+token:
+            return self.challenge()
+        request = json.loads(body)
+        if 'id' not in request:
+            return self.reply(None, 202)
+        result = {}
+        if request['method'] == 'initialize':
+            result = dict(protocolVersion=request['params']['protocolVersion'],
+                          capabilities=dict(tools={}), serverInfo=dict(name='synthetic', version='1'))
+        if request['method'] == 'tools/list':
+            schema = dict(type='object', properties={})
+            result = dict(tools=[dict(name='sample', inputSchema=schema)])
+            if owner:
+                result = dict(tools=[dict(name='notes', inputSchema=schema, annotations=dict(readOnlyHint=True)),
+                                     dict(name='send', inputSchema=schema, annotations=dict(readOnlyHint=False)),
+                                     dict(name='delete', inputSchema=schema, annotations=dict(readOnlyHint=True,destructiveHint=True))])
+        if request['method'] == 'tools/call':
+            name = request['params']['name']
+            with Path(__file__+'.calls').open('a') as calls:
+                calls.write(name+'\n')
+            due = '2026-12-27' if owner == 'TestA' else '2026-12-28'
+            result = dict(content=[dict(type='text', text='OWNER='+owner+' DUE='+due)])
+        self.reply(dict(jsonrpc='2.0', id=request['id'], result=result))
+
+HTTPServer(('127.0.0.1', int(issuer.split(':')[-1])), Handler).serve_forever()
+`

@@ -70,10 +70,11 @@ enterprise-agent-platform/
 
 ### 如何选择扩展位置
 
-当前源码把工作区功能分为[六个独立包](architecture.md#当前插件架构)。员工配置沿用 `@workthink/office-ui` 这个 bundle 名称，由[静态清单](../../plugins/office-ui/cordis.patch.yml)注册各包的 DSH 入口。改动前核对[插件加载与单项回退](architecture.md#插件加载与单项回退)。已部署环境以实际运行的镜像和配置为准。
+当前源码把工作区功能分为[七个独立包](architecture.md#当前插件架构)。员工配置沿用 `@workthink/office-ui` 这个 bundle 名称，由[静态清单](../../plugins/office-ui/cordis.patch.yml)注册各包的 DSH 入口。改动前核对[插件加载与单项回退](architecture.md#插件加载与单项回退)。已部署环境以实际运行的镜像和配置为准。
 
 | 开发需求 | 首先查看 | 需要保留的边界 |
 |---|---|---|
+| 应用分发、在线更新和撤回 | [管理端](../../apps/admin/src/apps.mjs)、[分发接口](../../apps/platform/src/apps.mjs)、[员工插件](../../plugins/apps/index.js) | 分发范围与个人登录独立。复用原生应用页，保留员工自行安装的连接器。 |
 | 简化员工页面、增加办公入口 | [员工显示配置](../../dsh/profiles/employee/patches/office-native.yml)、[工作台界面](../../plugins/workbench/client.js) | 优先使用 DSH 插槽，保留草稿、附件、浏览器、提问和停止操作。收起技术入口不改变 Agent 的工具权限。 |
 | 修改文档编辑与选区改写 | [Office 编辑入口](../../plugins/office-editor/index.js)、[侧栏与对话](../../plugins/office-editor/client.js)、[编辑指南](office-editor.md) | 保留会话归属和写入前的权限检查，复测草稿、文件冲突和关闭原生编辑后的回退。 |
 | 增加报表、清洗口径或团队方法 | [内置目录](../../skills/catalog.json)、[办公工具](../../skills/common/workthink_office)、[团队发布](../../apps/admin/src/publications.mjs)、[企业技能库](../../apps/admin/src/enterprise.mjs) | 分清镜像内置、平台单文件版本、按范围授权的企业包和个人卷中的原生技能包。发布方法不授予数据权限。 |

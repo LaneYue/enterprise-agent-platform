@@ -13,7 +13,7 @@ async function renderGroups(root,data,signal,initialLogin) {
   }
   if(!live()) return
   const {groups,people,catalog,grants,departments}=state
-  const category={model:'模型',skill:'团队技能',mcp:'MCP 工具',data:'只读数据表'}
+  const category={model:'模型',skill:'团队技能',mcp:'MCP 工具',data:'只读数据表',app:'应用'}
   const resourceKey=item=>JSON.stringify([item.kind,item.resource,item.revision])
   const isEnterprise=item=>item.kind==='skill'&&item.resource.startsWith('org-')
   const modelId=item=>item.resource.slice(item.resource.indexOf('/')+1)
@@ -358,7 +358,7 @@ async function renderGroups(root,data,signal,initialLogin) {
     const bar=row(target,mode,summary,verify)
     bar.classList.add('org-assign')
     main.append(bar,problem,extra,separate,defaults,box,
-      paragraph('可同时选择模型、团队技能、只读表格和 MCP 工具。只下发技能不会开放数据。撤销只影响所选来源。'))
+      paragraph('可同时选择应用、模型、团队技能、只读表格和 MCP 工具。下发应用后由员工本人登录。只下发技能不会开放数据。撤销只影响所选来源。'))
     draw()
   }
   function inspectPerson() {

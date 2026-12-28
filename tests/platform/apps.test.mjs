@@ -1,0 +1,206 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { gzipSync,gunzipSync } from 'node:zlib'
+import { mkdtemp,mkdir,rm,readFile,writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { pack,inspectBundle } from '../../plugins/apps/bundle.js'
+import { manifest,compatible,sha,permits,credentialKey } from '../../plugins/apps/release.js'
+import { prepare } from '../../plugins/apps/install.js'
+import { distribute } from '../../plugins/apps/index.js'
+import { appRequest } from '../../apps/platform/src/apps.mjs'
+import { createPersonalConnectors } from '../../dsh/patches/personal-connectors.mjs'
+
+const custom=manifest({id:'meetings',kind:'custom',title:'项目会议',endpoint:'https://office.example.org/mcp',skill:'读取纪要。'})
+
+test('personal-only app releases cannot shadow core or official identities or carry credentials',()=>{
+  for(const values of [{id:'feishu'},{id:'notion'},{id:'workthink-data'},{id:'../file'},{id:'a--b'},
+    {headers:{authorization:'private'}},{clientSecret:'secret'},{skill:'client_secret=secret'},{kind:'company'},
+    {endpoint:'https://docs.qq.com/openapi/mcp'},{endpoint:'https://example.org/mcp?api_key=secret'},
+    {endpoint:'http://127.0.0.1:18495/mcp'},{endpoint:'https://host.docker.internal:3091/'},
+    {endpoint:'https://127.0.0.1/mcp'},{endpoint:'https://host.example:3080/mcp'},
+    {tools:['read','read']},{tools:['*']},{scope:'bad\nscope'}])assert.throws(()=>manifest({...custom,...values}))
+  assert.throws(()=>manifest({kind:'official',id:'notion',endpoint:custom.endpoint}))
+  assert.equal(credentialKey(manifest({kind:'official',id:'notion'})),'mcp-client/notion')
+  for(const values of [{scope:'new.read'},{clientId:'other'},{endpoint:'https://space.example.org/mcp'}]) {
+    const other=manifest({...custom,...values})
+    assert.notEqual(credentialKey(other),credentialKey(custom))
+    assert(!compatible(custom,other))
+  }
+  const updated=manifest({...custom,title:'新名称',skill:'更新的使用方法'})
+  assert(compatible(custom,updated))
+  assert.equal(credentialKey(updated),credentialKey(custom))
+})
+
+test('only explicitly read-only tools pass a distribution filter',()=>{
+  const app={...custom,tools:['list']}
+  const tool={name:'list',annotations:{readOnlyHint:true}}
+  assert(permits(app,tool))
+  assert(!permits(app,{...tool,name:'send'}))
+  assert(!permits(app,{name:'list'}))
+  assert(!permits(app,{name:'list',annotations:{readOnlyHint:true,destructiveHint:true}}))
+  assert(!compatible(app,custom))
+})
+
+test('custom archive is reproducible, inspected without execution and cannot replace its entry',async()=>{
+  const {archive,digest}=await pack(custom,2)
+  assert.equal((await pack(custom,2)).digest,digest)
+  assert.notEqual((await pack(custom,3)).digest,digest)
+  assert.deepEqual(await inspectBundle(archive.toString('base64')),custom)
+  const raw=gunzipSync(archive)
+  const marker=raw.indexOf('export const apply')
+  assert(marker>0)
+  raw[marker]=0x78
+  await assert.rejects(inspectBundle(gzipSync(raw).toString('base64')))
+  await assert.rejects(inspectBundle(archive.subarray(0,64).toString('base64')))
+  await assert.rejects(inspectBundle(gzipSync(Buffer.alloc(1024*1024)).toString('base64')))
+  await assert.rejects(prepare({app:custom,revision:2,digest,archive:archive.subarray(0,64).toString('base64')}),/integrity/)
+})
+
+test('app reports reject personal status and stale targets, and are bound to one owner and generation',async()=>{
+  const row={id:'workspace',generation:4,owner_id:'employee'}
+  const target=sha('scope')
+  const report={target,id:custom.id,revision:3,applied:3,failure:null}
+  const db={async query(sql,args) {
+    assert.match(sql,/w\.generation=\$2 AND w\.owner_id=\$3/)
+    assert.deepEqual(args.slice(0,3),['workspace',4,'employee'])
+    return {rowCount:0,rows:[]}
+  }}
+  await assert.rejects(appRequest({},row,'app-report',{...report,failure:'connected'}),{status:403})
+  await assert.rejects(appRequest({},row,'app-report',{...report,loggedIn:true}),{status:403})
+  await assert.rejects(appRequest({},row,'app-report',{...report,applied:5}),{status:403})
+  await assert.rejects(appRequest(db,row,'app-report',report),{status:403})
+  await assert.rejects(appRequest(db,row,'app-check',report),{status:403})
+})
+
+test('managed account controls check the current release while personal RPCs retain their boundaries',async()=>{
+  const key='mcp:workthink-meetings'
+  const entry={allowed:async()=>false}
+  const apps={account:name=>name===key?entry:null,owns:name=>name==='@deepseek-ai/dsh-notion'}
+  const policy=createPersonalConnectors('1','owner',()=>[],0,()=>{},null,()=>apps)
+  assert(!policy.rpc('pluginManager/setBundleEnabled',{name:'@deepseek-ai/dsh-notion'}))
+  assert(policy.rpc('pluginManager/setBundleEnabled',{name:'@deepseek-ai/dsh-linear'}))
+  const start=operation=>policy.authorizeRpc('connectorAccounts/start',async()=>({ok:true}),async()=>true,()=>false,{key,operation})
+  assert.equal(await start('connect'),false)
+  assert.equal((await start('sign-out')).ok,true)
+  assert(!policy.rpc('connectorAccounts/start',{key:'mcp:workthink-other',operation:'connect'}))
+})
+
+async function waitFor(check) {
+  const deadline=Date.now()+6000
+  while(!await check()) {
+    assert(Date.now()<deadline,'application did not settle')
+    await delay(10)
+  }
+}
+
+async function setup(t) {
+  const home=await mkdtemp(join(tmpdir(),'wt-apps-'))
+  const profile=join(home,'profiles/web/workthink-apps')
+  await mkdir(profile,{recursive:true})
+  await writeFile(join(profile,'package.json'),JSON.stringify({dsh:{profile:{bundles:[]}}}))
+  const releases=new Map(),reports=[],mounts=[]
+  for(let revision=1;revision<=3;revision++) {
+    const app=manifest({id:'notion',kind:'official',skill:'version '+revision})
+    releases.set(revision,{app,...await pack(app,revision)})
+  }
+  const state={busy:false,denied:false,offline:false,reject:0}
+  const publish=(revision,previous=null)=>{
+    state.items=revision?[{id:'notion',target:sha('target'+revision),revision,previous,digest:releases.get(revision).digest}]:[]
+  }
+  publish(1)
+  const call=async (action,body)=>{
+    if(state.offline)throw Error('network')
+    if(action==='app-index')return {items:state.items,busy:state.busy}
+    if(action==='app-package') {
+      if(state.hold)await state.hold.promise
+      return releases.get(body.revision)
+    }
+    if(action==='app-report') {reports.push(body);return}
+    if(state.denied)throw Error('withdrawn')
+    return {digest:releases.get(body.revision).digest}
+  }
+  async function mount(_ctx,{revision}) {
+    mounts.push(revision)
+    if(state.reject===revision)throw Error('activation')
+    return ()=>{}
+  }
+  let service,dispose
+  const ctx={provide:(_name,value)=>{service=value},effect:fn=>{dispose=fn()},emit:()=>{},logger:{warn:assert.fail}}
+  let worker
+  const restart=async()=>{
+    if(dispose)await dispose()
+    worker=distribute(ctx,home,call,mount)
+  }
+  await restart()
+  t.after(async()=>{await dispose();await rm(home,{recursive:true,force:true})})
+  const refresh=()=>worker.refresh()
+  const binding=()=>service.binding('notion')
+  const disk=async()=>JSON.parse(await readFile(join(home,'managed-apps','notion.json')))
+  await refresh()
+  await waitFor(()=>reports.length)
+  return {state,binding,publish,refresh,restart,reports,mounts,disk}
+}
+
+test('a queued package cannot resurrect a withdrawal or deliver a result after it',async t=>{
+  const {state,binding,publish,refresh,mounts}=await setup(t)
+  const original=binding()
+  const response=Promise.withResolvers()
+  let began=false
+  const result=original.run(undefined,()=>{began=true;return response.promise},()=>Error('denied'))
+  await waitFor(()=>began)
+  state.denied=true
+  response.resolve('private')
+  await assert.rejects(result,/denied/)
+  state.denied=false
+  state.hold=Promise.withResolvers()
+  publish(2,1)
+  await refresh()
+  await delay(40)
+  publish(null)
+  await refresh()
+  assert(!binding())
+  state.hold.resolve()
+  await delay(50)
+  assert.deepEqual(mounts,[1])
+  assert.equal(await original.allowed(),false)
+})
+
+test('busy release waits, failed activation rolls back once, quarantine survives restart and clears for a fix',async t=>{
+  const {state,publish,binding,refresh,restart,reports,mounts,disk}=await setup(t)
+  state.busy=true
+  publish(2,1)
+  await refresh()
+  await delay(60)
+  assert.deepEqual(mounts,[1])
+  state.busy=false
+  state.reject=2
+  await refresh()
+  await waitFor(()=>reports.at(-1)?.failure==='activation')
+  assert.deepEqual(mounts,[1,2,1])
+  assert.equal(binding().revision,1)
+  assert((await disk()).rejected)
+  await restart()
+  await refresh()
+  await waitFor(()=>reports.length===3)
+  assert.deepEqual(mounts,[1,2,1,1])
+  publish(3,1)
+  await refresh()
+  await waitFor(()=>reports.at(-1)?.applied===3)
+  assert.equal(binding().revision,3)
+  assert(!(await disk()).rejected)
+})
+
+test('unavailable catalog suspends the managed app and restores the verified disk copy when reachable',async t=>{
+  const {state,binding,refresh,reports,disk}=await setup(t)
+  const snapshot=await disk()
+  state.offline=true
+  await refresh()
+  assert(!binding())
+  state.offline=false
+  await refresh()
+  await waitFor(()=>reports.length===2)
+  assert.deepEqual(await disk(),snapshot)
+  assert(await binding().allowed())
+})
