@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -37,6 +38,20 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/mcp':
             if self.headers.get('Authorization') != 'Bearer '+token:
                 return self.challenge()
+            # One real notification for the discovery race. The first proof
+            # fails before the client can request a list from this server.
+            marker = Path(__file__+'.notify')
+            if marker.exists():
+                marker.unlink()
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/event-stream')
+                self.end_headers()
+                limit = time.monotonic()+8
+                while not Path(__file__+'.missed').exists() and time.monotonic()<limit:
+                    time.sleep(0.02)
+                self.wfile.write(b'data: {"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n\n')
+                self.wfile.flush()
+                return
             return self.reply(None, 405)
         self.reply(None, 404)
 
@@ -67,9 +82,15 @@ class Handler(BaseHTTPRequestHandler):
         if request['method'] == 'initialize':
             with Path(__file__+'.connections').open('a') as f: f.write('init\n')
             result = dict(protocolVersion=request['params']['protocolVersion'],
-                          capabilities=dict(tools={}), serverInfo=dict(name='synthetic', version='1'))
+                          capabilities=dict(tools=dict(listChanged=Path(__file__+'.notify').exists())),
+                          serverInfo=dict(name='synthetic', version='1'))
         if request['method'] == 'tools/list':
             with Path(__file__+'.lists').open('a') as f: f.write('list\n')
+            if Path(__file__+'.pause').exists():
+                Path(__file__+'.listing').write_text(str(time.time_ns()//1000000))
+                limit = time.monotonic()+20
+                while Path(__file__+'.pause').exists() and time.monotonic()<limit:
+                    time.sleep(0.05)
             schema = dict(type='object', properties={})
             result = dict(tools=[dict(name='sample', inputSchema=schema)])
             if owner:

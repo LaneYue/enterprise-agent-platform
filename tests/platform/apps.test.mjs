@@ -322,3 +322,76 @@ test('a pending discovery cannot outlive its connection or withdrawal, or overla
   assert(!binding())
   assert.equal(attempts,1)
 })
+
+test('a native refresh invalidates the queued retry on success or refusal',async t=>{
+  const {state,binding,refresh}=await setup(t)
+  const app=binding(),{signal}=new AbortController()
+  let now=Date.now()
+  t.mock.method(Date,'now',()=>now)
+  for(const denied of [false,true]) {
+    const queued=Promise.withResolvers(),finish=Promise.withResolvers()
+    const retry=active=>{queued.resolve(active);return finish.promise}
+    state.checkOffline=true
+    assert(!await app.allowed(signal,retry))
+    now+=3000
+    await refresh()
+    const active=await queued.promise
+    assert(active())
+    state.checkOffline=false
+    state.denied=denied
+    if(await app.allowed(signal,retry))app.toolsReady(signal)
+    assert(!active())
+    finish.resolve()
+    await delay(0)
+  }
+})
+
+test('a new target can recover a denied discovery once without remounting the same release',async t=>{
+  const {state,binding,refresh,reports,mounts}=await setup(t)
+  const app=binding(),{signal}=new AbortController()
+  let attempts=0
+  const discover=async active=>{
+    if(!active())return
+    attempts++
+    if(await app.allowed(signal,discover,active))app.toolsReady(signal)
+  }
+  state.denied=true
+  assert(!await app.allowed(signal,discover))
+  state.denied=false
+  await refresh()
+  assert.equal(attempts,0)
+  const target=sha('same version re-enabled between polls')
+  state.items=[{...state.items[0],target}]
+  await waitFor(async()=>{await refresh();return reports.at(-1)?.target===target})
+  assert.equal(attempts,1)
+  state.items=[{...state.items[0],target:sha('another source added')}]
+  await refresh()
+  assert.equal(attempts,1)
+  assert.deepEqual(mounts,[1])
+  assert.equal(binding(),app)
+})
+
+test('a generation expiring during app-check cannot publish tools or arm a retry',async t=>{
+  const {state,binding}=await setup(t)
+  const app=binding(),{signal}=new AbortController()
+  for(const offline of [false,true]) {
+    state.checkOffline=offline
+    let current=true
+    const checking=app.allowed(signal,assert.fail,()=>current)
+    current=false
+    assert.equal(await checking,false)
+    assert.equal(app.pendingTools,undefined)
+  }
+})
+
+test('an unavailable result check never queues a completed write for replay',async t=>{
+  const {state,binding,refresh}=await setup(t)
+  const app=binding()
+  let writes=0
+  const write=async()=>{writes++;state.checkOffline=true}
+  await assert.rejects(app.run(undefined,write,done=>Error(done?'check result':'blocked')),/check result/)
+  state.checkOffline=false
+  await refresh()
+  assert.equal(app.pendingTools,undefined)
+  assert.equal(writes,1)
+})

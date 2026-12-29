@@ -16,7 +16,7 @@ export function apply(ctx) {
     async *stream({purpose,messages,tools=[]}) {
       const current=messages.slice(messages.findLastIndex(m=>m.role==='user'))
       // Skill loading may inject another user message in the same step.
-      const managed=[...JSON.stringify(messages).matchAll(/APP32-(NOTION|LINEAR|DOCS|MINUTES|PRIOR|RECONNECTED|BLOCK|SCHEDULE|CHANGED|WAKE|OWN|HEALED|WRITE|NATIVEWRITE|REVOKED|BUSY)/g)].at(-1)?.[1]
+      const managed=[...JSON.stringify(messages).matchAll(/APP32-(NOTION|LINEAR|DOCS|MINUTES|PRIOR|RECONNECTED|BLOCK|SCHEDULE|CHANGED|WAKE|OWN|HEALED|WRITE|NATIVEWRITE|REVOKED|BUSY|FIRST|RESTORED|REGRANT|RELOGIN|POSTCHECK)/g)].at(-1)?.[1]
       const called=id=>(managed?messages:current).findLast(m=>m.role==='tool'&&m.toolCallId===id)
       const official={NOTION:'notion',NATIVEWRITE:'notion',OWN:'notion',LINEAR:'linear',DOCS:'tencent-docs'}[managed]
       const prefix='mcp__'+(official??'workthink-minutes')+'__'
@@ -39,6 +39,10 @@ test -f /tmp/qa32-next
 .venv/bin/python -c 'import wt_probe;print("WT_TOTAL="+str(wt_probe.total()))'`})
         const result=called('office-env')
         text=!result.isError&&JSON.stringify(result).includes('WT_TOTAL=100')?'项目合计 100':'本地安装失败'
+      }else if(!purpose&&managed==='POSTCHECK') {
+        const result=called('write-once')
+        if(!result)return yield* call('write-once',prefix+'update',{})
+        text=result.isError&&JSON.stringify(result).includes('操作可能已生效')?'WRITE VERIFY':'FAILED'
       }else if(!purpose&&['WRITE','NATIVEWRITE','REVOKED'].includes(managed)) {
         const actions=['update','send','delete']
         const result=name=>called(managed+'-'+name)
@@ -51,7 +55,12 @@ test -f /tmp/qa32-next
       }else if(!purpose&&managed) {
         const id=managed.toLowerCase()
         const read=called(id+'-read'),skill=called(id+'-skill')
-        if(!skill&&!official)return yield* call(id+'-skill','skill',{name:'app-minutes'})
+        if(!skill&&!official){
+          // Inspect the first model step, before the skill can change its snapshot.
+          if(['FIRST','RESTORED','REGRANT','RELOGIN'].includes(managed)&&tools.filter(t=>t.name===notes).length!==1)
+            throw Error('Expected exactly one minutes tool on the first step')
+          return yield* call(id+'-skill','skill',{name:'app-minutes'})
+        }
         if(!read)return yield* call(id+'-read',notes,{})
         const note=/OWNER=(Test[A-Z]+) DUE=(\d{4}-\d{2}-\d{2})/.exec(JSON.stringify(read))
         const version=/MINUTES-V(\d)/.exec(JSON.stringify(skill)??'')?.[1]

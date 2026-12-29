@@ -28,17 +28,22 @@ async function request(action,input,signal) {
 
 // The existing catalog poll drives retries. DSH serializes refreshTools with
 // native list changes and aborts this signal on logout or connection replacement.
-async function retryDiscovery(entry) {
-  const pending=entry.pendingTools
+async function retryDiscovery(entry,target) {
+  let pending=entry.pendingTools
   if(pending.signal.aborted) {
     entry.pendingTools=undefined
     return
   }
+  // A disable/enable pair may fall entirely between polls. A new target
+  // permits one fresh check even if the previous target was denied.
+  if(pending.target!==target) {
+    pending=entry.pendingTools={...pending,target,after:0,delay:0}
+  }
   if(pending.after>Date.now())return
   pending.after=Infinity
-  try {await pending.refresh()}
+  try {await pending.refresh(()=>entry.pendingTools===pending)}
   finally {
-    pending.delay=Math.min(60000,pending.delay*2)
+    pending.delay=Math.min(60000,pending.delay*2||3000)
     pending.after=Date.now()+pending.delay
   }
 }
@@ -127,13 +132,20 @@ export function distribute(ctx,home,call=request,mount=attach) {
         return active()&&!abort?.aborted&&error.message==='network'?'unavailable':'denied'
       }
     }
-    entry.allowed=async (abort,refresh)=>{
+    entry.allowed=async (abort,refresh,eligible)=>{
+      const target=desired.get(id)?.target
       const access=await check(abort)
       // Only DSH tool discovery supplies a refresh callback. Never queue a
       // business operation, a skill read or an account action for replay.
-      if(refresh&&!abort.aborted) {
-        if(entry.pendingTools?.signal!==abort||access==='denied')entry.pendingTools=undefined
-        if(access==='unavailable')entry.pendingTools??={signal:abort,refresh,delay:3000,after:Date.now()+3000}
+      if(refresh) {
+        if(abort.aborted||signal.aborted||eligible&&!eligible())return false
+        if(entry.pendingTools?.signal!==abort)entry.pendingTools=undefined
+        if(access==='denied') {
+          // Invalidate already queued work. No timer can retry this target.
+          entry.pendingTools={signal:abort,refresh,target,after:Infinity}
+        } else if(access==='unavailable') {
+          entry.pendingTools??={signal:abort,refresh,target,delay:3000,after:Date.now()+3000}
+        }
       }
       return access==='allowed'
     }
@@ -263,8 +275,9 @@ export function distribute(ctx,home,call=request,mount=attach) {
     desired=targets??new Map()
     for(const [id,job] of jobs)if(desired.get(id)?.target!==job.target)job.stop.abort()
     for(const [id,entry] of live) {
-      if(!accepted(desired.get(id),entry.revision))await unload(id)
-      else if(entry.pendingTools)void retryDiscovery(entry).catch(()=>ctx.logger.warn('应用工具发现暂不可用，将自动重试。'))
+      const target=desired.get(id)
+      if(!accepted(target,entry.revision))await unload(id)
+      else if(entry.pendingTools)void retryDiscovery(entry,target.target).catch(()=>ctx.logger.warn('应用工具发现暂不可用，将自动重试。'))
     }
     if(!targets)return
     storage??=await localStore(home)

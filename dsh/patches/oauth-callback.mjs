@@ -10,12 +10,20 @@ export function oauthCallback(input, replaceOnce) {
     '\t\t\tif (record.distributed) record.refreshTools = refreshTools;',
     '\t\t}',
   ].join('\n'))
+  // Native list changes and WorkThink retries share syncChain. The earlier
+  // sync may have satisfied or cancelled a retry before it reaches the head.
+  input = replaceOnce(input, 'async function refreshTools() {', 'async function refreshTools(stillNeeded) {')
+  input = replaceOnce(input, 'await enqueueSync(record);', 'await enqueueSync(record, stillNeeded);')
+  input = replaceOnce(input, 'function enqueueSync(record) {', 'function enqueueSync(record, stillNeeded) {')
+  input = replaceOnce(input, '}, disposers, () => isCurrent(record));',
+    '}, disposers, () => isCurrent(record) && (!record.distributed || ' +
+    '(record.expired === void 0 && (!stillNeeded || stillNeeded()))));')
   const queued = 'disposers = await syncTools(record.wire.client, ctx, {'
   input = replaceOnce(input, queued, queued + '\n\t\t\t\t\tdistributed: record.distributed, refreshTools: record.refreshTools,')
   const sync = 'async function syncTools(client, ctx, opts, previous, eligible = () => true) {'
   input = replaceOnce(input, sync, sync + '\n' + [
     '\tconst distributed = opts.distributed;',
-    '\tif (distributed && !await distributed.allowed(opts.signal, opts.refreshTools)) return previous;',
+    '\tif (distributed && (!eligible() || !await distributed.allowed(opts.signal, opts.refreshTools, eligible))) return previous;',
   ].join('\n'))
   const published = 'opts.recovery?.publish(sends);'
   input = replaceOnce(input, published, published + '\n\tdistributed?.toolsReady?.(opts.signal);')
