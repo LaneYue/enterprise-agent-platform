@@ -65,9 +65,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(None, 202)
         result = {}
         if request['method'] == 'initialize':
+            with Path(__file__+'.connections').open('a') as f: f.write('init\n')
             result = dict(protocolVersion=request['params']['protocolVersion'],
                           capabilities=dict(tools={}), serverInfo=dict(name='synthetic', version='1'))
         if request['method'] == 'tools/list':
+            with Path(__file__+'.lists').open('a') as f: f.write('list\n')
             schema = dict(type='object', properties={})
             result = dict(tools=[dict(name='sample', inputSchema=schema)])
             if owner:
@@ -88,5 +90,8 @@ class Handler(BaseHTTPRequestHandler):
                 result = dict(content=[dict(type='text', text='OWNER='+owner+' DUE='+due)])
         self.reply(dict(jsonrpc='2.0', id=request['id'], result=result))
 
-HTTPServer(('127.0.0.1', int(issuer.split(':')[-1])), Handler).serve_forever()
+server = HTTPServer(('127.0.0.1', int(issuer.split(':')[-1])), Handler)
+server.timeout = 0.5
+while not Path(__file__+'.stop').exists():
+    server.handle_request()
 `

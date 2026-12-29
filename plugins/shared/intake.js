@@ -7,7 +7,7 @@ export async function post(config,action,body,extra={},signal) {
   const timeout=AbortSignal.timeout(action==='snapshot'?45000:3500)
   const result=await fetch(url,{method:'POST',headers:{authorization:'Bearer '+config.key,...extra},body,
     redirect:'error',signal:signal?AbortSignal.any([timeout,signal]):timeout})
-  if (!result.ok) throw Error('platform unavailable')
+  if (!result.ok) throw Object.assign(Error('platform unavailable'),{httpStatus:result.status})
   return result
 }
 

@@ -167,6 +167,7 @@ async function setup(t) {
       return releases.get(body.revision)
     }
     if(action==='app-report') {reports.push(body);return}
+    if(state.checkOffline)throw Error('network')
     if(state.denied)throw Error('withdrawn')
     return {digest:releases.get(body.revision).digest}
   }
@@ -254,4 +255,70 @@ test('unavailable catalog suspends the managed app and restores the verified dis
   await waitFor(()=>reports.length===2)
   assert.deepEqual(await disk(),snapshot)
   assert(await binding().allowed())
+})
+
+test('only failed discovery retries, with bounded backoff until DSH publishes the tools',async t=>{
+  const {state,binding,refresh,reports,mounts}=await setup(t)
+  const app=binding(),{signal}=new AbortController()
+  let now=Date.now(),attempts=0,listed=0
+  t.mock.method(Date,'now',()=>now)
+  const tick=async ms=>{now+=ms;await refresh();await delay(0)}
+  const discover=async()=>{
+    attempts++
+    if(!await app.allowed(signal,discover))return
+    // Passing the gate alone is not a successful tools/list.
+    if(++listed===2)app.toolsReady(signal)
+  }
+  state.checkOffline=true
+  await assert.rejects(app.run(signal,assert.fail,()=>Error('blocked')),/blocked/)
+  await tick(9000)
+  assert.equal(attempts,0)
+  await discover()
+  for(const ms of [3000,6000,12000,24000,48000,60000,60000]){
+    const before=attempts
+    await tick(ms-1)
+    assert.equal(attempts,before)
+    await tick(1)
+    assert.equal(attempts,before+1)
+  }
+  state.checkOffline=false
+  await tick(60000)
+  await tick(60000)
+  await tick(60000)
+  assert.equal(listed,2)
+  assert.deepEqual(mounts,[1])
+  assert.equal(reports.length,1)
+})
+
+test('a pending discovery cannot outlive its connection or withdrawal, or overlap another attempt',async t=>{
+  const {state,binding,refresh,publish}=await setup(t)
+  const app=binding(),first=new AbortController(),second=new AbortController()
+  let now=Date.now(),attempts=0
+  t.mock.method(Date,'now',()=>now)
+  const tick=async()=>{now+=60000;await refresh();await delay(0)}
+  const hold=Promise.withResolvers()
+  const retry=async()=>{attempts++;await hold.promise}
+  state.checkOffline=true
+  assert(!await app.allowed(first.signal,retry))
+  first.abort()
+  await tick()
+  assert.equal(attempts,0)
+  assert(!await app.allowed(second.signal,retry))
+  app.toolsReady(first.signal)
+  await tick()
+  await tick()
+  assert.equal(attempts,1)
+  hold.resolve()
+  await delay(0)
+  state.checkOffline=false
+  state.denied=true
+  assert(!await app.allowed(second.signal,retry))
+  await tick()
+  assert.equal(attempts,1)
+  state.checkOffline=true
+  assert(!await app.allowed(second.signal,retry))
+  publish(null)
+  await tick()
+  assert(!binding())
+  assert.equal(attempts,1)
 })

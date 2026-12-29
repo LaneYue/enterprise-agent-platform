@@ -3,11 +3,22 @@
 export function oauthCallback(input, replaceOnce) {
   // Pin the release to the native tool generation, including retries. Never
   // look up a replacement connector by name when an old tool is invoked.
+  const opened = 'current = record;\n\t\tstatus.opened();'
+  input = replaceOnce(input, opened, opened + '\n' + [
+    '\t\tif (process.env.WORKTHINK_MANAGED === "1") {',
+    '\t\t\trecord.distributed = ctx.get("workthinkApps")?.binding(config.serverName);',
+    '\t\t\tif (record.distributed) record.refreshTools = refreshTools;',
+    '\t\t}',
+  ].join('\n'))
+  const queued = 'disposers = await syncTools(record.wire.client, ctx, {'
+  input = replaceOnce(input, queued, queued + '\n\t\t\t\t\tdistributed: record.distributed, refreshTools: record.refreshTools,')
   const sync = 'async function syncTools(client, ctx, opts, previous, eligible = () => true) {'
   input = replaceOnce(input, sync, sync + '\n' + [
-    '\tconst distributed = process.env.WORKTHINK_MANAGED === "1" ? ctx.get("workthinkApps")?.binding(opts.serverName) : undefined;',
-    '\tif (distributed && !await distributed.allowed(opts.signal)) return previous;',
+    '\tconst distributed = opts.distributed;',
+    '\tif (distributed && !await distributed.allowed(opts.signal, opts.refreshTools)) return previous;',
   ].join('\n'))
+  const published = 'opts.recovery?.publish(sends);'
+  input = replaceOnce(input, published, published + '\n\tdistributed?.toolsReady?.(opts.signal);')
   const send = 'const send = async (args, execution) => {'
   input = replaceOnce(input, send, 'const invoke = async (args, execution) => {')
   const register = 'sends.set(tool.name, send);'

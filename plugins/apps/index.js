@@ -19,7 +19,28 @@ export function apply(ctx) {
 async function request(action,input,signal) {
   try {
     return await (await post(await intake(),action,JSON.stringify(input),{},signal)).json()
-  } catch {throw Error('network')}
+  } catch(error) {
+    const status=error.httpStatus
+    if(action==='app-check'&&status>=400&&status<500&&status!==408&&status!==429)throw Error('denied')
+    throw Error('network')
+  }
+}
+
+// The existing catalog poll drives retries. DSH serializes refreshTools with
+// native list changes and aborts this signal on logout or connection replacement.
+async function retryDiscovery(entry) {
+  const pending=entry.pendingTools
+  if(pending.signal.aborted) {
+    entry.pendingTools=undefined
+    return
+  }
+  if(pending.after>Date.now())return
+  pending.after=Infinity
+  try {await pending.refresh()}
+  finally {
+    pending.delay=Math.min(60000,pending.delay*2)
+    pending.after=Date.now()+pending.delay
+  }
 }
 
 async function personallyInstalled(home,app) {
@@ -81,6 +102,7 @@ export function distribute(ctx,home,call=request,mount=attach) {
     const entry=live.get(id)
     if(!entry)return
     live.delete(id)
+    entry.pendingTools=undefined
     try {await entry.dispose()} finally {
       bindings.delete(serverName(entry.app))
       reported.delete(id)
@@ -94,12 +116,29 @@ export function distribute(ctx,home,call=request,mount=attach) {
     const personal=await personallyInstalled(home,app)
     const entry={app,revision,digest,record,personal,assets:release.assets,calls:0}
     const active=()=>!signal.aborted&&live.get(id)===entry&&accepted(desired.get(id),revision)
-    entry.allowed=async abort=>{
-      if(!active())return false
+    const check=async abort=>{
+      if(signal.aborted||abort?.aborted||!accepted(desired.get(id),revision))return 'denied'
+      // An already authorized server can begin discovery before mount settles.
+      if(live.get(id)!==entry)return 'unavailable'
       try {
         const proof=await call('app-check',{id,revision},abort?AbortSignal.any([abort,signal]):signal)
-        return proof.digest===digest&&active()
-      } catch {return false}
+        return proof.digest===digest&&active()&&!abort?.aborted?'allowed':'denied'
+      } catch(error) {
+        return active()&&!abort?.aborted&&error.message==='network'?'unavailable':'denied'
+      }
+    }
+    entry.allowed=async (abort,refresh)=>{
+      const access=await check(abort)
+      // Only DSH tool discovery supplies a refresh callback. Never queue a
+      // business operation, a skill read or an account action for replay.
+      if(refresh&&!abort.aborted) {
+        if(entry.pendingTools?.signal!==abort||access==='denied')entry.pendingTools=undefined
+        if(access==='unavailable')entry.pendingTools??={signal:abort,refresh,delay:3000,after:Date.now()+3000}
+      }
+      return access==='allowed'
+    }
+    entry.toolsReady=abort=>{
+      if(entry.pendingTools?.signal===abort)entry.pendingTools=undefined
     }
     entry.run=async (abort,invoke,denied)=>{
       entry.calls++
@@ -223,7 +262,10 @@ export function distribute(ctx,home,call=request,mount=attach) {
     if(signal.aborted)return
     desired=targets??new Map()
     for(const [id,job] of jobs)if(desired.get(id)?.target!==job.target)job.stop.abort()
-    for(const id of live.keys())if(!accepted(desired.get(id),live.get(id).revision))await unload(id)
+    for(const [id,entry] of live) {
+      if(!accepted(desired.get(id),entry.revision))await unload(id)
+      else if(entry.pendingTools)void retryDiscovery(entry).catch(()=>ctx.logger.warn('应用工具发现暂不可用，将自动重试。'))
+    }
     if(!targets)return
     storage??=await localStore(home)
     for(const id of await storage.saved())if(!targets.has(id)&&!jobs.has(id)) {
