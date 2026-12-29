@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { intake, post } from '../shared/intake.js'
-import { accountKey, manifest, packageName, serverName, validId } from './release.js'
-import { localStore, prepare } from './install.js'
+import { accountKey, artwork, manifest, packageName, serverName, validId } from './release.js'
+import { localStore, prepare, verifyRelease } from './install.js'
 import { apply as connect, registerSkill } from './connector.js'
 
 export function apply(ctx) {
@@ -66,7 +66,15 @@ export function distribute(ctx,home,call=request,mount=attach) {
     binding:server=>bindings.get(server),
     account:key=>[...live.values()].find(entry=>!entry.personal&&accountKey(entry.app)===key),
     owns:name=>[...live.values()].some(({app,personal})=>!personal&&app.kind==='official'&&packageName(app)===name),
-    custom:()=>[...live.values()].filter(({app})=>app.kind==='custom').map(({app})=>({key:accountKey(app),title:app.title})),
+    custom:()=>[...live.values()].filter(({app})=>app.kind==='custom').map(({app,revision})=>({
+      id:app.id,key:accountKey(app),title:app.title,revision,ui:app.ui,
+    })),
+    async picture(id,revision,role) {
+      const entry=live.get(id)
+      if(!entry||entry.revision!==revision||!Object.hasOwn(artwork,role))return
+      const bytes=entry.assets?.[artwork[role]]
+      if(bytes&&await entry.allowed())return bytes
+    },
   })
 
   async function unload(id) {
@@ -84,7 +92,7 @@ export function distribute(ctx,home,call=request,mount=attach) {
     const {app,revision,digest}=release
     const id=app.id,server=serverName(app)
     const personal=await personallyInstalled(home,app)
-    const entry={app,revision,digest,record,personal,calls:0}
+    const entry={app,revision,digest,record,personal,assets:release.assets,calls:0}
     const active=()=>!signal.aborted&&live.get(id)===entry&&accepted(desired.get(id),revision)
     entry.allowed=async abort=>{
       if(!active())return false
@@ -134,7 +142,7 @@ export function distribute(ctx,home,call=request,mount=attach) {
     let current=live.get(id)
     if(current) {
       try {
-        await store.verify(current.record,current.app)
+        await store.verify(current.record,current.app,current.assets)
         if(!accepted(target,current.revision)||current.personal!==await personallyInstalled(home,current.app))throw Error()
       } catch {
         await unload(id)
@@ -156,8 +164,8 @@ export function distribute(ctx,home,call=request,mount=attach) {
     }
     // Reuse only a release still explicitly authorized by this generation.
     if(!current&&accepted(target,disk.revision)) {
-      const saved=await fetchRelease(disk.revision)
-      const intact=disk.digest===saved.digest&&await store.verify(disk,saved.app).then(()=>true,()=>false)
+      const saved=await verifyRelease(await fetchRelease(disk.revision))
+      const intact=disk.digest===saved.digest&&await store.verify(disk,saved.app,saved.assets).then(()=>true,()=>false)
       if(intact&&valid()) {
         await activate(saved,disk)
         if(disk.revision===revision)return receipt(target)

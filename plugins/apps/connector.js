@@ -1,11 +1,11 @@
 import { accountKey, credentialKey, serverName } from './release.js'
 
 const label=zh=>({zh,en:zh})
-function personalCopy(title) {
+function personalCopy(title,ui) {
   return {
-    title:label('个人账号'),connect:label('连接'),
+    title:label(ui.accountTitle??'个人账号'),connect:label(ui.connectLabel??'连接'),
     activation:{title:label('连接 '+title),body:label('请使用本人账号登录')},
-    detail:{disconnected:label('连接后即可在对话中使用'),waitingBrowser:label('请在授权页确认'),
+    detail:{disconnected:label(ui.connectHint??'连接后即可在对话中使用'),waitingBrowser:label('请在授权页确认'),
       authorizing:label('正在连接'),connecting:label('正在连接'),connected:label('已连接本人账号'),
       rejected:label('请重新连接'),scope:label('权限不足')},
     signOut:{title:label('退出登录'),body:label('退出当前账号')},
@@ -25,7 +25,7 @@ export function connection(app) {
 export function apply(ctx,app) {
   const server=serverName(app)
   ctx.mcpManager.register(server,connection(app))
-  ctx.effect(()=>ctx.mcpAccounts.register({server,copy:personalCopy(app.title)}))
+  ctx.effect(()=>ctx.mcpAccounts.register({server,copy:personalCopy(app.title,app.ui)}))
 }
 
 export function registerSkill(ctx,release,allowed) {

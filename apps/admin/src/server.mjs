@@ -161,7 +161,7 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
       try {return send(res,200,await importData(pool,await input(req,origin,6*1024*1024)))}
       finally {actions.delete(':import')}
     }
-    const body=await input(req,origin,256*1024)
+    const body=await input(req,origin,path==='/api/apps'?2*1024*1024:256*1024)
     if(path==='/api/admin-account') {
       const key=digest(session)
       check(sessions.get(key)?.setup,403,'请通过本机一次性入口设置管理员账号。')

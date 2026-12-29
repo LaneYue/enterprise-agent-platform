@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import sharp from 'sharp'
 import { test } from 'node:test'
 import { gzipSync,gunzipSync } from 'node:zlib'
 import { mkdtemp,mkdir,rm,readFile,writeFile } from 'node:fs/promises'
@@ -6,13 +8,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pack,inspectBundle } from '../../plugins/apps/bundle.js'
-import { manifest,identity,sha,credentialKey } from '../../plugins/apps/release.js'
-import { prepare } from '../../plugins/apps/install.js'
+import { artwork,manifest,identity,sha,credentialKey } from '../../plugins/apps/release.js'
+import { localStore,prepare,verifyRelease } from '../../plugins/apps/install.js'
 import { distribute } from '../../plugins/apps/index.js'
 import { appRequest } from '../../apps/platform/src/apps.mjs'
 import { createPersonalConnectors } from '../../dsh/patches/personal-connectors.mjs'
 
-const custom=manifest({id:'meetings',kind:'custom',title:'项目会议',endpoint:'https://office.example.org/mcp',skill:'读取纪要。'})
+const custom=manifest({id:'meetings',kind:'custom',title:'项目会议',endpoint:'https://office.example.org/mcp',
+  ui:{description:'核对会议待办。'},skill:'读取纪要。'})
 
 test('personal-only app releases cannot shadow core or official identities or carry credentials',()=>{
   for(const values of [{id:'feishu'},{id:'notion'},{id:'workthink-data'},{id:'../file'},{id:'a--b'},
@@ -33,22 +36,67 @@ test('personal-only app releases cannot shadow core or official identities or ca
   assert.equal(credentialKey(updated),credentialKey(custom))
 })
 
-test('old tool lists remain verifiable without changing the personal OAuth identity',async()=>{
-  assert.equal(custom.tools,undefined)
-  for(const tools of [[],['notes']]){
-    const legacy={...custom,tools}
-    const {archive}=await pack(legacy,1)
-    assert.deepEqual(await inspectBundle(archive.toString('base64')),legacy)
-    assert.equal(identity(legacy),identity(custom))
-    assert.equal(credentialKey(legacy),credentialKey(custom))
-  }
+test('only v2 declarative UI can change artwork and copy without rotating OAuth identity',async()=>{
+  const ui={...artwork,description:'第二版',connectLabel:'连接纪要',accountTitle:'纪要账号',connectHint:'查看待办。'}
+  const changed=manifest({...custom,ui})
+  assert.equal(credentialKey(changed),credentialKey(custom))
+  assert.equal(identity(changed),identity(custom))
+  assert.throws(()=>manifest({...custom,tools:['notes']}))
+  assert.throws(()=>manifest({kind:'official',id:'linear',ui}))
+  for(const config of [undefined,null,{}, {...ui,description:''},{...ui,script:'run()'},
+    {...ui,connectLabel:'a'.repeat(25)},{...ui,icon:'assets/../foo.png'},{...ui,preview:'https://example.org/image.png'},
+    {...ui,description:'<img>'},{...ui,connectHint:'access_token=private'}])
+    assert.throws(()=>manifest({...custom,ui:config}))
+  const {archive}=await pack(custom,1)
+  const raw=gunzipSync(archive)
+  const start=raw.indexOf('"workthinkFormat":2')
+  assert(start>0)
+  raw.write('"workthinkFormat":1',start)
+  await assert.rejects(inspectBundle(gzipSync(raw).toString('base64')),/重新打包/)
+})
+
+test('PNG files survive import and cold verification, arbitrary inputs or a compromised snapshot fail',async t=>{
+  const app=manifest({...custom,ui:{...custom.ui,...artwork}})
+  const image=(width,height)=>sharp(randomBytes(width*height*3),{raw:{width,height,channels:3}}).png().toBuffer()
+  const assets={[artwork.icon]:await image(32,32),[artwork.preview]:await image(400,190)}
+  const {archive,digest}=await pack(app,2,assets)
+  assert(archive.length>144*1024)
+  const input={app,archive:archive.toString('base64'),revision:2,digest}
+  const verified=await verifyRelease(input)
+  assert.deepEqual(verified.assets,assets)
+  await assert.rejects(verifyRelease({...input,revision:1}),/integrity/)
+  await assert.rejects(verifyRelease({...input,app:custom}),/integrity/)
+  for(const invalid of [Buffer.from('<svg/>'),Buffer.alloc(65*1024),await image(42,32),
+    await image(257,257),assets[artwork.icon].subarray(0,50),Buffer.concat([assets[artwork.icon],Buffer.from('js')])])
+    await assert.rejects(pack(app,2,{...assets,[artwork.icon]:invalid}))
+  await assert.rejects(pack(app,1))
+  await assert.rejects(pack(app,1,{...assets,'assets/extra.js':Buffer.alloc(2)}))
+  const home=await mkdtemp(join(tmpdir(),'wt-png-'))
+  t.after(()=>rm(home,{recursive:true,force:true}))
+  const store=await localStore(home),record=await store.stage(verified)
+  await store.verify(record,app,assets)
+  await writeFile(join(home,'managed-apps',record.ref,artwork.icon),Buffer.alloc(assets[artwork.icon].length))
+  await assert.rejects(store.verify(record,app,assets),/integrity/)
+})
+
+test('image handler requires the owning live workspace and exact role and version URL',async()=>{
+  const lookups=[]
+  const policy=createPersonalConnectors('1','owner',()=>[],0,null,null,()=>({picture:(...args)=>lookups.push(args)}))
+  const owner={username:'owner',isAdmin:false}
+  const path='/api/workthink-apps/meetings/2/icon.png'
+  for(const url of [path+'/extra',path+'?url=elsewhere',path.replace('icon','../preview'),path.replace('/2/','/0/')])
+    assert.equal(await policy.picture(url,owner,()=>true),undefined)
+  assert.equal(await policy.picture(path,{...owner,username:'other'},()=>true),undefined)
+  assert.equal(await policy.picture(path,owner,()=>false),undefined)
+  await policy.picture(path,owner,()=>true)
+  assert.deepEqual(lookups,[['meetings',2,'icon']])
 })
 
 test('custom archive is reproducible, inspected without execution and cannot replace its entry',async()=>{
   const {archive,digest}=await pack(custom,2)
   assert.equal((await pack(custom,2)).digest,digest)
   assert.notEqual((await pack(custom,3)).digest,digest)
-  assert.deepEqual(await inspectBundle(archive.toString('base64')),custom)
+  assert.deepEqual((await inspectBundle(archive.toString('base64'))).app,custom)
   const raw=gunzipSync(archive)
   const marker=raw.indexOf('export const apply')
   assert(marker>0)

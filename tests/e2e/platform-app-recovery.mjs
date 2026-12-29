@@ -59,6 +59,7 @@ await withLab(async lab=>{
     await publish(sample)
     await grant('minutes',all)
     await synced(user.name,'minutes',1)
+    await click(page,'打开 项目纪要')
     await mock.connect(user,page)
     const v1=await snapshot('minutes')
     // Fail just the application index in this throwaway database. The native
@@ -76,6 +77,7 @@ await withLab(async lab=>{
       console.log('Original personal app still works after withdrawal and during a managed catalog outage')
     } finally {await pool.query('GRANT SELECT ON app_targets TO wt_web')}
     await click(page,'应用')
+    await click(page,'打开 项目纪要')
     await page.locator('[data-connector-account-key="mcp:workthink-minutes"][data-connector-account="connected"]').waitFor()
     assert.deepEqual(await snapshot('minutes'),v1)
     assert.equal(await mock.count('exchanges'),1)
@@ -117,6 +119,7 @@ await withLab(async lab=>{
     await assert.rejects(appRequest(pool,rebuilt,'app-check',{id:'minutes',revision:2}),{status:403})
     await synced(user.name,'minutes',3)
     await click(page,'应用')
+    await click(page,'打开 项目纪要')
     const account=page.locator('[data-connector-account-key="mcp:workthink-minutes"]')
     await account.getByRole('button',{name:'连接',exact:true}).waitFor()
     assert.equal(await replacement.count('exchanges'),0)
@@ -127,6 +130,7 @@ await withLab(async lab=>{
     assert.equal(await replacement.count('calls'),1)
     console.log('Changed endpoint required a new grant and refused old configuration')
     await click(page,'应用')
+    await click(page,'打开 项目纪要')
     await click(account,'退出登录')
     await click(page.getByRole('dialog'),'退出登录')
     await account.getByRole('button',{name:'连接',exact:true}).waitFor()

@@ -13,13 +13,18 @@ async function renderApps(root,overview,signal) {
 
   function edit(kind,current,versions=[]) {
     const custom=kind==='custom'
-    let proof,reading=false
+    let proof,reading=false,archive,sourceRevision,images={},importFailed=false
     dialog(current?'更新应用 · '+current.manifest.title:custom?'添加自定义应用':'添加官方应用','测试配置',async()=>{
       if(reading)throw Error('正在读取应用包，请稍后再试。')
+      if(importFailed)throw Error('本次导入未成功，请重新选择应用包，或取消后重新打开。')
       const app={kind,id:id.value.trim(),skill:skill.value}
-      if(custom)Object.assign(app,{title:title.value.trim(),endpoint:endpoint.value.trim(),
-        clientId:clientId.value.trim(),scope:scope.value.trim()})
-      const input={id:app.id,app,publication:current?.publication}
+      if(custom) {
+        const ui={...images,description:description.value.trim()}
+        for(const [name,control] of Object.entries(copy))if(control.value.trim())ui[name]=control.value.trim()
+        Object.assign(app,{title:title.value.trim(),endpoint:endpoint.value.trim(),ui,
+          clientId:clientId.value.trim(),scope:scope.value.trim()})
+      }
+      const input={id:app.id,app,publication:current?.publication,archive,sourceRevision}
       if(proof) {
         const result=await api({...input,action:'publish',proof})
         return '已发布第 '+result.revision+' 版。'+(current?'原有分发范围保留。':'请在「用户组与授权」中下发。')
@@ -44,7 +49,21 @@ async function renderApps(root,overview,signal) {
     const id=custom||current?field('应用标识',current?.id??'','text',{required:true,readOnly:!!current,
       maxLength:20,placeholder:'例如 company-oa'}):select('官方应用',Object.fromEntries(choices.map(o=>[o.id,o.title])),choices[0].id)
     const title=custom&&field('应用名称','','text',{maxLength:48,required:true,placeholder:'例如 内部审批'})
+    const description=custom&&field('应用简介','','text',{maxLength:120,required:true,placeholder:'在对话中可完成的工作'})
     const endpoint=custom&&field('个人授权服务地址','','url',{maxLength:1024,required:true,placeholder:'https://example.org/mcp'})
+    const copy={},art=create('small','导入新版应用包可设置图标和预览图。','mcp-note')
+    if(custom) {
+      const options=create('details',null,'app-options')
+      options.append(create('summary','账号与连接文案（可选）'))
+      for(const [name,label,maxLength,placeholder] of [
+        ['accountTitle','账号标题',48,'个人账号'],['connectLabel','连接按钮',24,'连接'],
+        ['connectHint','连接提示',160,'连接后即可在对话中使用'],
+      ]) {
+        copy[name]=field(label,'','text',{maxLength,placeholder})
+        options.append(copy[name].parentElement)
+      }
+      fields.append(options,art)
+    }
     const clientId=custom&&field('公开客户端 ID','','text',{maxLength:180,placeholder:'留空使用动态注册'})
     const scope=custom&&field('授权范围','','text',{maxLength:512,placeholder:'多个范围用空格分隔'})
     const advanced=create('details',null,'app-options')
@@ -66,8 +85,18 @@ async function renderApps(root,overview,signal) {
       preview.hidden=true
       el('apply').textContent='测试配置'
     }
-    function fill(app) {
+    function fill(app,revision,file) {
       if(custom){
+        importFailed=false
+        sourceRevision=revision
+        archive=file
+        if(!file)upload.value=''
+        const {icon,preview:picture}=app.ui??{}
+        images={icon,preview:picture}
+        art.textContent=[icon&&'应用图标',picture&&'详情预览图'].filter(Boolean).join(' · ')||
+          '导入新版应用包可设置图标和预览图。'
+        description.value=app.ui?.description??''
+        for(const [name,control] of Object.entries(copy))control.value=app.ui?.[name]??''
         id.value=app.id
         title.value=app.title
         endpoint.value=app.endpoint
@@ -78,8 +107,11 @@ async function renderApps(root,overview,signal) {
       skill.value=app.skill
       invalidate()
     }
-    if(current)fill(current.manifest)
-    if(history)history.onchange=()=>fill(versions.find(v=>String(v.revision)===history.value).manifest)
+    if(current)fill(current.manifest,current.revision)
+    if(history)history.onchange=()=>{
+      const item=versions.find(v=>String(v.revision)===history.value)
+      fill(item.manifest,item.revision)
+    }
     if(upload)upload.onchange=async()=>{
       invalidate()
       const file=upload.files[0]
@@ -88,19 +120,21 @@ async function renderApps(root,overview,signal) {
       problem.textContent=''
       reading=true
       upload.disabled=true
+      if(history)history.disabled=true
       try {
-        if(file.size>144*1024)throw Error('应用包不能超过 144 KiB。')
+        if(file.size>1024*1024)throw Error('应用包不能超过 1 MiB。')
         const bytes=new Uint8Array(await file.arrayBuffer())
         let binary=''
         for(const byte of bytes)binary+=String.fromCharCode(byte)
-        const {app}=await api({action:'inspect',archive:btoa(binary)})
+        const encoded=btoa(binary)
+        const {app}=await api({action:'inspect',archive:encoded})
         if(current&&app.id!==current.id)throw Error('请导入与当前应用标识一致的包。')
-        if(upload.isConnected)fill(app)
+        if(upload.isConnected)fill(app,undefined,encoded)
       } catch(error) {
-        if(upload.isConnected){problem.textContent=error.message;upload.value=''}
-      } finally {reading=false;upload.disabled=false}
+        if(upload.isConnected){importFailed=true;problem.textContent=error.message;upload.value=''}
+      } finally {reading=false;upload.disabled=false;if(history)history.disabled=false}
     }
-    for(const control of [id,title,endpoint,clientId,scope,skill])if(control)control.oninput=invalidate
+    for(const control of [id,title,description,...Object.values(copy),endpoint,clientId,scope,skill])if(control)control.oninput=invalidate
     invalidate()
   }
 

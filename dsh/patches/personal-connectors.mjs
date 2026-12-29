@@ -317,6 +317,11 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort, ne
 
   return {
     isOwner, accepts, rpc, scopeResult, scopeStream, authorizeRpc,
+    async picture(raw,user,live) {
+      const path=/^\/api\/workthink-apps\/([a-z][a-z0-9-]{1,19})\/([1-9]\d{0,8})\/(icon|preview)\.png$/.exec(raw)
+      if(!path||!isOwner(user)||!await live())return
+      return apps()?.picture(path[1],Number(path[2]),path[3])
+    },
     handles: endpoint => enabled && endpoints.has(endpoint),
     scopedStream: endpoint => enabled && ['connectors/watchServers', 'connectorAccounts/watch'].includes(endpoint),
     checksBundleFile: (raw, user) => managed === '1' && !user?.isAdmin && bundleFile(raw) !== undefined,

@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { promisify } from 'node:util'
-import { bundleFiles, manifest, packageName, sha, validId } from './release.js'
+import { bundleFiles, manifest, maxArchive, packageName, sha, validId } from './release.js'
+import { inspectBundle,writeBundleFiles } from './bundle.js'
 
 const pnpm=fileURLToPath(new URL('bin/pnpm.mjs',import.meta.resolve('pnpm')))
 const install=promisify(execFile)
@@ -23,9 +24,15 @@ async function folder(dir) {
 
 async function checkFiles(dir,files) {
   await folder(dir)
-  if((await readdir(dir)).length!==Object.keys(files).length) fail()
+  const names=Object.keys(files),images=names.filter(name=>name.startsWith('assets/'))
+  if((await readdir(dir)).length!==names.length-images.length+(images.length?1:0))fail()
+  if(images.length&&(await readdir(await folder(join(dir,'assets')))).length!==images.length)fail()
   for(const [name,content] of Object.entries(files)) {
-    if(await read(join(dir,name),256*1024)!==content) fail()
+    const path=join(dir,name)
+    if(Buffer.isBuffer(content)) {
+      const stat=await lstat(path)
+      if(!stat.isFile()||stat.size!==content.length||!(await readFile(path)).equals(content))fail()
+    } else if(await read(path,256*1024)!==content)fail()
   }
 }
 
@@ -47,8 +54,9 @@ async function unpack(archive,files,app,signal) {
   } finally { await rm(cwd,{recursive:true,force:true}) }
 }
 
-export async function prepare(input,signal) {
-  const app=manifest(input.app,process.env.WORKTHINK_OFFLINE_LAB==='1')
+export async function verifyRelease(input) {
+  const lab=process.env.WORKTHINK_OFFLINE_LAB==='1'
+  const app=manifest(input.app,lab)
   const {revision,digest}=input
   if(!Number.isSafeInteger(revision)||revision<1) fail()
   if(app.kind==='official') {
@@ -58,9 +66,17 @@ export async function prepare(input,signal) {
     return {app,revision,digest}
   }
   const archive=Buffer.from(input.archive??'','base64')
-  if(!archive.length||archive.length>1048576||sha(archive)!==digest) fail()
-  await unpack(archive,bundleFiles(app,revision),app,signal)
-  return {app,revision,digest}
+  if(!archive.length||archive.length>maxArchive||sha(archive)!==digest)fail()
+  const decoded=await inspectBundle(input.archive,lab).catch(fail)
+  if(decoded.revision!==revision||JSON.stringify(decoded.app)!==JSON.stringify(app))fail()
+  return {app,revision,digest,assets:decoded.assets}
+}
+
+export async function prepare(input,signal) {
+  const release=await verifyRelease(input)
+  const {app,revision,assets}=release
+  if(app.kind==='custom')await unpack(Buffer.from(input.archive,'base64'),bundleFiles(app,revision,assets),app,signal)
+  return release
 }
 
 // The active pointer identifies a verified snapshot, never an import path.
@@ -89,22 +105,25 @@ export async function localStore(home) {
     } catch { /* Missing or incomplete snapshots are rebuilt from the platform. */ }
     return {}
   }
-  async function verify(record,app) {
+  async function verify(record,app,assets) {
     if(!validRef(record?.ref))fail()
     await folder(base)
-    const files=app.kind==='custom'?bundleFiles(app,record.revision):{'app.json':JSON.stringify(app)}
+    const files=app.kind==='custom'?bundleFiles(app,record.revision,assets):{'app.json':JSON.stringify(app)}
     await checkFiles(join(base,record.ref),files)
   }
   async function stage(release) {
     const {app,revision,digest}=release
     const ref=randomUUID(),dir=join(base,ref)
-    const files=app.kind==='custom'?bundleFiles(app,revision):{'app.json':JSON.stringify(app)}
+    const files=app.kind==='custom'?bundleFiles(app,revision,release.assets):{'app.json':JSON.stringify(app)}
     await folder(base)
     await mkdir(dir,{mode:0o700})
-    for(const [name,data] of Object.entries(files)) {
-      await writeFile(join(dir,name),data,{flag:'wx',mode:0o600,flush:true})
+    try {
+      await writeBundleFiles(dir,files)
+      await checkFiles(dir,files)
+    } catch(error) {
+      await discard({ref})
+      throw error
     }
-    await checkFiles(dir,files)
     return {ref,revision,digest}
   }
   async function discard(record) {

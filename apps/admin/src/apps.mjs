@@ -1,7 +1,7 @@
 import { derive, transaction } from '../../platform/src/shared.mjs'
 import { HttpError } from '../../platform/src/store.mjs'
 import { docker, managedImage } from '../../scheduler/src/deployment.mjs'
-import { identity, manifest, official, validId } from '../../../plugins/apps/release.js'
+import { identity, manifest, official, sha, validId } from '../../../plugins/apps/release.js'
 import { pack, inspectBundle } from '../../../plugins/apps/bundle.js'
 
 const stale = '应用或分发范围已变更，请刷新并重新测试。'
@@ -54,13 +54,30 @@ async function record(db,action,id,revision) {
     ['app_'+action,id+'@'+revision])
 }
 
+async function uploaded(archive,lab=false) {
+  try {return await inspectBundle(archive,lab)}
+  catch {throw new HttpError(400,'应用包校验失败。请按新版规范检查 ui 和 PNG 图片，使用 WorkThink 工具重新打包。')}
+}
+
+// Images stay in the archive. Never load every version's artwork for a list.
+async function pictures(pool,app,body,previous,lab) {
+  if(body.archive!==undefined) {
+    const source=await uploaded(body.archive)
+    check(source.app.id===app.id,'应用标识与导入包不一致。',400)
+    return source.assets
+  }
+  if(!app.ui?.icon&&!app.ui?.preview)return {}
+  const revision=body.sourceRevision??previous
+  check(Number.isSafeInteger(revision)&&revision>0&&revision<=previous,'请导入带图片的新版应用包。',400)
+  const {rows:[source]}=await pool.query('SELECT archive,digest FROM app_releases WHERE app_id=$1 AND revision=$2',[app.id,revision])
+  check(source?.archive&&sha(source.archive)===source.digest,'原应用包不可用，请重新导入。',400)
+  return (await uploaded(source.archive.toString('base64'),lab)).assets
+}
+
 export async function manageApps(cfg,pool,body) {
   const {action,id}=body??{}
   if(action==='list') return inventory(pool)
-  if(action==='inspect') {
-    try { return {app:await inspectBundle(body.archive)} }
-    catch {throw new HttpError(400,'应用包校验失败。请使用 WorkThink 打包命令生成的自定义应用包。')}
-  }
+  if(action==='inspect')return {app:(await uploaded(body.archive)).app}
   check(validId(id),'请选择有效的应用。',400)
   if(action==='history') {
     const {rows}=await pool.query(`SELECT revision,manifest,digest,published_at AS "publishedAt"
@@ -83,8 +100,14 @@ export async function manageApps(cfg,pool,body) {
     JOIN app_releases USING(app_id,revision) WHERE app_id=$1`,[id])
   check((prior?.publication??null)===(body.publication??null))
   const revision=(prior?.revision??0)+1
-  const {archive,digest}=await pack(app,revision)
+  const assets=await pictures(pool,app,body,prior?.revision,lab)
+  const {archive,digest}=await pack(app,revision,assets).catch(()=>{
+    throw new HttpError(400,'应用包与展示图片不一致，或超过 1 MiB。请检查后重新导入。')
+  })
   const identityChanged=!!prior && identity(prior.manifest)!==identity(app)
+  // Never authorize a pre-UI snapshot as the fallback for a v2 release.
+  const previous=prior?.enabled&&!identityChanged&&(app.kind==='official'||prior.manifest.ui)
+    ? prior.revision : null
   const image=await docker(['image','inspect',managedImage,'--format','{{.Id}}']).catch(()=>'')
   check(/^sha256:[a-f0-9]{64}$/.test(image),'找不到员工镜像，请先完成镜像构建。',422)
   const proof=targets=>derive(cfg.adminKey,'app-publication',
@@ -106,7 +129,7 @@ export async function manageApps(cfg,pool,body) {
         [id,revision,app,digest,archive])
       await db.query(`INSERT INTO managed_apps(app_id,revision,previous,enabled) VALUES($1,$2,$3,true)
         ON CONFLICT(app_id) DO UPDATE SET revision=$2,previous=$3,publication=gen_random_uuid()`,
-        [id,revision,prior?.enabled&&!identityChanged?prior.revision:null])
+        [id,revision,previous])
       // Keep every scope, including scopes on a temporarily disabled application.
       await db.query("UPDATE resource_grants SET revision=$2 WHERE kind='app' AND resource=$1",[id,revision])
       await record(db,'published',id,revision)

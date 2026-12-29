@@ -6,7 +6,8 @@ import { credentialKey,sha,serverName } from '../../plugins/apps/release.js'
 import { provider } from './connector-fixture.mjs'
 import { until } from './platform-lab.mjs'
 
-export const sample={kind:'custom',id:'minutes',title:'项目纪要',endpoint:'http://127.0.0.1:18495/mcp',skill:'MINUTES-V1 使用项目纪要读取待办。'}
+export const sample={kind:'custom',id:'minutes',title:'项目纪要',endpoint:'http://127.0.0.1:18495/mcp',
+  ui:{description:'从本人可见的会议纪要提取待办。'},skill:'MINUTES-V1 使用项目纪要读取待办。'}
 export const notion={kind:'official',id:'notion',endpoint:'http://127.0.0.1:18496/mcp'}
 
 export async function fixture(container,app,owner) {
