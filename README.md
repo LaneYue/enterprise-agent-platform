@@ -104,6 +104,8 @@ npm run platform -- invite demo
 
 ## 当前版本与交付状态
 
+**v0.3.0 正在准备，尚未发布。** 查看[更新日志](CHANGELOG.md)、[发布说明草案](RELEASE_NOTES.md)和[发布与演练流程](docs/development/release.md)。当前分支的源码版本不代表已有部署的版本。
+
 当前正式版本为 [v0.2.0](https://github.com/LaneYue/enterprise-agent-platform/tree/v0.2.0)（前序基线 [v0.1.0](https://github.com/LaneYue/enterprise-agent-platform/tree/v0.1.0)）。在第四阶段管理后台、账号与组织授权、个人技能包、批次交付、Token 统计和加密备份恢复基础上，补充了模型中继诊断、Linux 内网 HTTPS 入口、旧版账号迁移、个人应用与 OAuth 回调、托管模型推理强度与原生压缩、Linux x64 原生 Office（Word/Excel/PowerPoint）编辑与缩放恢复、WorkThink 浮岛壳层界面、HTTP 模型服务与可用模型发现，以及托管员工默认「工作区内修改」与 Landlock 沙箱预检。
 
 升级已有部署前请先核对[版本与部署](docs/development/status.md#版本与部署)与[升级流程](docs/development/platform.md#停机备份与升级)，在构建新镜像后执行 `npm run platform -- doctor` 验证宿主机内核沙箱。高负载恢复、月报打印和复杂文档核对仍在[跟踪](docs/development/status.md#遗留问题)。

@@ -1,6 +1,6 @@
 # workthink 版本状态与后续计划
 
-核对日期为 2026-12-22。以下区分主分支发布基线、历史部署记录与待跟进事项；后续提交、发布标签和运行实例分别记录。
+以下分别记录准备中的版本、正式发布基线和历史部署情况。实际运行版本请核对部署目录、提交与镜像摘要。
 
 [系统架构](architecture.md) · [管理员操作](phase-4.md) · [升级与恢复](platform.md#停机备份与升级) · [遗留问题](#遗留问题) · [后续开发计划](#后续开发计划)
 
@@ -10,6 +10,7 @@
 
 | 核对对象 | 版本或状态 | 说明 |
 |---|---|---|
+| 准备中，尚未发布 | v0.3.0 | 基于主线 `7c05a83` 整理[本次变化](../../CHANGELOG.md)。[发布流程](release.md)包含从 v0.2.0 升级和回退的隔离演练。 |
 | 当前正式发布基线 | [v0.2.0](https://github.com/LaneYue/enterprise-agent-platform/tree/v0.2.0) | 2026-12-22 发布，整合 [PR #10](https://github.com/LaneYue/enterprise-agent-platform/pull/10) 至 [PR #53](https://github.com/LaneYue/enterprise-agent-platform/pull/53)。根 `package.json`、各工作区及 Docker 镜像标签统一升至 `0.2.0` / `v0.2.0`。 |
 | 网关与个人镜像（v0.2.0） | `workthink-control:v0.2.0`、`workthink-managed:v0.2.0` | 由[部署定义](../../apps/scheduler/src/deployment.mjs)自动读取根 `package.json` 版本号生成。旧版本升级时自动保留 `retained-<sha256>` 标签用于回退。 |
 | 第四阶段历史基线 | [v0.1.0](https://github.com/LaneYue/enterprise-agent-platform/tree/v0.1.0) · [07d9515](https://github.com/LaneYue/enterprise-agent-platform/commit/07d9515cd6913964bc7d03b146afbc822a8a7b4a) | [PR #6](https://github.com/LaneYue/enterprise-agent-platform/pull/6) 已合并，[主任务 #5](https://github.com/LaneYue/enterprise-agent-platform/issues/5) 已关闭。 |
