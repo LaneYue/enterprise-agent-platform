@@ -32,7 +32,7 @@ export function registerSkill(ctx,release,allowed) {
   const {app,revision}=release
   if(!app.skill)return
   const name='app-'+app.id,provider=accountKey(app)
-  const summary={name,description:app.title+' · 使用本人账号查询',provider,source:'bundled',rank:10,
+  const summary={name,description:app.title+' · 使用本人账号操作',provider,source:'bundled',rank:10,
     locator:String(revision),invocation:{userInvocable:true,modelInvocable:true}}
   ctx.skills.registerProvider(()=>({
     name:provider,

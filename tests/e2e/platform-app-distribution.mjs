@@ -77,9 +77,9 @@ async function scenario(lab,browser) {
   await personal.connect(a,page)
   await page.getByText('新会话',{exact:true}).last().click()
   await sheet(page,'TestA','2026-12-27')
-  await ask(page,'WRITE','WRITE DENIED')
+  await ask(page,'WRITE','WRITE APPLIED')
   await ask(page,'NOTION','APP32-NOTION TestA v0')
-  assert.equal(await personal.count('calls'),1)
+  assert.equal(await personal.count('calls'),4)
   assert.equal(await native.count('calls'),1)
   const second=await b.wake()
   // The scheduler deliberately refuses restarts while pnpm is still alive.
@@ -94,6 +94,8 @@ async function scenario(lab,browser) {
   await separate.connect(b,other)
   await other.getByText('新会话',{exact:true}).last().click()
   await sheet(other,'TestB','2026-12-28')
+  await ask(other,'WRITE','PROVIDER DENIED')
+  assert.equal(await separate.count('calls'),4)
   // Keep a real Shell task active while the other employee upgrades.
   const run=(...args)=>docker(['exec',entry.container_id,...args])
   await run('node','-e',"require('node:fs').writeFileSync('/tmp/wt_probe-1.0-py3-none-any.whl',Buffer.from(process.argv[1],'base64'))",wheel('1.0'))
@@ -117,6 +119,8 @@ async function scenario(lab,browser) {
   assert.equal(await separate.count('exchanges'),1)
   assert.equal(await publish({...notion,tools:['notes']}),2)
   await synced(a.name,'notion',2)
+  await ask(page,'NATIVEWRITE','NATIVEWRITE APPLIED')
+  assert.equal(await native.count('calls'),4)
   assert.equal(await native.count('exchanges'),1)
   const sessionId=(await rpc(page,'session/list',{_request:{}})).items[0].sessionId
   await rpc(page,'schedule/create',{request:{title:'撤回前设置的纪要查询',prompt:'APP32-SCHEDULE',
@@ -129,12 +133,13 @@ async function scenario(lab,browser) {
   await account.waitFor({state:'detached'})
   await page.getByText('合成纪要',{exact:true}).first().click()
   await ask(page,'BLOCK','APP32-BLOCK DENIED')
+  await ask(page,'REVOKED','REVOKED DENIED')
   await page.getByText('APP32-SCHEDULE DENIED',{exact:true}).first().waitFor({timeout:65000})
   console.log('Scheduled query denied after withdrawal')
   await page.reload()
   await page.getByText('合成纪要',{exact:true}).first().click()
   await ask(page,'RECONNECTED','APP32-RECONNECTED DENIED')
-  assert.equal(await personal.count('calls'),2)
+  assert.equal(await personal.count('calls'),5)
   console.log('Custom and official distribution, personal grants, update and withdrawal passed')
   const scope={kind:'person',id:b.name}
   for(const [id,title,port,phase] of [['linear','Linear',18498,'LINEAR'],['tencent-docs','腾讯文档',18499,'DOCS']]) {

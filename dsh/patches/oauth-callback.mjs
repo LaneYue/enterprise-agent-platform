@@ -8,15 +8,13 @@ export function oauthCallback(input, replaceOnce) {
     '\tconst distributed = process.env.WORKTHINK_MANAGED === "1" ? ctx.get("workthinkApps")?.binding(opts.serverName) : undefined;',
     '\tif (distributed && !await distributed.allowed(opts.signal)) return previous;',
   ].join('\n'))
-  const tool = 'const publicName = publicToolName(opts.serverName, tool.name);'
-  input = replaceOnce(input, tool, 'if (distributed && !distributed.permits(tool)) continue;\n\t\t' + tool)
   const send = 'const send = async (args, execution) => {'
   input = replaceOnce(input, send, 'const invoke = async (args, execution) => {')
   const register = 'sends.set(tool.name, send);'
   input = replaceOnce(input, register, [
     'const send = distributed ? (args, execution) => distributed.run(execution.signal,',
     '\t\t\t() => invoke(args, execution),',
-    '\t\t\t() => new McpToolError("应用已撤回或版本已变更。", "MCP_SERVER_UNAVAILABLE")) : invoke;',
+    '\t\t\tcompleted => new McpToolError(completed ? "应用访问已变更，操作可能已生效。请先核对结果，勿重复提交。" : "应用不可用或已撤回。", "MCP_SERVER_UNAVAILABLE")) : invoke;',
     '\t\t' + register,
   ].join('\n'))
   const anchor = 'const redirectUri = webServer.getOrigin() + path;\n\t\t\tconst redirect = new URL(redirectUri);'

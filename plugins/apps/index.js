@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { intake, post } from '../shared/intake.js'
-import { accountKey, manifest, packageName, permits, serverName, validId } from './release.js'
+import { accountKey, manifest, packageName, serverName, validId } from './release.js'
 import { localStore, prepare } from './install.js'
 import { apply as connect, registerSkill } from './connector.js'
 
@@ -84,7 +84,7 @@ export function distribute(ctx,home,call=request,mount=attach) {
     const {app,revision,digest}=release
     const id=app.id,server=serverName(app)
     const personal=await personallyInstalled(home,app)
-    const entry={app,revision,digest,record,personal,calls:0,permits:tool=>permits(app,tool)}
+    const entry={app,revision,digest,record,personal,calls:0}
     const active=()=>!signal.aborted&&live.get(id)===entry&&accepted(desired.get(id),revision)
     entry.allowed=async abort=>{
       if(!active())return false
@@ -96,9 +96,9 @@ export function distribute(ctx,home,call=request,mount=attach) {
     entry.run=async (abort,invoke,denied)=>{
       entry.calls++
       try {
-        if(!await entry.allowed(abort))throw denied()
+        if(!await entry.allowed(abort))throw denied(false)
         const result=await invoke()
-        if(!await entry.allowed(abort))throw denied()
+        if(!await entry.allowed(abort))throw denied(true)
         return result
       } finally {entry.calls--}
     }

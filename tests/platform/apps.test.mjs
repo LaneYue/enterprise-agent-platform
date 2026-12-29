@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pack,inspectBundle } from '../../plugins/apps/bundle.js'
-import { manifest,compatible,sha,permits,credentialKey } from '../../plugins/apps/release.js'
+import { manifest,identity,sha,credentialKey } from '../../plugins/apps/release.js'
 import { prepare } from '../../plugins/apps/install.js'
 import { distribute } from '../../plugins/apps/index.js'
 import { appRequest } from '../../apps/platform/src/apps.mjs'
@@ -26,21 +26,22 @@ test('personal-only app releases cannot shadow core or official identities or ca
   for(const values of [{scope:'new.read'},{clientId:'other'},{endpoint:'https://space.example.org/mcp'}]) {
     const other=manifest({...custom,...values})
     assert.notEqual(credentialKey(other),credentialKey(custom))
-    assert(!compatible(custom,other))
+    assert.notEqual(identity(custom),identity(other))
   }
   const updated=manifest({...custom,title:'新名称',skill:'更新的使用方法'})
-  assert(compatible(custom,updated))
+  assert.equal(identity(custom),identity(updated))
   assert.equal(credentialKey(updated),credentialKey(custom))
 })
 
-test('only explicitly read-only tools pass a distribution filter',()=>{
-  const app={...custom,tools:['list']}
-  const tool={name:'list',annotations:{readOnlyHint:true}}
-  assert(permits(app,tool))
-  assert(!permits(app,{...tool,name:'send'}))
-  assert(!permits(app,{name:'list'}))
-  assert(!permits(app,{name:'list',annotations:{readOnlyHint:true,destructiveHint:true}}))
-  assert(!compatible(app,custom))
+test('old tool lists remain verifiable without changing the personal OAuth identity',async()=>{
+  assert.equal(custom.tools,undefined)
+  for(const tools of [[],['notes']]){
+    const legacy={...custom,tools}
+    const {archive}=await pack(legacy,1)
+    assert.deepEqual(await inspectBundle(archive.toString('base64')),legacy)
+    assert.equal(identity(legacy),identity(custom))
+    assert.equal(credentialKey(legacy),credentialKey(custom))
+  }
 })
 
 test('custom archive is reproducible, inspected without execution and cannot replace its entry',async()=>{
@@ -148,11 +149,13 @@ test('a queued package cannot resurrect a withdrawal or deliver a result after i
   const original=binding()
   const response=Promise.withResolvers()
   let began=false
-  const result=original.run(undefined,()=>{began=true;return response.promise},()=>Error('denied'))
+  const denied=completed=>Error(completed?'result withheld':'not dispatched')
+  const result=original.run(undefined,()=>{began=true;return response.promise},denied)
   await waitFor(()=>began)
   state.denied=true
   response.resolve('private')
-  await assert.rejects(result,/denied/)
+  await assert.rejects(result,/result withheld/)
+  await assert.rejects(original.run(undefined,assert.fail,denied),/not dispatched/)
   state.denied=false
   state.hold=Promise.withResolvers()
   publish(2,1)

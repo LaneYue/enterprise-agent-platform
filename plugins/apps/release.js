@@ -26,7 +26,7 @@ export function manifest(input, lab = false) {
   check(input && typeof input === 'object' && !Array.isArray(input) &&
     Object.keys(input).every(k => ['id','kind','title','endpoint','skill','tools','clientId','scope'].includes(k)),
     '应用包含不支持的字段。请移除密钥、脚本或其他非公开参数。')
-  const { id, kind, skill = '', tools = [], clientId='', scope='' } = input
+  const { id, kind, skill = '', tools, clientId='', scope='' } = input
   check(validId(id), '应用标识需为 2 至 20 个小写字母、数字或短横线，以字母开头。')
   const builtin = official.get(id)
   check(kind === 'official' ? !!builtin : kind === 'custom' && !reserved.has(id) && !/^(workthink|dsh|sys)(-|$)/.test(id),
@@ -55,23 +55,18 @@ export function manifest(input, lab = false) {
   check(typeof skill === 'string' && skill.isWellFormed() && !skill.includes('\0') &&
     Buffer.byteLength(skill) <= 32768 && !/-----BEGIN [\w ]*PRIVATE KEY|Bearer\s+[^\s]{10,}|(?:access_token|refresh_token|client_secret|api_key)\s*["']?\s*[:=]/i.test(skill),
     '技能说明限 32 KiB，请勿包含密钥、令牌或登录信息。')
-  check(Array.isArray(tools) && tools.length <= 64 && new Set(tools).size === tools.length &&
+  // Reproduce older signed-off manifests byte for byte for archive and snapshot checks.
+  // The legacy tools field is never used to filter DSH's native tool catalog.
+  if(tools!==undefined)check(Array.isArray(tools) && tools.length <= 64 && new Set(tools).size === tools.length &&
     tools.every(t => typeof t === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(t)),
     '工具名应为不重复的字母、数字、下划线或短横线。')
-  return { id, kind, title, endpoint:url.href, skill:skill.trim(), tools:[...tools].sort(),
+  return { id, kind, title, endpoint:url.href, skill:skill.trim(), ...(tools?{tools:[...tools].sort()}:{}),
     ...(clientId?{clientId}:{}),...(scope?{scope}:{}) }
 }
 
 export const identity = app => JSON.stringify([app.id,app.kind,app.endpoint,app.clientId,app.scope])
 export const credentialKey = app => 'mcp-client/'+serverName(app)+
   (app.kind==='official'?'':'-'+sha(identity(app)).slice(0,24))
-export const compatible = (a,b) => identity(a)===identity(b) &&
-  JSON.stringify(a.tools) === JSON.stringify(b.tools)
-
-export function permits(app, tool) {
-  return tool?.annotations?.readOnlyHint === true && tool.annotations.destructiveHint !== true &&
-    (!app.tools.length || app.tools.includes(tool.name))
-}
 
 // A closed template lets the installer verify every file, including the entry,
 // without importing executable code from a writable employee volume.

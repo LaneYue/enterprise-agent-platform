@@ -72,14 +72,20 @@ class Handler(BaseHTTPRequestHandler):
             result = dict(tools=[dict(name='sample', inputSchema=schema)])
             if owner:
                 result = dict(tools=[dict(name='notes', inputSchema=schema, annotations=dict(readOnlyHint=True)),
+                                     dict(name='update', inputSchema=schema),
                                      dict(name='send', inputSchema=schema, annotations=dict(readOnlyHint=False)),
-                                     dict(name='delete', inputSchema=schema, annotations=dict(readOnlyHint=True,destructiveHint=True))])
+                                     dict(name='delete', inputSchema=schema, annotations=dict(destructiveHint=True))])
         if request['method'] == 'tools/call':
             name = request['params']['name']
             with Path(__file__+'.calls').open('a') as calls:
                 calls.write(name+'\n')
             due = '2026-12-27' if owner == 'TestA' else '2026-12-28'
-            result = dict(content=[dict(type='text', text='OWNER='+owner+' DUE='+due)])
+            if name in ('update','send','delete'):
+                # Same advertised tools, different provider-side grants. No external actions.
+                allowed = owner == 'TestA'
+                result = dict(isError=not allowed, content=[dict(type='text', text=('APPLIED ' if allowed else 'DENIED ')+name+' '+owner)])
+            else:
+                result = dict(content=[dict(type='text', text='OWNER='+owner+' DUE='+due)])
         self.reply(dict(jsonrpc='2.0', id=request['id'], result=result))
 
 HTTPServer(('127.0.0.1', int(issuer.split(':')[-1])), Handler).serve_forever()

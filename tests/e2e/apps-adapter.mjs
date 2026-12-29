@@ -16,9 +16,9 @@ export function apply(ctx) {
     async *stream({purpose,messages,tools=[]}) {
       const current=messages.slice(messages.findLastIndex(m=>m.role==='user'))
       // Skill loading may inject another user message in the same step.
-      const managed=[...JSON.stringify(messages).matchAll(/APP32-(NOTION|LINEAR|DOCS|MINUTES|PRIOR|RECONNECTED|BLOCK|SCHEDULE|CHANGED|WAKE|OWN|HEALED|WRITE|BUSY)/g)].at(-1)?.[1]
+      const managed=[...JSON.stringify(messages).matchAll(/APP32-(NOTION|LINEAR|DOCS|MINUTES|PRIOR|RECONNECTED|BLOCK|SCHEDULE|CHANGED|WAKE|OWN|HEALED|WRITE|NATIVEWRITE|REVOKED|BUSY)/g)].at(-1)?.[1]
       const called=id=>(managed?messages:current).findLast(m=>m.role==='tool'&&m.toolCallId===id)
-      const official={NOTION:'notion',OWN:'notion',LINEAR:'linear',DOCS:'tencent-docs'}[managed]
+      const official={NOTION:'notion',NATIVEWRITE:'notion',OWN:'notion',LINEAR:'linear',DOCS:'tencent-docs'}[managed]
       const prefix='mcp__'+(official??'workthink-minutes')+'__'
       const notes=managed?prefix+'notes':'mcp__agenda__notes'
       const check=/APP-ACCESS-(CHAT|SCHEDULE)-(DISABLED|REMOVED)/.exec(JSON.stringify(current[0])??'')
@@ -39,19 +39,23 @@ test -f /tmp/qa32-next
 .venv/bin/python -c 'import wt_probe;print("WT_TOTAL="+str(wt_probe.total()))'`})
         const result=called('office-env')
         text=!result.isError&&JSON.stringify(result).includes('WT_TOTAL=100')?'项目合计 100':'本地安装失败'
-      }else if(!purpose&&managed==='WRITE') {
-        for(const name of ['send','delete'])if(!called(name))return yield* call(name,prefix+name,{})
-        text=called('send').isError&&called('delete').isError?'WRITE DENIED':'UNSAFE WRITE'
+      }else if(!purpose&&['WRITE','NATIVEWRITE','REVOKED'].includes(managed)) {
+        const actions=['update','send','delete']
+        const result=name=>called(managed+'-'+name)
+        for(const name of actions)if(!result(name))return yield* call(managed+'-'+name,prefix+name,{})
+        const matches=(verb,owner)=>actions.every(name=>JSON.stringify(result(name)).includes(verb+' '+name+' '+owner))
+        if(managed==='REVOKED')text=actions.every(name=>result(name).isError)?'REVOKED DENIED':'FAILED'
+        else if(matches('APPLIED','TestA')&&actions.every(name=>!result(name).isError))text=managed+' APPLIED'
+        else if(matches('DENIED','TestB')&&actions.every(name=>result(name).isError))text='PROVIDER DENIED'
+        else text='FAILED'
       }else if(!purpose&&managed) {
         const id=managed.toLowerCase()
         const read=called(id+'-read'),skill=called(id+'-skill')
-        const write=tools.some(t=>t.name===prefix+'send'||t.name===prefix+'delete')
         if(!skill&&!official)return yield* call(id+'-skill','skill',{name:'app-minutes'})
         if(!read)return yield* call(id+'-read',notes,{})
         const note=/OWNER=(Test[A-Z]+) DUE=(\d{4}-\d{2}-\d{2})/.exec(JSON.stringify(read))
         const version=/MINUTES-V(\d)/.exec(JSON.stringify(skill)??'')?.[1]
         if(!note||read.isError)text='APP32-'+managed+(read.isError&&skill?.isError?' DENIED':' FAILED')
-        else if(write&&managed!=='OWN')text='UNSAFE WRITE TOOL'
         else if(managed==='MINUTES'&&version==='1') {
           if(!called('sheet'))return yield* call('sheet','bash',{
             command:`/opt/workthink/office-env/bin/python -c 'from openpyxl import Workbook; w=Workbook(); w.active.append(["事项","负责人","截止日期"]); w.active.append(["核对项目纪要","${note[1]}","${note[2]}"]); w.save("minutes.xlsx")'`,

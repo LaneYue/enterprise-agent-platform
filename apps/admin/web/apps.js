@@ -16,7 +16,7 @@ async function renderApps(root,overview,signal) {
     let proof,reading=false
     dialog(current?'更新应用 · '+current.manifest.title:custom?'添加自定义应用':'添加官方应用','测试配置',async()=>{
       if(reading)throw Error('正在读取应用包，请稍后再试。')
-      const app={kind,id:id.value.trim(),skill:skill.value,tools:tools.value.split(/[,，\s]+/).filter(Boolean)}
+      const app={kind,id:id.value.trim(),skill:skill.value}
       if(custom)Object.assign(app,{title:title.value.trim(),endpoint:endpoint.value.trim(),
         clientId:clientId.value.trim(),scope:scope.value.trim()})
       const input={id:app.id,app,publication:current?.publication}
@@ -28,6 +28,7 @@ async function renderApps(root,overview,signal) {
       if(!preview.isConnected)return false
       proof=test.proof
       preview.replaceChildren(create('b','离线试装通过 · '+(app.title??app.id)+' · 第 '+test.revision+' 版'),
+        paragraph('员工可使用应用在本人授权范围内提供的全部功能，可能包括写入、删除和对外发送。'),
         paragraph(test.count?'更新将同步给 '+test.count+' 名员工。':'发布后可在「用户组与授权」中选择下发范围。'))
       if(test.identityChanged)preview.append(paragraph('服务地址、客户端或授权范围有变化，员工需本人重新连接。'))
       if(current&&!current.enabled)preview.append(paragraph('发布后仍保持停用。'))
@@ -51,7 +52,6 @@ async function renderApps(root,overview,signal) {
       advanced.append(create('summary','OAuth 公共参数（可选）'),clientId.parentElement,scope.parentElement)
       fields.append(advanced)
     }
-    const tools=field('限制只读工具（可选）','','text',{placeholder:'用逗号分隔，留空使用服务声明的全部只读工具'})
     const label=create('label','随应用下发的技能说明（可选）')
     const skill=create('textarea')
     skill.rows=4
@@ -76,7 +76,6 @@ async function renderApps(root,overview,signal) {
         advanced.open=!!(app.clientId||app.scope)
       }
       skill.value=app.skill
-      tools.value=app.tools.join(', ')
       invalidate()
     }
     if(current)fill(current.manifest)
@@ -101,7 +100,7 @@ async function renderApps(root,overview,signal) {
         if(upload.isConnected){problem.textContent=error.message;upload.value=''}
       } finally {reading=false;upload.disabled=false}
     }
-    for(const control of [id,title,endpoint,clientId,scope,skill,tools])if(control)control.oninput=invalidate
+    for(const control of [id,title,endpoint,clientId,scope,skill])if(control)control.oninput=invalidate
     invalidate()
   }
 

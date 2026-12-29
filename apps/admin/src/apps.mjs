@@ -1,7 +1,7 @@
 import { derive, transaction } from '../../platform/src/shared.mjs'
 import { HttpError } from '../../platform/src/store.mjs'
 import { docker, managedImage } from '../../scheduler/src/deployment.mjs'
-import { compatible, identity, manifest, official, validId } from '../../../plugins/apps/release.js'
+import { identity, manifest, official, validId } from '../../../plugins/apps/release.js'
 import { pack, inspectBundle } from '../../../plugins/apps/bundle.js'
 
 const stale = '应用或分发范围已变更，请刷新并重新测试。'
@@ -84,7 +84,7 @@ export async function manageApps(cfg,pool,body) {
   check((prior?.publication??null)===(body.publication??null))
   const revision=(prior?.revision??0)+1
   const {archive,digest}=await pack(app,revision)
-  const keep=prior?.enabled && compatible(prior.manifest,app)
+  const identityChanged=!!prior && identity(prior.manifest)!==identity(app)
   const image=await docker(['image','inspect',managedImage,'--format','{{.Id}}']).catch(()=>'')
   check(/^sha256:[a-f0-9]{64}$/.test(image),'找不到员工镜像，请先完成镜像构建。',422)
   const proof=targets=>derive(cfg.adminKey,'app-publication',
@@ -92,7 +92,7 @@ export async function manageApps(cfg,pool,body) {
   if(action==='test') {
     const targets=await audience(pool,app)
     await preflight(image,{app,revision,archive,digest},lab)
-    return {proof:proof(targets),revision,digest,count:targets.length,identityChanged:!!prior && identity(prior.manifest)!==identity(app)}
+    return {proof:proof(targets),revision,digest,count:targets.length,identityChanged}
   }
   try {
     return await transaction(pool,async db=>{
@@ -106,7 +106,7 @@ export async function manageApps(cfg,pool,body) {
         [id,revision,app,digest,archive])
       await db.query(`INSERT INTO managed_apps(app_id,revision,previous,enabled) VALUES($1,$2,$3,true)
         ON CONFLICT(app_id) DO UPDATE SET revision=$2,previous=$3,publication=gen_random_uuid()`,
-        [id,revision,keep?prior.revision:null])
+        [id,revision,prior?.enabled&&!identityChanged?prior.revision:null])
       // Keep every scope, including scopes on a temporarily disabled application.
       await db.query("UPDATE resource_grants SET revision=$2 WHERE kind='app' AND resource=$1",[id,revision])
       await record(db,'published',id,revision)
