@@ -1,6 +1,6 @@
 {
   "name": "workthink",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "workthink · 基于 DeepSeek Harness 的办公助手",
   "type": "module",
@@ -13,6 +13,8 @@
     "plugins/*"
   ],
   "scripts": {
+    "release:version": "node tools/release-version.mjs --write",
+    "release:check": "node tools/release-version.mjs --check",
     "platform": "node apps/scheduler/src/cli.mjs",
     "test:platform": "node --test tests/platform/*.test.mjs",
     "test:platform:web": "node tests/e2e/platform.mjs",
