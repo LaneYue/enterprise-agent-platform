@@ -99,8 +99,8 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort, ne
 
   function accountOperations(key) {
     if (typeof key !== 'string') return
-    if (apps()?.account(key)) return mcpOperations
     if (cliOperations.has(key)) return cliOperations.get(key)
+    if (apps()?.account(key)) return mcpOperations
     if (mcpBundles.has(key) || (key.startsWith('mcp:') && ownsOAuth(key.slice(4)))) return mcpOperations
   }
 
@@ -282,8 +282,10 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort, ne
     const managedAccount = endpoint === 'connectorAccounts/start' && apps()?.account(args?.key)
     if (managedAccount && args.operation !== 'sign-out') {
       if (!await managedAccount.allowed()) return denied()
-      const message = await checkTarget(managedAccount.app.endpoint)
-      if (message) return { ok: false, error: { code:'connectors/refused', message, details:{} } }
+      if (!cliOperations.has(args.key)) {
+        const message = await checkTarget(managedAccount.app.endpoint)
+        if (message) return { ok: false, error: { code:'connectors/refused', message, details:{} } }
+      }
       if (!await live() || managedAccount !== apps()?.account(args.key)) return denied()
     }
     if (endpoint === 'mcpManager/probe') target = remote(args?.name)

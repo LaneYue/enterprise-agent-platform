@@ -5,10 +5,14 @@
   "type": "module",
   "main": "index.js",
   "dependencies": {
+    "@deepseek-ai/dsh-dingtalk": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-feishu": "0.3.0-rc.1",
     "@deepseek-ai/dsh-linear": "0.3.0-rc.1",
     "@deepseek-ai/dsh-mcp-client": "0.3.0-rc.1",
     "@deepseek-ai/dsh-notion": "0.3.0-rc.1",
     "@deepseek-ai/dsh-tencent-docs": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-tencent-meeting": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-wecom": "0.3.0-rc.1",
     "pnpm": "11.25.0",
     "sharp": "0.35.5",
     "tar": "7.5.24"

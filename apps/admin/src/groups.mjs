@@ -3,6 +3,7 @@ import { monthStart } from '../../scheduler/src/usage.mjs'
 import { personalState } from '../../scheduler/src/personal-models.mjs'
 import { availableModels } from '../../platform/src/model-grants.mjs'
 import { HttpError } from '../../platform/src/store.mjs'
+import { official } from '../../../plugins/apps/release.js'
 
 const stale='成员、授权或资源版本已变化。请刷新后重新核对。'
 function check(value,message=stale,status=409) {
@@ -212,6 +213,7 @@ async function preview(cfg,db,snapshot,plan,batch) {
       else if(plan.enabled || added.has(login)) gain.push(login)
       else keep.push({login,sources:['用户组改名']})
     }
+    if(item.kind==='app'&&official.get(item.resource)?.program)item={...item,cli:true}
     return {item,gain,lose,keep,inactive,versions}
   })
   const relevant=plan.choice||resources.some(r=>r.kind==='model')

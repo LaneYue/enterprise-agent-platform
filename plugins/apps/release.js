@@ -1,19 +1,22 @@
 import { createHash } from 'node:crypto'
 import { isIP } from 'node:net'
 
-// The three pinned packages use DSH's native personal OAuth and MCP lifecycle.
-// CLI-based official apps remain available through the existing personal UI.
+// Only the image determines executables and guides. CLI releases carry no URL or user config.
 export const official = new Map([
-  ['notion', ['Notion', 'https://mcp.notion.com/mcp']],
-  ['linear', ['Linear', 'https://mcp.linear.app/mcp']],
-  ['tencent-docs', ['腾讯文档', 'https://docs.qq.com/openapi/mcp']],
+  ['notion', {title:'Notion',endpoint:'https://mcp.notion.com/mcp'}],
+  ['linear', {title:'Linear',endpoint:'https://mcp.linear.app/mcp'}],
+  ['tencent-docs', {title:'腾讯文档',endpoint:'https://docs.qq.com/openapi/mcp'}],
+  ['feishu', {title:'飞书',program:'lark-cli'}],
+  ['wecom', {title:'企业微信',program:'wecom-cli'}],
+  ['dingtalk', {title:'钉钉',program:'dws'}],
+  ['tencent-meeting', {title:'腾讯会议',program:'tmeet'}],
 ])
-const reserved = new Set([...official.keys(), 'feishu', 'wecom', 'dingtalk', 'tencent-meeting'])
-const reservedTitles = new Set(['飞书','企业微信','钉钉','腾讯会议',...reserved,...[...official.values()].map(([name])=>name.toLowerCase())])
+const reservedTitles = new Set([...official.keys(),...[...official.values()].map(({title})=>title.toLowerCase())])
+export const isCli = app => app.kind==='official' && !!official.get(app.id)?.program
 export const sha = value => createHash('sha256').update(value).digest('hex')
 export const serverName = app => app.kind === 'official' ? app.id : 'workthink-' + app.id
 export const packageName = app => app.kind === 'official' ? '@deepseek-ai/dsh-' + app.id : '@workthink-app/' + app.id
-export const accountKey = app => 'mcp:' + serverName(app)
+export const accountKey = app => isCli(app) ? packageName(app) : 'mcp:' + serverName(app)
 export const validId = id => typeof id === 'string' && /^[a-z][a-z0-9-]{1,19}$/.test(id) && !id.includes('--') && !id.endsWith('-')
 
 function check(ok, message) {
@@ -54,14 +57,19 @@ export function manifest(input, lab = false) {
   const { id, kind, skill = '', clientId='', scope='' } = input
   check(validId(id), '应用标识需为 2 至 20 个小写字母、数字或短横线，以字母开头。')
   const builtin = official.get(id)
-  check(kind === 'official' ? !!builtin : kind === 'custom' && !reserved.has(id) && !/^(workthink|dsh|sys)(-|$)/.test(id),
+  check(kind === 'official' ? !!builtin : kind === 'custom' && !builtin && !/^(workthink|dsh|sys)(-|$)/.test(id),
     '该应用标识已保留或当前版本不支持下发。')
-  const title = input.title ?? builtin?.[0]
+  const title = input.title ?? builtin?.title
   check(typeof title === 'string' && title.trim() === title && title.length >= 1 && title.length <= 48 &&
     title.isWellFormed() && !/[\p{C}]/u.test(title) &&
-    (builtin ? title === builtin[0] : !reservedTitles.has(title.normalize('NFKC').toLowerCase())),
+    (builtin ? title === builtin.title : !reservedTitles.has(title.normalize('NFKC').toLowerCase())),
     '请填写有效且与官方应用不同的应用名称。')
-  const raw = input.endpoint ?? builtin?.[1]
+  if (builtin?.program) {
+    check(skill==='' && Object.keys(input).every(key=>['id','kind','title','skill'].includes(key)),
+      '该应用使用员工镜像中的官方程序和技能，无需填写服务地址、授权参数或技能说明。')
+    return {id,kind,title}
+  }
+  const raw = input.endpoint ?? builtin?.endpoint
   const invalid = '请使用可信的 HTTPS 服务地址，不能包含账号、密钥、参数、片段或平台端口。'
   check(typeof raw === 'string' && raw.length <= 1024 && !/[?#\\@$\s\x00-\x1f]/.test(raw), invalid)
   let url
@@ -70,12 +78,12 @@ export function manifest(input, lab = false) {
   check(local || (url.protocol === 'https:' && url.hostname.includes('.') && !isIP(url.hostname) &&
     !/(^|\.)(localhost|internal|local)\.?$/.test(url.hostname) &&
     !['0','2375','2376','3080','3090','3091','5432'].includes(url.port)), invalid)
-  check(!builtin || url.href === builtin[1] || local, '官方应用使用镜像内置的服务地址。')
+  check(!builtin || url.href === builtin.endpoint || local, '官方应用使用镜像内置的服务地址。')
   check(typeof clientId==='string'&&typeof scope==='string'&&(!builtin||(!clientId&&!scope))&&
     /^[a-zA-Z0-9._:-]{0,180}$/.test(clientId)&&scope.length<=512&&
     (!scope||/^[a-zA-Z0-9._:/-]+( [a-zA-Z0-9._:/-]+)*$/.test(scope)),
     '请核对公开的 OAuth 客户端 ID 和授权范围，多个范围用空格分隔。')
-  check(builtin || ![...official.values()].some(([,endpoint]) => endpoint === url.href),
+  check(builtin || ![...official.values()].some(({endpoint}) => endpoint === url.href),
     '请直接选择对应的官方应用。')
   check(typeof skill === 'string' && skill.isWellFormed() && !skill.includes('\0') &&
     Buffer.byteLength(skill) <= 32768 && !sensitive.test(skill),

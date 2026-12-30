@@ -4,6 +4,7 @@ async function renderApps(root,overview,signal) {
   const {apps,deliveries,official}=await api({action:'list'})
   if(signal.aborted)return
   const choices=official.filter(item=>!apps.some(app=>app.id===item.id))
+  const cliIds=new Set(official.filter(o=>o.cli).map(o=>o.id))
   const errors={conflict:'与已有配置冲突，保留个人设置',integrity:'应用包校验失败，将重新下载',
     activation:'启动未完成，请检查并发布修复版',unsupported:'请升级员工镜像',network:'暂时无法同步，将自动重试',
     install:'试装失败，请检查可用空间和依赖',package:'请检查应用包'}
@@ -17,7 +18,8 @@ async function renderApps(root,overview,signal) {
     dialog(current?'更新应用 · '+current.manifest.title:custom?'添加自定义应用':'添加官方应用','测试配置',async()=>{
       if(reading)throw Error('正在读取应用包，请稍后再试。')
       if(importFailed)throw Error('本次导入未成功，请重新选择应用包，或取消后重新打开。')
-      const app={kind,id:id.value.trim(),skill:skill.value}
+      const app={kind,id:id.value.trim()}
+      if(!cliIds.has(app.id))app.skill=skill.value
       if(custom) {
         const ui={...images,description:description.value.trim()}
         for(const [name,control] of Object.entries(copy))if(control.value.trim())ui[name]=control.value.trim()
@@ -32,7 +34,7 @@ async function renderApps(root,overview,signal) {
       const test=await api({...input,action:'test'})
       if(!preview.isConnected)return false
       proof=test.proof
-      preview.replaceChildren(create('b','离线试装通过 · '+(app.title??app.id)+' · 第 '+test.revision+' 版'),
+      preview.replaceChildren(create('b','离线试装通过 · '+(app.title??official.find(o=>o.id===app.id)?.title??app.id)+' · 第 '+test.revision+' 版'),
         paragraph('员工可使用应用在本人授权范围内提供的全部功能，可能包括写入、删除和对外发送。'),
         paragraph(test.count?'更新将同步给 '+test.count+' 名员工。':'发布后可在「用户组与授权」中选择下发范围。'))
       if(test.identityChanged)preview.append(paragraph('服务地址、客户端或授权范围有变化，员工需本人重新连接。'))
@@ -78,9 +80,13 @@ async function renderApps(root,overview,signal) {
     label.append(skill)
     const preview=create('div',null,'app-preview')
     preview.setAttribute('role','status')
-    fields.append(label,paragraph(custom?'使用支持个人 OAuth 的 Streamable HTTP 服务。仅填写公共配置。':'沿用 DSH 官方服务地址，员工自行登录。'),
+    const hint=paragraph('')
+    fields.append(label,hint,
       paragraph('测试会在隔离的员工镜像中检查安装和配置，不访问员工账号或第三方数据。'),preview)
     function invalidate() {
+      label.hidden=!custom&&cliIds.has(id.value)
+      hint.textContent=custom?'使用支持个人 OAuth 的 Streamable HTTP 服务。仅填写公共配置。':
+        label.hidden?'程序和技能随员工镜像升级。下发后员工自行登录，已有个人连接会保留。':'沿用 DSH 官方服务地址，员工自行登录。'
       proof=null
       preview.hidden=true
       el('apply').textContent='测试配置'
@@ -144,8 +150,10 @@ async function renderApps(root,overview,signal) {
       await api({id:item.id,publication:item.publication,action:item.enabled?'disable':'enable'})
       return '应用已'+verb+'。'
     },item.enabled)
-    el('fields').append(paragraph(item.enabled?'停用后，员工不能再通过下发的配置发起新调用。已开始的调用会继续并返回结果，写入或发送仍可能生效。分发范围、个人连接和历史文件会保留。':
-      '将按当前有效的分发范围重新同步，员工仍自行管理登录。'))
+    const stop=cliIds.has(item.id)?
+      '同步后移除下发的应用入口和技能。个人安装、登录和正在执行的命令会保留，镜像中的命令仍可运行。':
+      '停用后，员工不能再通过下发的配置发起新调用。已开始的调用会继续并返回结果，写入或发送仍可能生效。分发范围、个人连接和历史文件会保留。'
+    el('fields').append(paragraph(item.enabled?stop:'将按当前有效的分发范围重新同步，员工仍自行管理登录。'))
   }
 
   const bar=create('div',null,'org-line')
@@ -176,7 +184,8 @@ async function renderApps(root,overview,signal) {
     name.append(create('b',item.manifest.title),create('small',(item.manifest.kind==='custom'?'自定义':'官方')+' · '+item.id))
     cell(name)
     const version=create('div')
-    version.append(create('span','第 '+item.revision+' 版'),create('small',date(item.publishedAt)+' · 试装通过'))
+    version.append(create('span','第 '+item.revision+' 版'),create('small',cliIds.has(item.id)?
+      '程序和技能随镜像升级':date(item.publishedAt)+' · 试装通过'))
     cell(version)
     const details=create('details'),list=create('ul',null,'mcp-tools')
     const failed=targets.filter(r=>r.status==='failed').length
@@ -191,12 +200,13 @@ async function renderApps(root,overview,signal) {
     cell(targets.length?details:create('span',item.enabled?'尚未下发':'已暂停分发'))
     cell(create('span',item.enabled?'已启用':'已停用','tag '+(item.enabled?'ready':'')))
     const controls=create('div',null,'actions')
-    controls.append(actionButton('更新',async()=>{
+    if(!cliIds.has(item.id))controls.append(actionButton('更新',async()=>{
       try {
         const history=await api({action:'history',id:item.id})
         if(!signal.aborted)edit(item.manifest.kind,item,history.versions)
       } catch(error) {if(!signal.aborted)message(error.message)}
-    },'primary'),actionSep(),actionButton(item.enabled?'停用':'启用',()=>toggle(item),item.enabled?'danger':'positive'))
+    },'primary'),actionSep())
+    controls.append(actionButton(item.enabled?'停用':'启用',()=>toggle(item),item.enabled?'danger':'positive'))
     cell(controls)
   }
   wrap.append(table)

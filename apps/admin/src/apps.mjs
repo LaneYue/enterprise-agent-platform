@@ -1,7 +1,7 @@
 import { derive, transaction } from '../../platform/src/shared.mjs'
 import { HttpError } from '../../platform/src/store.mjs'
 import { docker, managedImage } from '../../scheduler/src/deployment.mjs'
-import { identity, manifest, official, sha, validId } from '../../../plugins/apps/release.js'
+import { identity, isCli, manifest, official, sha, validId } from '../../../plugins/apps/release.js'
 import { pack, inspectBundle } from '../../../plugins/apps/bundle.js'
 
 const stale = '应用或分发范围已变更，请刷新并重新测试。'
@@ -29,7 +29,7 @@ async function inventory(pool) {
     s.synced_at AS "syncedAt" FROM app_targets t JOIN employees e ON t.owner_id=e.id
     LEFT JOIN workspaces w ON w.owner_id=e.id
     LEFT JOIN app_receipts s ON w.id=s.workspace_id AND t.app_id=s.app_id ORDER BY t.app_id,e.login`)
-  return {apps,deliveries,official:[...official].map(([id,[title]])=>({id,title}))}
+  return {apps,deliveries,official:[...official].map(([id,{title,program}])=>({id,title,cli:!!program}))}
 }
 
 const testing=new Set()
@@ -99,6 +99,7 @@ export async function manageApps(cfg,pool,body) {
   const {rows:[prior]}=await pool.query(`SELECT revision,publication,manifest,enabled FROM managed_apps
     JOIN app_releases USING(app_id,revision) WHERE app_id=$1`,[id])
   check((prior?.publication??null)===(body.publication??null))
+  check(!prior||!isCli(app),'该应用已发布。请调整分发范围，程序和技能随员工镜像升级。')
   const revision=(prior?.revision??0)+1
   const assets=await pictures(pool,app,body,prior?.revision,lab)
   const {archive,digest}=await pack(app,revision,assets).catch(()=>{

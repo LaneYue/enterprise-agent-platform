@@ -6,6 +6,10 @@ umask 077
 if [ "${WORKTHINK_MANAGED:-}" = 1 ]; then
   export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
   export BASH_ENV=/opt/workthink/infra/docker/managed-shell.sh
+  # Before any browser connects, a scheduled Shell cannot create this directory.
+  if [ ! -e "$HOME/.tmeet" ] && [ ! -L "$HOME/.tmeet" ]; then
+    mkdir -m 0700 "$HOME/.tmeet" || echo 'Skipping unavailable personal tmeet directory' >&2
+  fi
 else
   mkdir -p "$HOME/.local/bin"
 fi

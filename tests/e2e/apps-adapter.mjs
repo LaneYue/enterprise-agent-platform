@@ -16,15 +16,32 @@ export function apply(ctx) {
     async *stream({purpose,messages,tools=[]}) {
       const current=messages.slice(messages.findLastIndex(m=>m.role==='user'))
       // Skill loading may inject another user message in the same step.
-      const managed=[...JSON.stringify(messages).matchAll(/APP32-(NOTION|LINEAR|DOCS|MINUTES|PRIOR|RECONNECTED|BLOCK|SCHEDULE|CHANGED|WAKE|OWN|HEALED|WRITE|NATIVEWRITE|REVOKED|BUSY|FIRST|RESTORED|REGRANT|RELOGIN|ONCE|PAGES|RES-[A-Z]+)/g)].at(-1)?.[1]
+      const managed=[...JSON.stringify(messages).matchAll(/APP32-(NOTION|LINEAR|DOCS|MINUTES|PRIOR|RECONNECTED|BLOCK|SCHEDULE|CHANGED|WAKE|OWN|HEALED|WRITE|NATIVEWRITE|REVOKED|BUSY|FIRST|RESTORED|REGRANT|RELOGIN|ONCE|PAGES|CLIS|UNLOADED|RES-[A-Z]+)/g)].at(-1)?.[1]
       const called=id=>(managed?messages:current).findLast(m=>m.role==='tool'&&m.toolCallId===id)
       const official={NOTION:'notion',NATIVEWRITE:'notion',OWN:'notion',LINEAR:'linear',DOCS:'tencent-docs'}[managed]
       const prefix='mcp__'+(official??'workthink-minutes')+'__'
       const notes=managed?prefix+'notes':'mcp__agenda__notes'
-      const check=/APP-ACCESS-(CHAT|SCHEDULE)-(DISABLED|REMOVED)/.exec(JSON.stringify(current[0])??'')
+      // A tool-list change can append runtime context after the original chat or schedule prompt.
+      const check=[...JSON.stringify(messages).matchAll(/APP-ACCESS-(CHAT|SCHEDULE)-(DISABLED|REMOVED)/g)].at(-1)
       const resource=managed?.startsWith('RES-')&&managed.slice(4)
       let text='合成纪要'
-      if(!purpose&&managed==='PAGES') {
+      if(!purpose&&(managed==='CLIS'||managed==='UNLOADED')) {
+        const apps={feishu:'lark-cli',wecom:'wecom-cli',dingtalk:'dws','tencent-meeting':'tmeet'}
+        const commands=['set -e']
+        let available=0
+        for(const [id,name] of Object.entries(apps)) {
+          const skill=called(managed+id)
+          if(!skill)return yield* call(managed+id,'skill',{name:id})
+          if(!skill.isError)available++
+          const path='/opt/workthink/cli/'+id+'/bin/'+name
+          if(managed==='CLIS'&&!JSON.stringify(messages).includes(path))throw Error('Missing CLI path '+id)
+          commands.push(path+' --version >/dev/null')
+        }
+        const result=called(managed+'-bash')
+        if(!result)return yield* call(managed+'-bash','bash',{description:'核对四款命令和本地计算',
+          command:commands.concat('python -c "print(20+22)"').join('\n')})
+        text=managed+' skills='+available+' '+(!result.isError&&JSON.stringify(result).includes('42')?'BASH OK':'FAILED')
+      }else if(!purpose&&managed==='PAGES') {
         const result=called('pages')
         if(!result)return yield* call('pages','list_mcp_resources',{server:'workthink-minutes'})
         const body=JSON.stringify(result)
@@ -95,9 +112,10 @@ test -f /tmp/qa32-next
         } else text='APP32-'+managed+' '+note[1]+' v'+(version??0)
       }else if(!purpose&&check) {
         const exposed=tools.some(t=>t.name===notes)
-        const result=called('revoked-notes')
+        const id='revoked-notes-'+check[1]+'-'+check[2]
+        const result=messages.findLast(m=>m.role==='tool'&&m.toolCallId===id)
         // Even a model that remembers the old tool name must be refused.
-        if(!exposed&&!result) return yield* call('revoked-notes',notes,{})
+        if(!exposed&&!result) return yield* call(id,notes,{})
         text='APP-RESULT-'+check[1]+'-'+check[2]+(exposed||!result?.isError?' FAILED':' DENIED')
       }else if(!purpose){
         if(!called('get-notes'))return yield* call('get-notes',notes,{})

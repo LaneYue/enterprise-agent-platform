@@ -1,6 +1,7 @@
 // Browser presentation for the managed workspace host or HTTPS LAN path. RPC access is checked by the gateway.
 const mode = String.raw`const employeeApps = /^w-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.localhost$/.test(globalThis.location?.hostname ?? '') || (globalThis.location?.protocol === 'https:' && /^\/w-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}(?:\/|$)/.test(globalThis.location?.pathname ?? ''));`
-const packages = ['feishu', 'wecom', 'dingtalk', 'tencent-meeting', 'notion', 'tencent-docs', 'linear']
+const cliApps = ['feishu', 'wecom', 'dingtalk', 'tencent-meeting']
+const packages = [...cliApps, 'notion', 'tencent-docs', 'linear']
   .map(name => '@deepseek-ai/dsh-' + name)
 
 // These anchors belong to the distributed DSH 0.3.0-rc.1 bundles. prepareBrand
@@ -182,7 +183,8 @@ export function employeeConnectors(input, replaceOnce) {
     '(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Tag,{children:"已下发"}):null,installed?')
   edit('icon:ICONS[opened.id],status:state.connectors[opened.packageName]',
     'icon:ICONS[opened.id],managedAccount:state.connectors[opened.packageName]==="managed"?' +
-    'props.renderFactorySlot("connector.account",{account:"mcp:"+opened.id,presentation:"section"}):null,status:state.connectors[opened.packageName]')
+    'props.renderFactorySlot("connector.account",{account:' + JSON.stringify(cliApps) +
+    '.includes(opened.id)?opened.packageName:"mcp:"+opened.id,presentation:"section"}):null,status:state.connectors[opened.packageName]')
   edit('function ConnectorPage({connector,icon,status,version,language,t,install,openPackage,busy,failed})',
     'function ConnectorPage({connector,icon,status,version,language,t,install,openPackage,busy,failed,managedAccount})')
   edit(preview, 'managedAccount,' + preview)

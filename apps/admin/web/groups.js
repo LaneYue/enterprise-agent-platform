@@ -435,6 +435,9 @@ async function renderGroups(root,data,signal,initialLogin) {
       for(const old of preview.replacements??[])content.append(paragraph('/'+old.resource+' 将替换当前第 '+old.revision+' 版。'))
       if(preview.impacts.some(i=>isEnterprise(i.item)))
         content.append(paragraph('同一企业技能有多个授权来源时，员工使用仍获授权的最高版本。'))
+      const withdrawn=preview.impacts.filter(i=>i.item.kind==='app'&&i.lose.length)
+      if(withdrawn.some(i=>i.item.cli))
+        content.append(paragraph('撤回预装应用只移除下发的入口和技能。个人安装和登录会保留，员工仍可通过原路径运行命令。'))
       for(const impact of preview.impacts) {
         content.append(stack(impact.item.title,subtitle(impact.item)))
         const version=n=>n?'第 '+n+' 版':'无权限'
@@ -442,14 +445,15 @@ async function renderGroups(root,data,signal,initialLogin) {
           const change=before===after?'仍为'+version(after):version(before)+' → '+version(after)
           content.append(paragraph(login+' · '+change+(sources.length?'（其他来源：'+sources.join('、')+'）':'')))
         }
-        add('新增可用',impact.gain)
-        add('失去权限',impact.lose)
-        add('仍可使用',impact.keep.map(p=>p.login+'（'+p.sources.join('、')+'）'))
+        add(impact.item.cli?'下发应用':'新增可用',impact.gain)
+        add(impact.item.cli?'撤回下发的应用':'失去权限',impact.lose)
+        add(impact.item.cli?'保留分发':'仍可使用',impact.keep.map(p=>p.login+'（'+p.sources.join('、')+'）'))
         add('账号或服务已停用',impact.inactive)
       }
-      if(preview.impacts.some(i=>i.item.kind==='app'&&i.lose.length))
+      if(withdrawn.some(i=>!i.item.cli))
         content.append(paragraph('失去最后一个分发来源后，员工不能再通过下发的配置发起新调用。已开始的调用会继续并返回结果，写入或发送仍可能生效。已导出的副本会保留。'))
-      else if(remove||preview.removed?.length) content.append(paragraph('撤权会阻止后续读取，已导出的副本仍会保留。'))
+      else if(!withdrawn.length&&(remove||preview.removed?.length)&&preview.impacts.some(i=>!i.item.cli))
+        content.append(paragraph('撤权会阻止后续读取，已导出的副本仍会保留。'))
     }
   }
   show(initialLogin?'person':'groups')

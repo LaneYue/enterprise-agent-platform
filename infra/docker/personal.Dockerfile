@@ -24,6 +24,9 @@ COPY plugins/skills/package.json ./plugins/skills/
 COPY plugins/enterprise-tools/package.json ./plugins/enterprise-tools/
 COPY plugins/delivery/package.json ./plugins/delivery/
 RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --no-audit --no-fund
+RUN --mount=type=bind,source=infra/docker/preinstall-cli.py,target=/tmp/preinstall-cli.py \
+    --mount=type=cache,target=/var/cache/workthink-cli,sharing=locked \
+    python3 /tmp/preinstall-cli.py
 COPY dsh/ ./dsh/
 COPY plugins/ ./plugins/
 COPY --from=office /opt/workthink/plugins/office-editor/dist/ ./plugins/office-editor/dist/
