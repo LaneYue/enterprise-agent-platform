@@ -428,7 +428,7 @@ async function renderGroups(root,data,signal,initialLogin) {
       add('加入',preview.added)
       add('移出',preview.removed)
       if(!preview.added && !preview.removed) add('当前成员',preview.affected)
-      if(payload.action==='assign' && payload.scope.kind!=='person')
+      if(payload.action==='assign' && !remove && payload.scope.kind!=='person')
         content.append(paragraph('范围会随成员变化，后续加入的员工同样适用。'))
       if(preview.choice) content.append(paragraph('本范围新会话默认模型 · '+(preview.choice.label??'无')))
       for(const item of preview.unchanged??[])content.append(paragraph('/'+item.resource+' 已有第 '+item.revision+' 版，无需重复下发。'))
@@ -447,7 +447,9 @@ async function renderGroups(root,data,signal,initialLogin) {
         add('仍可使用',impact.keep.map(p=>p.login+'（'+p.sources.join('、')+'）'))
         add('账号或服务已停用',impact.inactive)
       }
-      if(remove||preview.removed?.length) content.append(paragraph('撤权会阻止后续读取，已导出的副本仍会保留。'))
+      if(preview.impacts.some(i=>i.item.kind==='app'&&i.lose.length))
+        content.append(paragraph('失去最后一个分发来源后，员工不能再通过下发的配置发起新调用。已开始的调用会继续并返回结果，写入或发送仍可能生效。已导出的副本会保留。'))
+      else if(remove||preview.removed?.length) content.append(paragraph('撤权会阻止后续读取，已导出的副本仍会保留。'))
     }
   }
   show(initialLogin?'person':'groups')

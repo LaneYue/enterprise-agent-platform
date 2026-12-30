@@ -14,6 +14,11 @@ owner = sys.argv[3] if len(sys.argv)>3 else None
 client_id = 'synthetic-workthink-client'
 token = 'synthetic-access-token-'+(owner or 'test')
 
+def hold(operation):
+    limit = time.monotonic()+30
+    while Path(__file__+'.hold-'+operation).exists() and time.monotonic()<limit:
+        time.sleep(0.02)
+
 class Handler(BaseHTTPRequestHandler):
     def reply(self, result, status=200):
         self.send_response(status)
@@ -56,6 +61,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(None, 404)
 
     def do_POST(self):
+        global token
         body = self.rfile.read(int(self.headers['Content-Length']))
         if self.path == '/register':
             metadata = json.loads(body)
@@ -64,13 +70,21 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/token':
             args = {key: values[0] for key, values in parse_qs(body.decode()).items()}
             assert args['client_id'] == client_id
+            if args['grant_type'] == 'refresh_token':
+                assert args['refresh_token'] == 'synthetic-refresh'
+                with Path(__file__+'.refreshes').open('a') as f: f.write('refresh\n')
+                hold('refresh')
+                token = 'synthetic-renewed-'+owner
+                return self.reply(dict(access_token=token, token_type='Bearer', expires_in=3600))
             assert args['redirect_uri'] == callback
             assert args['grant_type'] == 'authorization_code'
             verifier = hashlib.sha256(args['code_verifier'].encode()).digest()
             assert args['code'] == base64.urlsafe_b64encode(verifier).decode().rstrip('=')
             with Path(__file__+'.exchanges').open('a') as exchanges:
                 exchanges.write('exchange\n')
-            return self.reply(dict(access_token=token, token_type='Bearer', expires_in=3600))
+            grant = dict(access_token=token, token_type='Bearer', expires_in=3600)
+            if Path(__file__+'.refreshable').exists(): grant['refresh_token'] = 'synthetic-refresh'
+            return self.reply(grant)
         if self.path != '/mcp':
             return self.reply(None, 404)
         if self.headers.get('Authorization') != 'Bearer '+token:
@@ -86,18 +100,24 @@ class Handler(BaseHTTPRequestHandler):
                           serverInfo=dict(name='synthetic', version='1'))
             if owner: result['capabilities']['resources'] = {}
         if owner and request['method'].startswith('resources/'):
+            if request['method'] == 'resources/list' and Path(__file__+'.hold-refresh').exists():
+                return self.challenge()
             with Path(__file__+'.resources').open('a') as f: f.write(request['method']+'\n')
             marker = 'RESOURCE-'+owner
             if request['method'] == 'resources/list':
                 result = dict(resources=[dict(uri='test://minutes/one', name=marker)])
+                if Path(__file__+'.pages').exists():
+                    assert token == 'synthetic-renewed-'+owner
+                    cursor = request.get('params',{}).get('cursor')
+                    assert cursor in (None,'second')
+                    result = dict(resources=[dict(uri='test://minutes/'+str(cursor), name='PAGE-2' if cursor else 'PAGE-1')])
+                    if not cursor: result['nextCursor'] = 'second'
             if request['method'] == 'resources/templates/list':
                 result = dict(resourceTemplates=[dict(uriTemplate='test://minutes/{id}', name=marker)])
             if request['method'] == 'resources/read':
                 assert request['params']['uri'] == 'test://minutes/one'
                 result = dict(contents=[dict(uri='test://minutes/one', text=marker)])
-                limit = time.monotonic()+20
-                while Path(__file__+'.hold-read').exists() and time.monotonic()<limit:
-                    time.sleep(0.02)
+                hold('read')
         if request['method'] == 'tools/list':
             with Path(__file__+'.lists').open('a') as f: f.write('list\n')
             if Path(__file__+'.pause').exists():
@@ -116,6 +136,7 @@ class Handler(BaseHTTPRequestHandler):
             name = request['params']['name']
             with Path(__file__+'.calls').open('a') as calls:
                 calls.write(name+'\n')
+            if name == 'update': hold('write')
             due = '2026-12-27' if owner == 'TestA' else '2026-12-28'
             if name in ('update','send','delete'):
                 # Same advertised tools, different provider-side grants. No external actions.

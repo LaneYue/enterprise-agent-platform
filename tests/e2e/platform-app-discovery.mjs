@@ -134,11 +134,11 @@ await withLab(async lab=>{
     console.log('Wake, timeout and 503, concurrent Shell/venv/npm, automatic recovery and single execution passed')
 
     await fail('written:1')
-    await ask(page,'POSTCHECK','WRITE VERIFY')
+    await ask(page,'ONCE','WRITE CONFIRMED SEND BLOCKED')
     await observedPoll(3500)
     assert.equal(await exec('cat',file+'.calls'),'notes\nupdate\nsend\ndelete\nupdate')
     assert.equal(await mock.count('lists'),1)
-    console.log('A 503 after the write withheld the result without replaying the operation')
+    console.log('A 503 on the next call blocked the send and preserved the original write result without replay')
 
     // Let a genuine list_changed notification get ahead of the 3 s retry,
     // then keep its response pending until the retry is in DSH's syncChain.

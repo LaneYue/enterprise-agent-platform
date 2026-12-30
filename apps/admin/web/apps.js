@@ -144,7 +144,7 @@ async function renderApps(root,overview,signal) {
       await api({id:item.id,publication:item.publication,action:item.enabled?'disable':'enable'})
       return '应用已'+verb+'。'
     },item.enabled)
-    el('fields').append(paragraph(item.enabled?'停止使用平台下发的配置，保留分发范围、个人连接和历史文件。':
+    el('fields').append(paragraph(item.enabled?'停用后，员工不能再通过下发的配置发起新调用。已开始的调用会继续并返回结果，写入或发送仍可能生效。分发范围、个人连接和历史文件会保留。':
       '将按当前有效的分发范围重新同步，员工仍自行管理登录。'))
   }
 

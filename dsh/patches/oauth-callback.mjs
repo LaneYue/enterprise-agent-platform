@@ -1,23 +1,18 @@
 // DSH can mark the server session expired before it aborts the connection.
 async function managedResource(record, caller, isCurrent, invoke, McpToolError) {
   const signal = AbortSignal.any([caller, record.wire.lifetime.signal])
-  const denied = () => {
-    signal.throwIfAborted()
-    return new McpToolError('应用不可用或已撤回。', 'MCP_SERVER_UNAVAILABLE')
-  }
+  const denied = () => new McpToolError('应用不可用或已撤回。', 'MCP_SERVER_UNAVAILABLE')
   const check = () => {
     signal.throwIfAborted()
     if (!isCurrent(record) || record.expired !== undefined) throw denied()
   }
   check()
-  const outcome = await record.distributed.run(signal, async () => {
+  return record.distributed.run(signal, async () => {
     check()
-    // Provider errors may contain resource data too. Hold them until the second check.
-    try { return { value: await invoke() } } catch (error) { return { error } }
+    const result = await invoke()
+    check()
+    return result
   }, denied)
-  check()
-  if ('error' in outcome) throw outcome.error
-  return outcome.value
 }
 
 // DSH 0.3.0-rc.1 advertises its listening origin in OAuth redirect URIs.
@@ -53,9 +48,9 @@ export function oauthCallback(input, replaceOnce) {
   input = replaceOnce(input, send, 'const invoke = async (args, execution) => {')
   const register = 'sends.set(tool.name, send);'
   input = replaceOnce(input, register, [
-    'const send = distributed ? (args, execution) => distributed.run(execution.signal,',
+    'const send = distributed ? (args, execution) => distributed.run(AbortSignal.any([execution.signal, opts.signal]),',
     '\t\t\t() => invoke(args, execution),',
-    '\t\t\tcompleted => new McpToolError(completed ? "应用访问已变更，操作可能已生效。请先核对结果，勿重复提交。" : "应用不可用或已撤回。", "MCP_SERVER_UNAVAILABLE")) : invoke;',
+    '\t\t\t() => new McpToolError("应用不可用或已撤回。", "MCP_SERVER_UNAVAILABLE")) : invoke;',
     '\t\t' + register,
   ].join('\n'))
   // All three resource methods share this provider. Keep the native request,

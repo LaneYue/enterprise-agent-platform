@@ -92,7 +92,7 @@ export function distribute(ctx,home,call=request,mount=attach) {
     binding:server=>bindings.get(server),
     account:key=>[...live.values()].find(entry=>!entry.personal&&accountKey(entry.app)===key),
     owns:name=>[...live.values()].some(({app,personal})=>!personal&&app.kind==='official'&&packageName(app)===name),
-    custom:()=>[...live.values()].filter(({app})=>app.kind==='custom').map(({app,revision})=>({
+    custom:()=>[...live.values()].filter(({app,retiring})=>!retiring&&app.kind==='custom').map(({app,revision})=>({
       id:app.id,key:accountKey(app),title:app.title,revision,ui:app.ui,
     })),
     async picture(id,revision,role) {
@@ -120,9 +120,9 @@ export function distribute(ctx,home,call=request,mount=attach) {
     const id=app.id,server=serverName(app)
     const personal=await personallyInstalled(home,app)
     const entry={app,revision,digest,record,personal,assets:release.assets,calls:0}
-    const active=()=>!signal.aborted&&live.get(id)===entry&&accepted(desired.get(id),revision)
+    const active=()=>!signal.aborted&&!entry.retiring&&live.get(id)===entry&&accepted(desired.get(id),revision)
     const check=async abort=>{
-      if(signal.aborted||abort?.aborted||!accepted(desired.get(id),revision))return 'denied'
+      if(signal.aborted||abort?.aborted||entry.retiring||!accepted(desired.get(id),revision))return 'denied'
       // An already authorized server can begin discovery before mount settles.
       if(live.get(id)!==entry)return 'unavailable'
       try {
@@ -153,13 +153,20 @@ export function distribute(ctx,home,call=request,mount=attach) {
       if(entry.pendingTools?.signal===abort)entry.pendingTools=undefined
     }
     entry.run=async (abort,invoke,denied)=>{
+      // Admit one DSH call, including its native pagination and OAuth refresh.
+      const allowed=await entry.allowed(abort)
+      abort?.throwIfAborted()
+      if(!allowed||!active())throw denied()
       entry.calls++
       try {
-        if(!await entry.allowed(abort))throw denied(false)
         const result=await invoke()
-        if(!await entry.allowed(abort))throw denied(true)
+        abort?.throwIfAborted()
+        signal.throwIfAborted()
         return result
-      } finally {entry.calls--}
+      } finally {
+        entry.calls--
+        if(!entry.calls&&entry.retiring&&!signal.aborted)void refresh()
+      }
     }
     if(!personal)bindings.set(server,entry)
     try {
@@ -196,6 +203,7 @@ export function distribute(ctx,home,call=request,mount=attach) {
         await store.verify(current.record,current.app,current.assets)
         if(!accepted(target,current.revision)||current.personal!==await personallyInstalled(home,current.app))throw Error()
       } catch {
+        if(!valid())return
         await unload(id)
         current=null
       }
@@ -276,19 +284,27 @@ export function distribute(ctx,home,call=request,mount=attach) {
     for(const [id,job] of jobs)if(desired.get(id)?.target!==job.target)job.stop.abort()
     for(const [id,entry] of live) {
       const target=desired.get(id)
-      if(!accepted(target,entry.revision))await unload(id)
-      else if(entry.pendingTools)void retryDiscovery(entry,target.target).catch(()=>ctx.logger.warn('应用工具发现暂不可用，将自动重试。'))
+      if(entry.retiring||!accepted(target,entry.revision)) {
+        // Disposing the DSH provider cancels its connection. Keep the binding
+        // closed to new calls until the last admitted invocation settles.
+        if(!entry.calls)await unload(id)
+        else if(!entry.retiring) {
+          entry.retiring=true
+          entry.pendingTools=undefined
+          notify()
+        }
+      } else if(entry.pendingTools)void retryDiscovery(entry,target.target).catch(()=>ctx.logger.warn('应用工具发现暂不可用，将自动重试。'))
     }
     if(!targets)return
     storage??=await localStore(home)
-    for(const id of await storage.saved())if(!targets.has(id)&&!jobs.has(id)) {
+    for(const id of await storage.saved())if(!targets.has(id)&&!jobs.has(id)&&!live.has(id)) {
       await storage.forget(id)
     }
     for(const map of [retry,reported])for(const id of map.keys())if(!targets.has(id))map.delete(id)
     for(const target of targets.values()) {
       const {id}=target
       const last=retry.get(id)
-      if(jobs.has(id)||last?.target===target.target&&last.after>Date.now())continue
+      if(live.get(id)?.retiring||jobs.has(id)||last?.target===target.target&&last.after>Date.now())continue
       const job={target:target.target,stop:new AbortController()}
       jobs.set(id,job)
       job.done=reconcile(target,storage,AbortSignal.any([signal,job.stop.signal])).catch(async error=>{

@@ -16,7 +16,7 @@ export function apply(ctx) {
     async *stream({purpose,messages,tools=[]}) {
       const current=messages.slice(messages.findLastIndex(m=>m.role==='user'))
       // Skill loading may inject another user message in the same step.
-      const managed=[...JSON.stringify(messages).matchAll(/APP32-(NOTION|LINEAR|DOCS|MINUTES|PRIOR|RECONNECTED|BLOCK|SCHEDULE|CHANGED|WAKE|OWN|HEALED|WRITE|NATIVEWRITE|REVOKED|BUSY|FIRST|RESTORED|REGRANT|RELOGIN|POSTCHECK|RES-[A-Z]+)/g)].at(-1)?.[1]
+      const managed=[...JSON.stringify(messages).matchAll(/APP32-(NOTION|LINEAR|DOCS|MINUTES|PRIOR|RECONNECTED|BLOCK|SCHEDULE|CHANGED|WAKE|OWN|HEALED|WRITE|NATIVEWRITE|REVOKED|BUSY|FIRST|RESTORED|REGRANT|RELOGIN|ONCE|PAGES|RES-[A-Z]+)/g)].at(-1)?.[1]
       const called=id=>(managed?messages:current).findLast(m=>m.role==='tool'&&m.toolCallId===id)
       const official={NOTION:'notion',NATIVEWRITE:'notion',OWN:'notion',LINEAR:'linear',DOCS:'tencent-docs'}[managed]
       const prefix='mcp__'+(official??'workthink-minutes')+'__'
@@ -24,7 +24,12 @@ export function apply(ctx) {
       const check=/APP-ACCESS-(CHAT|SCHEDULE)-(DISABLED|REMOVED)/.exec(JSON.stringify(current[0])??'')
       const resource=managed?.startsWith('RES-')&&managed.slice(4)
       let text='合成纪要'
-      if(!purpose&&resource) {
+      if(!purpose&&managed==='PAGES') {
+        const result=called('pages')
+        if(!result)return yield* call('pages','list_mcp_resources',{server:'workthink-minutes'})
+        const body=JSON.stringify(result)
+        text=!result.isError&&body.includes('PAGE-1')&&body.includes('PAGE-2')?'PAGES COMPLETE':'FAILED'
+      }else if(!purpose&&resource) {
         const server=['OWN','OFFICIAL'].includes(resource)?'notion':'workthink-minutes'
         const results=[]
         for(const name of ['read_mcp_resource','list_mcp_resources','list_mcp_resource_templates']) {
@@ -36,7 +41,7 @@ export function apply(ctx) {
           if(result.isError)results.push(!owner&&raw.includes('应用不可用或已撤回')?'DENIED':'FAILED')
           else results.push(owner??'FAILED')
         }
-        text='RES-'+resource+' '+(results.every(r=>r===results[0])?results[0]:'MIXED')
+        text='RES-'+resource+' '+(results.every(r=>r===results[0])?results[0]:results.join(' '))
       }else if(!purpose&&managed==='BUSY') {
         if(!called('office-env'))return yield* call('office-env','bash',{description:'在个人工作区复核本地 Python 和 npm 项目',
           command:`set -eu
@@ -53,10 +58,12 @@ test -f /tmp/qa32-next
 .venv/bin/python -c 'import wt_probe;print("WT_TOTAL="+str(wt_probe.total()))'`})
         const result=called('office-env')
         text=!result.isError&&JSON.stringify(result).includes('WT_TOTAL=100')?'项目合计 100':'本地安装失败'
-      }else if(!purpose&&managed==='POSTCHECK') {
+      }else if(!purpose&&managed==='ONCE') {
         const result=called('write-once')
         if(!result)return yield* call('write-once',prefix+'update',{})
-        text=result.isError&&JSON.stringify(result).includes('操作可能已生效')?'WRITE VERIFY':'FAILED'
+        const next=called('send-after-write')
+        if(!next)return yield* call('send-after-write',prefix+'send',{})
+        text=!result.isError&&JSON.stringify(result).includes('APPLIED update TestA')&&next.isError?'WRITE CONFIRMED SEND BLOCKED':'FAILED'
       }else if(!purpose&&['WRITE','NATIVEWRITE','REVOKED'].includes(managed)) {
         const actions=['update','send','delete']
         const result=name=>called(managed+'-'+name)

@@ -1,4 +1,4 @@
-// Keep the old DSH provider registered while the real gateway sees a withdrawal.
+// Withdraw during a DSH call, both before and after the catalog catches up.
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 import { docker } from '../../apps/scheduler/src/deployment.mjs'
@@ -54,15 +54,59 @@ await withLab(async lab=>{
     await grant(sample.id,{kind:'all'})
     await synced(user.name,sample.id,1)
     await click(page,'打开 项目纪要')
+    await mark('.refreshable')
     await mock.connect(user,page)
     await until(async()=>await mock.count('lists')===1,'Missing initial tool discovery')
     await page.getByText('合成纪要',{exact:true}).first().click()
+    const other=await user.open()
+    await click(other,'应用')
+    const rowButton=other.getByRole('button',{name:'打开 项目纪要',exact:true})
+    const installed=async()=>await exec('node','-p',
+      "require('node:fs').existsSync(process.env.WORKTHINK_HOME+'/managed-apps/minutes.json')")==='true'
+    const withdrawDuring=async(operation,counter,phase,expected)=>{
+      await rowButton.waitFor()
+      const before=await mock.count(counter),lists=await mock.count('lists')
+      const hold='.hold-'+operation
+      await mark(hold)
+      const revoke=async()=>{
+        try {
+          await until(async()=>await mock.count(counter)>before,'Provider did not start '+operation,12000)
+          await grant(sample.id,{kind:'all'},false)
+          await rowButton.waitFor({state:'detached',timeout:7500})
+          assert(await installed(),'App was disposed before '+operation+' completed')
+          if(operation==='write') {
+            // The first call is still on the wire. A second session cannot use its grant.
+            await other.getByText('新会话',{exact:true}).last().click()
+            await ask(other,'REVOKED','REVOKED DENIED')
+            await click(other,'应用')
+          }
+        } finally {await clear(hold)}
+      }
+      await Promise.all([ask(page,phase,expected),revoke()])
+      await until(async()=>!await installed(),'Application still installed after '+operation)
+      assert.equal(await mock.count(counter),before+1)
+      await grant(sample.id,{kind:'all'})
+      await synced(user.name,sample.id,1)
+      await until(async()=>await mock.count('lists')===lists+1,'Missing connection after regrant')
+      await rowButton.waitFor()
+      assert.equal(await mock.count('exchanges'),1)
+    }
+    await withdrawDuring('write','calls','ONCE','WRITE CONFIRMED SEND BLOCKED')
+    assert.equal(await exec('cat',file+'.calls'),'update')
+    console.log('Row removed during write, parallel and subsequent calls denied, write returned once, same revision regranted')
+
+    await mark('.pages')
+    await withdrawDuring('refresh','refreshes','PAGES','PAGES COMPLETE')
+    await clear('.pages')
+    assert.equal(await exec('cat',file+'.resources'),'resources/list\nresources/list')
+    console.log('One admitted list survived withdrawal during OAuth refresh after 401 and delivered both pages')
+    await other.close()
+
     await mark('.observe')
     await ask(page,'RES-OPEN','RES-OPEN TestA')
-    assert.equal(await exec('cat',file+'.resources'),'resources/read\nresources/list\nresources/templates/list')
+    assert.equal(await exec('tail','-3',file+'.resources'),'resources/read\nresources/list\nresources/templates/list')
     const checks=await mock.count('checks')
-    console.log('Authorized resource requests',await mock.count('resources'),'checks',checks)
-    assert.equal(checks,6)
+    assert.equal(checks,3)
 
     const interrupt=async (phase,change)=>{
       const count=await mock.count('resources')
@@ -73,14 +117,14 @@ await withLab(async lab=>{
           await change()
         } finally {await clear('.hold-read')}
       }
-      await Promise.all([ask(page,'RES-'+phase,'RES-'+phase+' DENIED'),changeDuringRead()])
+      await Promise.all([ask(page,'RES-'+phase,'RES-'+phase+' TestA DENIED DENIED'),changeDuringRead()])
       assert.equal(await mock.count('resources'),count+1)
     }
     await interrupt('OUTAGE',()=>mark('.outage'))
     await clear('.outage')
     await ask(page,'RES-RECOVER','RES-RECOVER TestA')
-    assert.equal(await mock.count('resources'),7)
-    console.log('Post-read 503 withheld the content, both lists were blocked, manual retry succeeded once')
+    assert.equal(await mock.count('resources'),9)
+    console.log('The original read returned during a check outage. New lists were blocked until recovery')
 
     await mark('.pause-index')
     try {
@@ -91,14 +135,13 @@ await withLab(async lab=>{
       await interrupt('WITHDRAW',()=>grant(sample.id,{kind:'all'},false))
       await ask(page,'RES-OLD','RES-OLD DENIED')
       await page.getByText('RES-SCHEDULE DENIED',{exact:true}).first().waitFor({timeout:60000})
-      assert.equal(await mock.count('resources'),8)
-      assert.equal(await mock.count('connections'),1)
+      assert.equal(await mock.count('resources'),10)
+      assert.equal(await mock.count('connections'),3)
       assert.equal(await mock.count('exchanges'),1)
       const statuses=(await exec('cat',file+'.checks')).split('\n').map(Number)
-      const allowed=[200,200,200,200,200,200],blocked=[403,403,403]
-      // The first read passes its pre-check before each interruption.
-      assert.deepEqual(statuses,[...allowed,200,503,503,503,...allowed,200,...blocked,...blocked,...blocked])
-      console.log('Withdrawal withheld the in-flight read. Old session and scheduled task made no further resource requests')
+      const allowed=[200,200,200],blocked=[403,403,403]
+      assert.deepEqual(statuses,[...allowed,200,503,503,...allowed,200,403,403,...blocked,...blocked])
+      console.log('The in-flight read returned. Old session and scheduled task made no further resource requests')
     } finally {await clear('.pause-index')}
   } finally {await browser.close()}
 })

@@ -155,7 +155,7 @@ async function setup(t) {
   const profile=join(home,'profiles/web/workthink-apps')
   await mkdir(profile,{recursive:true})
   await writeFile(join(profile,'package.json'),JSON.stringify({dsh:{profile:{bundles:[]}}}))
-  const releases=new Map(),reports=[],mounts=[]
+  const releases=new Map(),reports=[],mounts=[],disposed=[]
   for(let revision=1;revision<=3;revision++) {
     const app=manifest({id:'notion',kind:'official',skill:'version '+revision})
     releases.set(revision,{app,...await pack(app,revision)})
@@ -173,6 +173,7 @@ async function setup(t) {
       return releases.get(body.revision)
     }
     if(action==='app-report') {reports.push(body);return}
+    if(state.checking)await state.checking.promise
     if(state.checkOffline)throw Error('network')
     if(state.denied)throw Error('withdrawn')
     return {digest:releases.get(body.revision).digest}
@@ -180,7 +181,7 @@ async function setup(t) {
   async function mount(_ctx,{revision}) {
     mounts.push(revision)
     if(state.reject===revision)throw Error('activation')
-    return ()=>{}
+    return ()=>{disposed.push(revision)}
   }
   let service,dispose
   const ctx={provide:(_name,value)=>{service=value},effect:fn=>{dispose=fn()},emit:()=>{},logger:{warn:assert.fail}}
@@ -196,22 +197,102 @@ async function setup(t) {
   const disk=async()=>JSON.parse(await readFile(join(home,'managed-apps','notion.json')))
   await refresh()
   await waitFor(()=>reports.length)
-  return {state,binding,publish,refresh,restart,reports,mounts,disk}
+  return {state,binding,publish,refresh,restart,reports,mounts,disposed,disk}
 }
 
-test('a queued package cannot resurrect a withdrawal or deliver a result after it',async t=>{
+test('the gateway blocks new calls before the catalog poll without invalidating an admitted result',async t=>{
+  const {state,binding}=await setup(t)
+  const app=binding(),response=Promise.withResolvers()
+  const denied=()=>Error('not dispatched')
+  const result=app.run(undefined,()=>response.promise,denied)
+  await waitFor(()=>app.calls===1)
+  state.denied=true
+  await assert.rejects(app.run(undefined,assert.fail,denied),/not dispatched/)
+  response.resolve('completed')
+  assert.equal(await result,'completed')
+  assert.equal(app.calls,0)
+})
+
+test('withdrawal drains parallel calls without blocking the catalog and cleans up after the last one',async t=>{
+  const {binding,publish,refresh,disposed,disk}=await setup(t)
+  const app=binding(),saved=await disk()
+  const first=Promise.withResolvers(),last=Promise.withResolvers()
+  const result=app.run(undefined,()=>first.promise,assert.fail)
+  const failure=app.run(undefined,()=>last.promise,assert.fail)
+  await waitFor(()=>app.calls===2)
+  publish(null)
+  await refresh()
+  assert.equal(binding(),app)
+  assert(!await app.allowed())
+  await assert.rejects(app.run(undefined,assert.fail,()=>Error('blocked')),/blocked/)
+  first.resolve('first')
+  assert.equal(await result,'first')
+  await refresh()
+  assert.deepEqual(disposed,[])
+  assert.deepEqual(await disk(),saved)
+  const error=Error('provider refused')
+  last.reject(error)
+  await assert.rejects(failure,e=>e===error)
+  await refresh()
+  assert.equal(binding(),undefined)
+  assert.deepEqual(disposed,[1])
+  await assert.rejects(disk(),{code:'ENOENT'})
+})
+
+test('a pending permission check cannot keep an application alive or start after withdrawal',async t=>{
+  const {state,binding,publish,refresh,disposed}=await setup(t)
+  const app=binding()
+  state.checking=Promise.withResolvers()
+  const pending=app.run(undefined,assert.fail,()=>Error('blocked'))
+  assert.equal(app.calls,0)
+  publish(null)
+  await refresh()
+  assert.deepEqual(disposed,[1])
+  state.checking.resolve()
+  await assert.rejects(pending,/blocked/)
+})
+
+test('employee cancellation and workspace shutdown still take priority over an admitted call',async t=>{
+  for(const shutdown of [false,true]) {
+    const {binding,publish,refresh,restart,disposed}=await setup(t)
+    const app=binding(),controller=new AbortController(),response=Promise.withResolvers()
+    const result=app.run(controller.signal,()=>response.promise,assert.fail)
+    await waitFor(()=>app.calls===1)
+    publish(null)
+    await refresh()
+    if(shutdown)await restart()
+    else controller.abort()
+    response.resolve('late result')
+    await assert.rejects(result,{name:'AbortError'})
+    await refresh()
+    assert.equal(app.calls,0)
+    assert.deepEqual(disposed,[1])
+  }
+})
+
+test('regranting the same revision during a call never reactivates its old binding',async t=>{
+  const {binding,publish,refresh,disposed,mounts}=await setup(t)
+  const old=binding(),response=Promise.withResolvers()
+  const result=old.run(undefined,()=>response.promise,assert.fail)
+  await waitFor(()=>old.calls===1)
+  publish(null)
+  await refresh()
+  publish(1)
+  await refresh()
+  assert(!await old.allowed())
+  assert.deepEqual(mounts,[1])
+  response.resolve('original result')
+  assert.equal(await result,'original result')
+  await waitFor(async()=>{await refresh();return binding()&&binding()!==old})
+  assert.deepEqual(disposed,[1])
+  assert.deepEqual(mounts,[1,1])
+  assert(!await old.allowed())
+  assert(await binding().allowed())
+})
+
+test('a queued package cannot resurrect a withdrawal',async t=>{
   const {state,binding,publish,refresh,mounts}=await setup(t)
   const original=binding()
-  const response=Promise.withResolvers()
-  let began=false
-  const denied=completed=>Error(completed?'result withheld':'not dispatched')
-  const result=original.run(undefined,()=>{began=true;return response.promise},denied)
-  await waitFor(()=>began)
-  state.denied=true
-  response.resolve('private')
-  await assert.rejects(result,/result withheld/)
-  await assert.rejects(original.run(undefined,assert.fail,denied),/not dispatched/)
-  state.denied=false
   state.hold=Promise.withResolvers()
   publish(2,1)
   await refresh()
@@ -390,12 +471,13 @@ test('a generation expiring during app-check cannot publish tools or arm a retry
   }
 })
 
-test('an unavailable result check never queues a completed write for replay',async t=>{
+test('an unavailable gateway blocks the next call but does not discard or replay a completed write',async t=>{
   const {state,binding,refresh}=await setup(t)
   const app=binding()
   let writes=0
-  const write=async()=>{writes++;state.checkOffline=true}
-  await assert.rejects(app.run(undefined,write,done=>Error(done?'check result':'blocked')),/check result/)
+  const write=async()=>{writes++;state.checkOffline=true;return 'written'}
+  assert.equal(await app.run(undefined,write,assert.fail),'written')
+  await assert.rejects(app.run(undefined,write,()=>Error('blocked')),/blocked/)
   state.checkOffline=false
   await refresh()
   assert.equal(app.pendingTools,undefined)
@@ -429,7 +511,7 @@ const unavailable={code:'MCP_SERVER_UNAVAILABLE',message:'应用不可用或已�
 const read={method:'resources/read',uri:'test://minutes/one'}
 const requests=[{method:'resources/list',cursor:'page2'},{method:'resources/templates/list',cursor:'page3'},read]
 
-test('managed resources recheck each page and read, while personal MCP stays independent',async t=>{
+test('managed resources check each explicit cursor or read once, while personal MCP stays independent',async t=>{
   const {binding,state}=await setup(t)
   const app=binding(),proof=t.mock.method(app,'allowed')
   const calls=[]
@@ -441,18 +523,18 @@ test('managed resources recheck each page and read, while personal MCP stays ind
   const managed=resources(app,invoke),personal=resources(undefined,invoke)
   for(const request of requests)assert.equal(await managed.request(request),'synthetic')
   assert.deepEqual(calls,[{cursor:'page2'},{cursor:'page3'},{uri:read.uri}])
-  assert.equal(proof.mock.callCount(),6)
+  assert.equal(proof.mock.callCount(),3)
   state.denied=true
   for(const request of requests)await assert.rejects(managed.request(request),unavailable)
   assert.equal(calls.length,3)
   state.checkOffline=true
   for(const request of requests)assert.equal(await personal.request(request),'synthetic')
-  assert.equal(proof.mock.callCount(),9)
+  assert.equal(proof.mock.callCount(),6)
   assert.equal(app.pendingTools,undefined)
   assert.equal(app.calls,0)
 })
 
-test('resource results and upstream errors are withheld if access is lost during a request',async t=>{
+test('admitted resource operations preserve native results and failures after withdrawal',async t=>{
   const {binding,state}=await setup(t)
   const app=binding()
   const error=Error('private detail')
@@ -462,19 +544,19 @@ test('resource results and upstream errors are withheld if access is lost during
         assert.equal(app.calls,1)
         state[fault]=true
         if(fail)throw error
-        return 'private result'
+        return 'admitted result'
       })
       for(const input of requests) {
-        await assert.rejects(request(input),unavailable)
+        if(fail)await assert.rejects(request(input),e=>e===error)
+        else assert.equal(await request(input),'admitted result')
         assert.equal(state[fault],true)
+        await assert.rejects(request(input),unavailable)
         state[fault]=false
       }
       assert.equal(app.calls,0)
       assert.equal(app.pendingTools,undefined)
     }
   }
-  const native=resources(app,()=>{throw error})
-  await assert.rejects(native.request(read),e=>e===error)
 })
 
 test('a resource request pins its release and cannot reuse a replacement with the same name',async t=>{
@@ -495,24 +577,24 @@ test('a resource request pins its release and cannot reuse a replacement with th
   assert.equal(await resources(binding(),()=> 'version 2').request(read),'version 2')
 })
 
-test('expired, replaced or cancelled resource requests cannot cross either distribution check',async t=>{
+test('expiry, replacement and cancellation still stop a resource during admission or execution',async t=>{
   const {binding}=await setup(t)
   const app=binding()
-  for(const phase of [1,2])for(const reason of ['expired','replaced','caller','lifetime']) {
-    const send=t.mock.fn(()=>42)
+  for(const phase of ['check','execute'])for(const reason of ['expired','replaced','caller','lifetime']) {
+    const send=t.mock.fn(()=>{if(phase==='execute')stop();return 42})
     const {request,record,scope,caller,lifetime}=resources(app,send)
     const cancelled=Error('cancelled')
-    let checks=0
+    function stop(){
+      if(reason==='expired')record.expired=Promise.resolve()
+      else if(reason==='replaced')scope.current={...record}
+      else (reason==='caller'?caller:lifetime).abort(cancelled)
+    }
     const proof=t.mock.method(app,'allowed',async signal=>{
-      if(++checks===phase) {
-        if(reason==='expired')record.expired=Promise.resolve()
-        else if(reason==='replaced')scope.current={...record}
-        else (reason==='caller'?caller:lifetime).abort(cancelled)
-      }
+      if(phase==='check')stop()
       return !signal.aborted
     })
     await assert.rejects(request(read),['caller','lifetime'].includes(reason)?e=>e===cancelled:unavailable)
-    assert.equal(send.mock.callCount(),phase-1)
+    assert.equal(send.mock.callCount(),phase==='check'?0:1)
     assert.equal(app.calls,0)
     proof.mock.restore()
   }
