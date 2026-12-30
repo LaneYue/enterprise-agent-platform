@@ -1,0 +1,24 @@
+{
+  "name": "@workthink/apps",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "dependencies": {
+    "@deepseek-ai/dsh-linear": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-mcp-client": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-notion": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-tencent-docs": "0.3.0-rc.1",
+    "pnpm": "11.25.0",
+    "sharp": "0.35.5",
+    "tar": "7.5.24"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./connector": "./connector.js",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "manifestVersion": 1
+  }
+}

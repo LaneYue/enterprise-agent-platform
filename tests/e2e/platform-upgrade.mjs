@@ -13,6 +13,7 @@ import { replacePersonalModels } from '../../apps/scheduler/src/personal-models.
 import { grantFile,relayLive } from '../../apps/scheduler/src/model-relay.mjs'
 import { upgrade,rollback,preflightUpgrade } from '../../apps/scheduler/src/upgrade.mjs'
 import { employee } from './employee.mjs'
+import { lifecycle, sample } from './distribution-fixture.mjs'
 import { rpc } from './mcp-fixture.mjs'
 import { withLab,until } from './platform-lab.mjs'
 
@@ -92,6 +93,16 @@ await withLab(async lab=>{
         assert.deepEqual(await manifest('workthink-apps/package.json'),[...web,app])
         profile??=web
         assert.deepEqual(web,profile)
+        if(add!=='pre' && expected.personal===next.personal) {
+          const {publish,grant,synced}=lifecycle({cfg,pool:db,row:stateOf})
+          if(add==='post') {
+            await publish(sample)
+            await grant(sample.id,{kind:'all'})
+          }
+          await synced(user.name,sample.id,1)
+          await page.getByRole('button',{name:'应用',exact:true}).click()
+          await page.getByText(sample.title,{exact:true}).waitFor()
+        }
         if(add) {
           const title=add+'-upgrade-test'
           const name='my-'+title

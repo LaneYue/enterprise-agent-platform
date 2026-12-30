@@ -10,7 +10,8 @@ const pages={
   home:['管理首页','查看工作区运行情况与本月模型消耗。','员工列表','导入数据表'],
   providers:['模型供应商','管理接口、模型和服务端密钥。'],
   ledger:['Token 明细','按员工、供应商、模型和日期核对每次请求的 Token 用量。'],
-  groups:['用户组与授权','跨部门管理成员，分配模型、技能、工具与数据表。'],
+  groups:['用户组与授权','跨部门管理成员，分配模型、技能、应用、工具与数据表。'],
+  apps:['应用与连接器','维护应用版本和公共配置。员工在自己的工作区连接个人账号。'],
   mcp:['MCP 服务','登记企业只读工具，按需向员工开放。'],
   maintenance:['系统设置','查看平台配置，管理加密备份和独立恢复。'],
   people:['员工与工作区','员工首次进入时，平台会自动创建独立的工作区。','员工列表','导入数据表'],
@@ -32,6 +33,7 @@ const eventNames={admin_login:'管理员登录',admin_logout:'管理员退出',a
   password_reset:'重置密码',department_maintained:'维护部门',resource_granted:'分配权限',resource_revoked:'撤销权限',
   mcp_registered:'登记 MCP 服务',mcp_updated:'更新 MCP 服务',mcp_checked:'测试 MCP 服务',mcp_enabled:'启用 MCP 服务',
   mcp_disabled:'停用 MCP 服务',mcp_call:'调用 MCP 工具',mcp_denied:'MCP 访问被拒绝',
+  app_published:'发布应用',app_enabled:'启用应用',app_disabled:'停用应用',
   provider_save:'保存供应商',provider_delete:'删除供应商',provider_enable:'启用供应商',provider_disable:'停用供应商',
   maintenance_schedule:'设置备份计划',maintenance_queued:'提交维护操作',maintenance_success:'维护完成',maintenance_failed:'维护失败',
   maintenance_deferred:'维护延后',maintenance_repair:'等待修复',
@@ -53,7 +55,7 @@ let view='home',data=null,loading=false,submit,toast
 let session=new AbortController()
 let section=new AbortController()
 const extensions={providers:renderProviders,events:reportPage(false),ledger:reportPage(true),
-  groups:renderGroups,mcp:renderMcp,maintenance:renderMaintenance}
+  groups:renderGroups,mcp:renderMcp,apps:renderApps,maintenance:renderMaintenance}
 const scheme=matchMedia('(prefers-color-scheme: dark)')
 const modes=['跟随系统','浅色','深色']
 let appearance=Number(localStorage.getItem('workthink-admin-theme'))||0
@@ -139,7 +141,7 @@ async function request(path,body) {
   const {signal}=session
   const response=await fetch('/api/'+path,{method:body?'POST':'GET',
     headers:body?{'content-type':'application/json'}:{},body:body?JSON.stringify(body):undefined,
-    cache:'no-store',signal:AbortSignal.any([signal,AbortSignal.timeout(path==='model'||path==='report'?140000:['provider','mcp','import'].includes(path)?45000:18000)])})
+    cache:'no-store',signal:AbortSignal.any([signal,AbortSignal.timeout(path==='model'||path==='report'?140000:['provider','mcp','apps','import'].includes(path)?45000:18000)])})
     .catch(()=>{throw Error('管理服务连接中断，请检查调度器。')})
   if(response.ok&&path==='report'&&body.export)return response.blob()
   const result=await response.json()

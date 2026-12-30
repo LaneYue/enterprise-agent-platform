@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { docker,managedImage } from './deployment.mjs'
 import { inspect } from './docker.mjs'
 
-const plugins=['office-editor','delivery','models','skills','enterprise-tools','workbench']
+const plugins=['office-editor','delivery','models','skills','enterprise-tools','workbench','apps']
 const local=/^workthink-managed:[a-zA-Z0-9_.-]+$/
 
 // Prepare a candidate, never move a deployment's release tag. Use existing

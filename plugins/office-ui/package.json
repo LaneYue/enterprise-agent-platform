@@ -5,6 +5,7 @@
   "type": "module",
   "description": "DSH bundle for existing and new WorkThink profiles",
   "dependencies": {
+    "@workthink/apps": "0.2.0",
     "@workthink/delivery": "0.3.0",
     "@workthink/enterprise-tools": "0.3.0",
     "@workthink/models": "0.3.0",

@@ -493,7 +493,7 @@ export function checkComposition(entries, options) {
     }
     installed.delete(name)
   }
-  for (const name of ['workbench', 'models', 'skills', 'enterprise-tools', 'delivery']) {
+  for (const name of ['workbench', 'models', 'skills', 'enterprise-tools', 'apps', 'delivery']) {
     plugin('workthink-' + name, '@workthink/' + name)
   }
   plugin('workthink-discovery', '@workthink/skills/discovery')

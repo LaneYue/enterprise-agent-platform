@@ -19,6 +19,7 @@ import { manageGroups } from './groups.mjs'
 import { enterprise } from './enterprise.mjs'
 import { maxRequest } from '../../../skills/package.mjs'
 import { manageMcp } from './mcp.mjs'
+import { manageApps } from './apps.mjs'
 import { manageMaintenance,checkMaintenance } from './maintenance.mjs'
 import { manageProvider } from '../../scheduler/src/providers.mjs'
 import { invitedLogin, managePeople } from './accounts.mjs'
@@ -87,9 +88,9 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
   assets.set('/chevron.svg',[await readFile(new URL('../web/chevron.svg',import.meta.url)),'image/svg+xml'])
   assets.set('/check.svg',[await readFile(new URL('../web/check.svg',import.meta.url)),'image/svg+xml'])
   assets.set('/',[await readFile(new URL('../web/index.html',import.meta.url)),'text/html'])
-  for(const module of ['admin','groups','mcp','maintenance','accounts','providers','reports']) {
+  for(const module of ['admin','groups','mcp','apps','maintenance','accounts','providers','reports']) {
     for(const [ext,type] of [['css','text/css'],['js','text/javascript']]) {
-      if(ext==='css'&&['accounts','providers','reports'].includes(module))continue
+      if(ext==='css'&&['accounts','apps','providers','reports'].includes(module))continue
       const file=module+'.'+ext
       assets.set('/'+file,[await readFile(new URL('../web/'+file,import.meta.url)),type])
     }
@@ -160,7 +161,7 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
       try {return send(res,200,await importData(pool,await input(req,origin,6*1024*1024)))}
       finally {actions.delete(':import')}
     }
-    const body=await input(req,origin,256*1024)
+    const body=await input(req,origin,path==='/api/apps'?2*1024*1024:256*1024)
     if(path==='/api/admin-account') {
       const key=digest(session)
       check(sessions.get(key)?.setup,403,'请通过本机一次性入口设置管理员账号。')
@@ -187,6 +188,7 @@ export async function startAdmin(cfg,pool,host,ensureRelay) {
       return send(res,200,await manageGroups(cfg,pool,body))
     }
     if(path==='/api/mcp') return send(res,200,await manageMcp(cfg,pool,body))
+    if(path==='/api/apps') return send(res,200,await manageApps(cfg,pool,body))
     if(path==='/api/provider') {
       const cancel=new AbortController()
       res.once('close',()=>{if(!res.writableFinished)cancel.abort()})

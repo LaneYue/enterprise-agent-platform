@@ -121,12 +121,20 @@ function loginConnectors(js) {
     '    process.env.WORKTHINK_MANAGED, process.env.WORKTHINK_CONNECTOR_OWNER,\n' +
     '    () => ctx.get("configEditor")?.configuration() ?? [], process.env.WORKTHINK_RELAY_PORT, workthinkNetwork,\n' +
     '    (' + createPersonalSettings.toString().replaceAll('\r\n', '\n') + ')(id => ownership.lookup(id) === process.env.WORKTHINK_CONNECTOR_OWNER,\n' +
-    '      () => ctx.get("configEditor")?.entries() ?? [])\n' +
+    '      () => ctx.get("configEditor")?.entries() ?? []), () => ctx.get("workthinkApps")\n' +
     '  );')
   js = replaceOnce(js, 'createApiBridgeAuth({\n        interactions,', 'createApiBridgeAuth({\n        connectorAccess,\n        interactions,')
   js = replaceOnce(js, '!deps.interactions?.accepts(request)) {',
     '!deps.interactions?.accepts(request) && !deps.connectorAccess.accepts(request.url?.split("?")[0].slice(5), user)) {')
   js = replaceOnce(js, 'if (request.method !== "POST") return next();', [
+    'if (request.url?.startsWith("/api/workthink-apps/")) {',
+    '  if (request.method !== "GET") return deny403(response);',
+    '  const bytes = await deps.connectorAccess.picture(request.url, user, () => verifyWorkthinkConnectorToken(token));',
+    '  if (!bytes) return deny403(response);',
+    '  response.writeHead(200, {"content-type":"image/png","content-length":String(bytes.length),',
+    '    "cache-control":"private, no-store","x-content-type-options":"nosniff","cross-origin-resource-policy":"same-origin"});',
+    '  return response.end(bytes);',
+    '}',
     'if (request.method !== "POST") {',
     '      if (deps.connectorAccess.refusesBundleFile(request.url, user)) return deny403(response);',
     '      if (deps.connectorAccess.checksBundleFile(request.url, user) &&',

@@ -51,7 +51,7 @@ export function createConnectorNetwork(readIntake, lookup) {
   }
 }
 
-export function createPersonalConnectors(managed, owner, readRows, relayPort, network, settings) {
+export function createPersonalConnectors(managed, owner, readRows, relayPort, network, settings, apps = () => undefined) {
   const enabled = managed === '1' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(owner ?? '')
   const packageName = name => '@deepseek-ai/dsh-' + name
   const cliOperations = new Map([
@@ -99,6 +99,7 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort, ne
 
   function accountOperations(key) {
     if (typeof key !== 'string') return
+    if (apps()?.account(key)) return mcpOperations
     if (cliOperations.has(key)) return cliOperations.get(key)
     if (mcpBundles.has(key) || (key.startsWith('mcp:') && ownsOAuth(key.slice(4)))) return mcpOperations
   }
@@ -210,8 +211,9 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort, ne
         return Array.isArray(names) && names.length > 0 && names.length <= bundles.size &&
           names.every(name => bundles.has(name))
       }
-      case 'pluginManager/readBundleDetail':
       case 'pluginManager/setBundleEnabled':
+        return bundles.has(args?.name) && !apps()?.owns(args.name)
+      case 'pluginManager/readBundleDetail':
         return bundles.has(args?.name)
       default:
         return false
@@ -237,8 +239,10 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort, ne
       return { ok: true, value: { ...value, error: { code: error.code } } }
     }
     if (endpoint === 'pluginManager/listBundles' && Array.isArray(result.value)) {
-      return { ok: true, value: result.value.map(({ source, error, ...bundle }) =>
-        error ? { ...bundle, error: { code: error.code } } : bundle) }
+      return { ok: true, value: result.value.map(({ source, error, ...bundle }) => {
+        if (apps()?.owns(bundle.name)) return { ...bundle, workthinkManaged:true }
+        return error ? { ...bundle, error: { code: error.code } } : bundle
+      }) }
     }
     return result
   }
@@ -263,7 +267,7 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort, ne
       if (endpoint === 'connectorAccounts/watch') {
         yield { accounts: value.accounts.filter(visibleAccount) }
       } else {
-        yield value.available ? { ...value, servers: value.servers
+        yield value.available ? { ...value, ...(apps() ? { managed:apps().custom() } : {}), servers: value.servers
           .filter(row => !row.inherited && personalRow(row.id, row.name))
           .map(scopeRow) } : value
       }
@@ -275,10 +279,17 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort, ne
     // Re-check saved targets before reconnecting. A workspace can change
     // networks on restore, and a previously safe hostname may now resolve locally.
     let target
+    const managedAccount = endpoint === 'connectorAccounts/start' && apps()?.account(args?.key)
+    if (managedAccount && args.operation !== 'sign-out') {
+      if (!await managedAccount.allowed()) return denied()
+      const message = await checkTarget(managedAccount.app.endpoint)
+      if (message) return { ok: false, error: { code:'connectors/refused', message, details:{} } }
+      if (!await live() || managedAccount !== apps()?.account(args.key)) return denied()
+    }
     if (endpoint === 'mcpManager/probe') target = remote(args?.name)
     if (endpoint === 'connectors/setServerEnabled' && args?.enabled) target = byId(args.id)
     if (endpoint === 'connectorAccounts/start' && args?.key?.startsWith('mcp:') &&
-        !mcpBundles.has(args.key) && args.operation !== 'sign-out') target = remote(args.key.slice(4))
+        !managedAccount && !mcpBundles.has(args.key) && args.operation !== 'sign-out') target = remote(args.key.slice(4))
     if (endpoint === 'connectors/saveServer' || target) {
       const url = target?.url
       const name = target?.serverName
@@ -306,6 +317,11 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort, ne
 
   return {
     isOwner, accepts, rpc, scopeResult, scopeStream, authorizeRpc,
+    async picture(raw,user,live) {
+      const path=/^\/api\/workthink-apps\/([a-z][a-z0-9-]{1,19})\/([1-9]\d{0,8})\/(icon|preview)\.png$/.exec(raw)
+      if(!path||!isOwner(user)||!await live())return
+      return apps()?.picture(path[1],Number(path[2]),path[3])
+    },
     handles: endpoint => enabled && endpoints.has(endpoint),
     scopedStream: endpoint => enabled && ['connectors/watchServers', 'connectorAccounts/watch'].includes(endpoint),
     checksBundleFile: (raw, user) => managed === '1' && !user?.isAdmin && bundleFile(raw) !== undefined,

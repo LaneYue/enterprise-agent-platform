@@ -159,8 +159,9 @@ test('the original Web bundle registers each plugin once across editor switches 
     const plan = await composition(managed, profile)
     checkComposition(plan.entries, managed)
     const rows = plan.entries.filter(e => e.name?.startsWith('@workthink/'))
-    assert.equal(rows.length, 8)
-    assert.equal(rows.filter(e => !e.disabled).length, mode === 'native' ? 8 : 7)
+    assert.equal(rows.length, 9)
+    assert.equal(rows.filter(e => !e.disabled).length, mode === 'native' ? 9 : 8)
+    assert.equal(rows.filter(e => e.name === '@workthink/apps').length, 1)
     for (const item of rows) {
       assert.equal(typeof (await import(item.name)).apply, 'function', item.name)
       const without = plan.entries.filter(e => e !== item)

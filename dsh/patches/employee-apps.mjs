@@ -112,6 +112,18 @@ export function employeePluginManager(input, replaceOnce) {
   return input
 }
 
+// Inlined into the pinned connectors client. Use DSH's own row, details,
+// navigation, keyboard handling and account slot. No package code runs here.
+function distributedConnector(app,t) {
+  const {id,title,revision,ui}=app
+  const image=role=>ui[role] ? new URL('./api/workthink-apps/'+id+'/'+revision+'/'+role+'.png',document.baseURI).href : undefined
+  return {
+    connector:{id,packageName:'@workthink-app/'+id,icon:image('icon'),preview:image('preview'),managed:true},
+    status:'managed',
+    t:(key,args)=>key===id+'.title'?title:key===id+'.description'?ui.description:t(key,args),
+  }
+}
+
 export function employeeConnectors(input, replaceOnce) {
   const edit = (before, after) => { input = replaceOnce(input, before, after) }
   edit('const zh={title:`连接器`,official:`官方连接器`,',
@@ -161,5 +173,56 @@ export function employeeConnectors(input, replaceOnce) {
   const preview = '(0,react_jsx_runtime.jsx)(`img`,{className:ConnectorsTab_module_css_default.preview,'
   edit(preview, 'failed?(0,react_jsx_runtime.jsx)(`p`,{' +
     'className:ConnectorsTab_module_css_default.notice,role:`alert`,children:t(`switchFailed`,{name:title})}):null,' + preview)
+  // Keep the official row and native account component. A distributed bundle
+  // is not a personal installation and must not toggle the employee manifest.
+  edit('function statusOf(bundle){if(employeeApps&&bundle?.enabled',
+    'function statusOf(bundle){if(employeeApps&&bundle?.workthinkManaged)return "managed";if(employeeApps&&bundle?.enabled')
+  edit('ConnectorsTab_module_css_default.end,children:[installed?',
+    'ConnectorsTab_module_css_default.end,children:[status==="managed"?' +
+    '(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Tag,{children:"已下发"}):null,installed?')
+  edit('icon:ICONS[opened.id],status:state.connectors[opened.packageName]',
+    'icon:ICONS[opened.id],managedAccount:state.connectors[opened.packageName]==="managed"?' +
+    'props.renderFactorySlot("connector.account",{account:"mcp:"+opened.id,presentation:"section"}):null,status:state.connectors[opened.packageName]')
+  edit('function ConnectorPage({connector,icon,status,version,language,t,install,openPackage,busy,failed})',
+    'function ConnectorPage({connector,icon,status,version,language,t,install,openPackage,busy,failed,managedAccount})')
+  edit(preview, 'managedAccount,' + preview)
+
+  // The official branch handles its static IDs first. Remaining connector
+  // routes are resolved against the current, authenticated dynamic catalog.
+  edit('const customView=viewOf$1(page);', [
+    'const customView=employeeApps&&page?.startsWith(CONNECTOR_PAGE)',
+    '  ?{kind:"managed",id:page.slice(CONNECTOR_PAGE.length)}:viewOf$1(page);',
+  ].join('\n'))
+  edit('`connectors.custom`,{view:customView,setView:setCustomView}',
+    '`connectors.custom`,{view:customView,setView:setCustomView,openPage,language}')
+  const image = src => '(0,react_jsx_runtime.jsx)(`img`,{src:'+src+',width:36,height:36,alt:``})'
+  edit(image('ICONS[id]'),'connector.managed?(connector.icon?'+image('connector.icon')+':Array.from(title)[0]):'+image('ICONS[id]'))
+  edit(image('icon'),'icon?'+image('icon')+':Array.from(title)[0]')
+  edit('const[english,chinese]=PREVIEWS[id];',
+    'const[english,chinese]=connector.managed?[connector.preview,connector.preview]:PREVIEWS[id];')
+  edit('managedAccount,'+preview,'managedAccount,(!connector.managed||connector.preview)&&'+preview)
+  edit('revision:list.revision,servers:list.servers','revision:list.revision,managed:list.managed??[],servers:list.servers')
+  edit('function CustomServersSection(props){',distributedConnector.toString()+'\nfunction CustomServersSection(props){')
+  edit('if(view.kind!==`list`){const raw=open?.raw;', [
+    'if(employeeApps&&view.kind==="managed"){',
+    '  const app=state.managed?.find(item=>item.id===view.id);',
+    '  if(!app)return (0,react_jsx_runtime.jsx)("p",{role:"status",className:ConnectorsTab_module_css_default.notice,',
+    '    children:state.status==="ready"?"应用暂不可用，请返回应用列表。":t("loading")});',
+    '  const row=distributedConnector(app,t);',
+    '  return (0,react_jsx_runtime.jsx)(ConnectorPage,{...row,icon:row.connector.icon,language:props.language,',
+    '    managedAccount:renderFactorySlot("connector.account",{account:app.key,presentation:"section"})});',
+    '}',
+    'if(view.kind!==`list`){const raw=open?.raw;',
+  ].join('\n'))
+  const heading='"data-custom-servers":true,children:[(0,react_jsx_runtime.jsx)(`h3`,'
+  edit(heading,[
+    '"data-custom-servers":true,children:[',
+    'employeeApps&&state.managed?.length>0?(0,react_jsx_runtime.jsxs)("section",{className:ConnectorsTab_module_css_default.section,',
+    '  "data-managed-apps":true,children:[',
+    '  (0,react_jsx_runtime.jsx)("h3",{className:ConnectorsTab_module_css_default.heading,children:props.language==="zh"?"自定义应用":"Custom apps"}),',
+    '  (0,react_jsx_runtime.jsx)("ul",{className:ConnectorsTab_module_css_default.list,children:state.managed.map(app=>',
+    '    (0,react_jsx_runtime.jsx)(ConnectorRow,{...distributedConnector(app,t),openPage:props.openPage},app.key))})',
+    ']}):null,(0,react_jsx_runtime.jsx)(`h3`,',
+  ].join('\n'))
   return input
 }

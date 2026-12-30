@@ -347,7 +347,7 @@ export async function manageGroups(cfg,pool,input) {
       if(proof!=null && action!=='list') {
         check(validToken(proof))
         await db.query(`LOCK TABLE employees,employee_departments,departments,user_groups,user_group_members,
-          skill_reviews,enterprise_skills,data_views,data_grants,mcp_services,mcp_tools,mcp_connections,model_providers,model_secrets,resource_grants
+          skill_reviews,enterprise_skills,data_views,data_grants,mcp_services,mcp_tools,mcp_connections,model_providers,model_secrets,managed_apps,resource_grants
           IN SHARE ROW EXCLUSIVE MODE NOWAIT`)
       }
       const snapshot=await inventory(db)
