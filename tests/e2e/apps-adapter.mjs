@@ -16,14 +16,28 @@ export function apply(ctx) {
     async *stream({purpose,messages,tools=[]}) {
       const current=messages.slice(messages.findLastIndex(m=>m.role==='user'))
       // Skill loading may inject another user message in the same step.
-      const managed=[...JSON.stringify(messages).matchAll(/APP32-(NOTION|LINEAR|DOCS|MINUTES|PRIOR|RECONNECTED|BLOCK|SCHEDULE|CHANGED|WAKE|OWN|HEALED|WRITE|NATIVEWRITE|REVOKED|BUSY|FIRST|RESTORED|REGRANT|RELOGIN|POSTCHECK)/g)].at(-1)?.[1]
+      const managed=[...JSON.stringify(messages).matchAll(/APP32-(NOTION|LINEAR|DOCS|MINUTES|PRIOR|RECONNECTED|BLOCK|SCHEDULE|CHANGED|WAKE|OWN|HEALED|WRITE|NATIVEWRITE|REVOKED|BUSY|FIRST|RESTORED|REGRANT|RELOGIN|POSTCHECK|RES-[A-Z]+)/g)].at(-1)?.[1]
       const called=id=>(managed?messages:current).findLast(m=>m.role==='tool'&&m.toolCallId===id)
       const official={NOTION:'notion',NATIVEWRITE:'notion',OWN:'notion',LINEAR:'linear',DOCS:'tencent-docs'}[managed]
       const prefix='mcp__'+(official??'workthink-minutes')+'__'
       const notes=managed?prefix+'notes':'mcp__agenda__notes'
       const check=/APP-ACCESS-(CHAT|SCHEDULE)-(DISABLED|REMOVED)/.exec(JSON.stringify(current[0])??'')
+      const resource=managed?.startsWith('RES-')&&managed.slice(4)
       let text='合成纪要'
-      if(!purpose&&managed==='BUSY') {
+      if(!purpose&&resource) {
+        const server=['OWN','OFFICIAL'].includes(resource)?'notion':'workthink-minutes'
+        const results=[]
+        for(const name of ['read_mcp_resource','list_mcp_resources','list_mcp_resource_templates']) {
+          const id=resource+'-'+name
+          const result=called(id)
+          if(!result)return yield* call(id,name,name==='read_mcp_resource'?{server,uri:'test://minutes/one'}:{server})
+          const raw=JSON.stringify(result)
+          const owner=/RESOURCE-(Test[A-Z]+)/.exec(raw)?.[1]
+          if(result.isError)results.push(!owner&&raw.includes('应用不可用或已撤回')?'DENIED':'FAILED')
+          else results.push(owner??'FAILED')
+        }
+        text='RES-'+resource+' '+(results.every(r=>r===results[0])?results[0]:'MIXED')
+      }else if(!purpose&&managed==='BUSY') {
         if(!called('office-env'))return yield* call('office-env','bash',{description:'在个人工作区复核本地 Python 和 npm 项目',
           command:`set -eu
 mkdir qa-project

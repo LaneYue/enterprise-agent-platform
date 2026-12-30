@@ -1,8 +1,30 @@
+// DSH can mark the server session expired before it aborts the connection.
+async function managedResource(record, caller, isCurrent, invoke, McpToolError) {
+  const signal = AbortSignal.any([caller, record.wire.lifetime.signal])
+  const denied = () => {
+    signal.throwIfAborted()
+    return new McpToolError('应用不可用或已撤回。', 'MCP_SERVER_UNAVAILABLE')
+  }
+  const check = () => {
+    signal.throwIfAborted()
+    if (!isCurrent(record) || record.expired !== undefined) throw denied()
+  }
+  check()
+  const outcome = await record.distributed.run(signal, async () => {
+    check()
+    // Provider errors may contain resource data too. Hold them until the second check.
+    try { return { value: await invoke() } } catch (error) { return { error } }
+  }, denied)
+  check()
+  if ('error' in outcome) throw outcome.error
+  return outcome.value
+}
+
 // DSH 0.3.0-rc.1 advertises its listening origin in OAuth redirect URIs.
 // Managed workthink publishes a different origin at the authenticated gateway.
 export function oauthCallback(input, replaceOnce) {
-  // Pin the release to the native tool generation, including retries. Never
-  // look up a replacement connector by name when an old tool is invoked.
+  // Pin tools and resources to the same native connection generation. Never
+  // look up a replacement connector by name when an old request is invoked.
   const opened = 'current = record;\n\t\tstatus.opened();'
   input = replaceOnce(input, opened, opened + '\n' + [
     '\t\tif (process.env.WORKTHINK_MANAGED === "1") {',
@@ -36,6 +58,15 @@ export function oauthCallback(input, replaceOnce) {
     '\t\t\tcompleted => new McpToolError(completed ? "应用访问已变更，操作可能已生效。请先核对结果，勿重复提交。" : "应用不可用或已撤回。", "MCP_SERVER_UNAVAILABLE")) : invoke;',
     '\t\t' + register,
   ].join('\n'))
+  // All three resource methods share this provider. Keep the native request,
+  // including cancellation, cursor forwarding and error redaction, intact.
+  const resource = 'try {\n\t\t\t\treturn await record.wire.run(async (signal) => {'
+  input = replaceOnce(input, resource,
+    'if (!record.distributed) return invoke();\n\t\t\treturn (' +
+    managedResource.toString().replaceAll('\r\n', '\n') + ')(record, exec.signal, isCurrent, invoke, McpToolError);' +
+    '\n\t\t\tasync function invoke() {\n\t\t\t\t' + resource)
+  const resourceEnd = '\n\t\t} },\n\t\tasync dispose() {'
+  input = replaceOnce(input, resourceEnd, '\n\t\t\t}' + resourceEnd)
   const anchor = 'const redirectUri = webServer.getOrigin() + path;\n\t\t\tconst redirect = new URL(redirectUri);'
   return replaceOnce(input, anchor, [
     'const listenerOrigin = webServer.getOrigin();',

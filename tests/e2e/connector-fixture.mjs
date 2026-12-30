@@ -84,6 +84,20 @@ class Handler(BaseHTTPRequestHandler):
             result = dict(protocolVersion=request['params']['protocolVersion'],
                           capabilities=dict(tools=dict(listChanged=Path(__file__+'.notify').exists())),
                           serverInfo=dict(name='synthetic', version='1'))
+            if owner: result['capabilities']['resources'] = {}
+        if owner and request['method'].startswith('resources/'):
+            with Path(__file__+'.resources').open('a') as f: f.write(request['method']+'\n')
+            marker = 'RESOURCE-'+owner
+            if request['method'] == 'resources/list':
+                result = dict(resources=[dict(uri='test://minutes/one', name=marker)])
+            if request['method'] == 'resources/templates/list':
+                result = dict(resourceTemplates=[dict(uriTemplate='test://minutes/{id}', name=marker)])
+            if request['method'] == 'resources/read':
+                assert request['params']['uri'] == 'test://minutes/one'
+                result = dict(contents=[dict(uri='test://minutes/one', text=marker)])
+                limit = time.monotonic()+20
+                while Path(__file__+'.hold-read').exists() and time.monotonic()<limit:
+                    time.sleep(0.02)
         if request['method'] == 'tools/list':
             with Path(__file__+'.lists').open('a') as f: f.write('list\n')
             if Path(__file__+'.pause').exists():

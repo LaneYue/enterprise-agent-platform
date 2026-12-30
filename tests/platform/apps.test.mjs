@@ -3,16 +3,22 @@ import { randomBytes } from 'node:crypto'
 import sharp from 'sharp'
 import { test } from 'node:test'
 import { gzipSync,gunzipSync } from 'node:zlib'
+import { existsSync,readFileSync } from 'node:fs'
 import { mkdtemp,mkdir,rm,readFile,writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { runInNewContext } from 'node:vm'
+import { McpToolError } from '@deepseek-ai/dsh-mcp-client'
 import { pack,inspectBundle } from '../../plugins/apps/bundle.js'
 import { artwork,manifest,identity,sha,credentialKey } from '../../plugins/apps/release.js'
 import { localStore,prepare,verifyRelease } from '../../plugins/apps/install.js'
 import { distribute } from '../../plugins/apps/index.js'
 import { appRequest } from '../../apps/platform/src/apps.mjs'
 import { createPersonalConnectors } from '../../dsh/patches/personal-connectors.mjs'
+import { oauthCallback } from '../../dsh/patches/oauth-callback.mjs'
+import { replaceOnce } from '../../dsh/scripts/branding.mjs'
+import hashes from '../../dsh/patches/upstream.json' with {type:'json'}
 
 const custom=manifest({id:'meetings',kind:'custom',title:'项目会议',endpoint:'https://office.example.org/mcp',
   ui:{description:'核对会议待办。'},skill:'读取纪要。'})
@@ -394,4 +400,120 @@ test('an unavailable result check never queues a completed write for replay',asy
   await refresh()
   assert.equal(app.pendingTools,undefined)
   assert.equal(writes,1)
+})
+
+// Exercise the patched DSH provider with the actual distribution entry, even
+// when setup has already rewritten the installed client.
+function resourceProvider() {
+  const path='@deepseek-ai/dsh-mcp-client/lib/index.js'
+  const modules=new URL('../../node_modules/',import.meta.url)
+  const backup=new URL('.workthink-upstream/'+hashes[path],modules)
+  const source=oauthCallback(readFileSync(existsSync(backup)?backup:new URL(path,modules),'utf8'),replaceOnce)
+  const start=source.indexOf('resources: { async request(request, exec)')
+  return '({'+source.slice(start,source.indexOf('async dispose()',start))+'}).resources'
+}
+const providerSource=resourceProvider()
+function resources(distributed,invoke) {
+  const client={getServerCapabilities:()=>({resources:{}}),listResources:invoke,listResourceTemplates:invoke,readResource:invoke}
+  const lifetime=new AbortController()
+  const record={distributed,connectedAt:1,wire:{client,lifetime,run:fn=>fn(lifetime.signal)}}
+  const scope={current:record,AbortSignal,McpToolError,config:{toolCallTimeoutMs:5000},
+    binding:{redacting:false},refusal:()=>undefined,mcpRequestError:error=>error}
+  scope.isCurrent=r=>r===scope.current&&!lifetime.signal.aborted
+  const provider=runInNewContext(providerSource,scope)
+  const caller=new AbortController()
+  return {request:input=>provider.request(input,caller),record,scope,caller,lifetime}
+}
+
+const unavailable={code:'MCP_SERVER_UNAVAILABLE',message:'应用不可用或已撤回。'}
+const read={method:'resources/read',uri:'test://minutes/one'}
+const requests=[{method:'resources/list',cursor:'page2'},{method:'resources/templates/list',cursor:'page3'},read]
+
+test('managed resources recheck each page and read, while personal MCP stays independent',async t=>{
+  const {binding,state}=await setup(t)
+  const app=binding(),proof=t.mock.method(app,'allowed')
+  const calls=[]
+  const invoke=(args,options)=>{
+    assert.equal(options.timeout,5000)
+    calls.push({...args})
+    return 'synthetic'
+  }
+  const managed=resources(app,invoke),personal=resources(undefined,invoke)
+  for(const request of requests)assert.equal(await managed.request(request),'synthetic')
+  assert.deepEqual(calls,[{cursor:'page2'},{cursor:'page3'},{uri:read.uri}])
+  assert.equal(proof.mock.callCount(),6)
+  state.denied=true
+  for(const request of requests)await assert.rejects(managed.request(request),unavailable)
+  assert.equal(calls.length,3)
+  state.checkOffline=true
+  for(const request of requests)assert.equal(await personal.request(request),'synthetic')
+  assert.equal(proof.mock.callCount(),9)
+  assert.equal(app.pendingTools,undefined)
+  assert.equal(app.calls,0)
+})
+
+test('resource results and upstream errors are withheld if access is lost during a request',async t=>{
+  const {binding,state}=await setup(t)
+  const app=binding()
+  const error=Error('private detail')
+  for(const fail of [false,true]) {
+    for(const fault of ['denied','checkOffline']) {
+      const {request}=resources(app,()=>{
+        assert.equal(app.calls,1)
+        state[fault]=true
+        if(fail)throw error
+        return 'private result'
+      })
+      for(const input of requests) {
+        await assert.rejects(request(input),unavailable)
+        assert.equal(state[fault],true)
+        state[fault]=false
+      }
+      assert.equal(app.calls,0)
+      assert.equal(app.pendingTools,undefined)
+    }
+  }
+  const native=resources(app,()=>{throw error})
+  await assert.rejects(native.request(read),e=>e===error)
+})
+
+test('a resource request pins its release and cannot reuse a replacement with the same name',async t=>{
+  const {binding,publish,refresh,reports}=await setup(t)
+  const started=Promise.withResolvers(),result=Promise.withResolvers()
+  const original=binding()
+  const old=resources(original,()=>{started.resolve();return result.promise})
+  const pending=old.request(read)
+  await started.promise
+  publish(2,1)
+  await refresh()
+  assert.equal(original.calls,1)
+  result.resolve('version 1')
+  assert.equal(await pending,'version 1')
+  await waitFor(async()=>{await refresh();return reports.at(-1).applied===2})
+  assert.notEqual(binding(),original)
+  await assert.rejects(old.request(read),unavailable)
+  assert.equal(await resources(binding(),()=> 'version 2').request(read),'version 2')
+})
+
+test('expired, replaced or cancelled resource requests cannot cross either distribution check',async t=>{
+  const {binding}=await setup(t)
+  const app=binding()
+  for(const phase of [1,2])for(const reason of ['expired','replaced','caller','lifetime']) {
+    const send=t.mock.fn(()=>42)
+    const {request,record,scope,caller,lifetime}=resources(app,send)
+    const cancelled=Error('cancelled')
+    let checks=0
+    const proof=t.mock.method(app,'allowed',async signal=>{
+      if(++checks===phase) {
+        if(reason==='expired')record.expired=Promise.resolve()
+        else if(reason==='replaced')scope.current={...record}
+        else (reason==='caller'?caller:lifetime).abort(cancelled)
+      }
+      return !signal.aborted
+    })
+    await assert.rejects(request(read),['caller','lifetime'].includes(reason)?e=>e===cancelled:unavailable)
+    assert.equal(send.mock.callCount(),phase-1)
+    assert.equal(app.calls,0)
+    proof.mock.restore()
+  }
 })

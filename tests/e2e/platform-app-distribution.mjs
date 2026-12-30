@@ -82,6 +82,8 @@ async function scenario(lab,browser) {
   await sheet(page,'TestA','2026-12-27')
   await ask(page,'WRITE','WRITE APPLIED')
   await ask(page,'NOTION','APP32-NOTION TestA v0')
+  await ask(page,'RES-OFFICIAL','RES-OFFICIAL TestA')
+  assert.equal(await native.count('resources'),3)
   assert.equal(await personal.count('calls'),4)
   assert.equal(await native.count('calls'),1)
   const second=await b.wake()
