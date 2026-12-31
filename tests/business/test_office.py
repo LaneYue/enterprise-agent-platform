@@ -3,6 +3,7 @@ import json
 from io import BytesIO
 import tempfile
 import unittest
+from contextlib import chdir
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -56,6 +57,15 @@ class BusinessTest(unittest.TestCase):
             book.active.append(row)
         book.save(path)
         return path
+
+    def test_default_output_batch_uses_current_directory(self):
+        source=self.file("地区,金额\n南,100\n")
+        with chdir(self.home):
+            result=run(options(["clean",str(source)]))
+            file=Path(result["files"][0]["path"])
+            self.assertTrue(file.is_file())
+            self.assertEqual(file.parent.parent,Path("."))
+            self.assertFalse(self.out.exists())
 
     def test_validate_identifiers_before_period_filter_and_deduplication(self):
         rows=[["流水","日期","地区","金额"],["=ROW()","2026-10","南",80],

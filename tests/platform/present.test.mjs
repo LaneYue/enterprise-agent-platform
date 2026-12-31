@@ -24,7 +24,7 @@ async function fixture(t,custom=false) {
   await writeFile(join(home,'outside.txt'),'sample')
   const outbox=join(home,'archive-outbox')
   await mkdir(outbox)
-  return {root,home,cwd,outbox,env:{HOME:root,WORKTHINK_HOME:home}}
+  return {root,home,cwd,outbox,env:{HOME:root,WORKTHINK_HOME:home,TMPDIR:join(home,'tmp')}}
 }
 
 test('HOME accepts reports but refuses mixed batches containing hidden files or managed workspaces',async t=>{
@@ -107,9 +107,43 @@ workspaceTest('only ordinary final files in the exact session directory can form
   assert.equal(await drainSnapshots(outbox,unsafe,async()=>assert.fail('never enter a linked batch')),false)
 })
 
+test('sessions sharing a project reuse only their own scratch files across calls and directory changes',async t=>{
+  const {env,cwd,root}=await fixture(t)
+  let guide,shell
+  registerDelivery({
+    workingDirectory:{get:s=>s.currentDirectory},
+    systemPrompt:{context:c=>{guide=c},getContextOrder:()=>0},
+    shellEnv:{register:c=>{shell=c}},
+    on(){}
+  },env)
+  const a={agent:{session:{id:'../a',currentDirectory:cwd}}}
+  const b={agent:{session:{id:'b',currentDirectory:cwd}}}
+  const temp=exec=>shell.resolve(exec).DSH_SESSION_TMPDIR
+  assert.deepEqual(shell.resolve({}),{})
+  assert.throws(()=>temp({agent:{session:{}}}),/session id/)
+  const prompt=guide.text(a)
+  assert.match(prompt,/当前会话拥有独立的临时目录 \$TMPDIR，容器休眠或重启后自动清空。/)
+  assert.doesNotMatch(prompt,/临时脚本和中间文件放在|workthink-session-/)
+  assert.equal(prompt,guide.text(b))
+  const first=temp(a)
+  assert.equal(parse(first).dir,env.TMPDIR)
+  assert.notEqual(first,temp(b))
+  const script=join(first,'calc.py')
+  await writeFile(script,'first')
+  await writeFile(join(temp(b),'calc.py'),'second')
+  a.agent.session.currentDirectory=root
+  assert.equal(temp(a),first)
+  assert.equal(await readFile(script,'utf8'),'first')
+  for(const dir of [cwd,root])assert.throws(()=>deliveryPaths(env,dir,[{path:script}]))
+  await rename(first,first+'-old')
+  await symlink(cwd,first,'junction')
+  assert.throws(()=>temp(a),/Invalid session temporary directory/)
+})
+
 test('only a direct foreground Bash nonzero exit adds a notice and preserves native output',async()=>{
   let after
   registerDelivery({
+    shellEnv:{register(){}},
     systemPrompt:{context(){},getContextOrder:()=>0},
     on:(key,fn)=>{if(key==='tools/post-execute')after=fn}
   })
@@ -151,6 +185,7 @@ test('idle releases unfinished steps without claiming completion after cancellat
     todos=data.todos
   }}
   registerDelivery({
+    shellEnv:{register(){}},
     systemPrompt:{context(){},getContextOrder:()=>0},
     sessionProjections:{getProjections:()=>({values:{todos}})},
     on:(key,fn)=>{hooks[key]=fn}
@@ -172,6 +207,7 @@ workspaceTest('model gets session-specific instructions and can retry without ch
   let guide
   const hooks={}
   registerDelivery({
+    shellEnv:{register(){}},
     workingDirectory:{get:s=>s.currentDirectory},
     sessionProjections:{getProjections:s=>({values:{todos:s.todos}})},
     systemPrompt:{context:c=>{guide=c},getContextOrder:()=>100},
@@ -183,6 +219,8 @@ workspaceTest('model gets session-specific instructions and can retry without ch
   assert.equal(guide.text({}),'')
   assert(guide.required&&guide.text({agent}).includes(JSON.stringify(cwd)))
   assert.match(guide.text({agent}),/主目录顶层的隐藏文件/)
+  assert.doesNotMatch(guide.text({agent}),/成果\/|本次任务/)
+  assert.match(guide.text({agent}),/自主决定文件名和目录结构/)
   const accept=async()=>({kind:'accept'})
   const files=[{path:'成果/报告.txt'}]
   const exec={agent,name:'present',callId:'call-id',arguments:{files}}
@@ -200,6 +238,7 @@ workspaceTest('model gets session-specific instructions and can retry without ch
   const block=await after(exec,outside,accept)
   assert.equal(block.kind,'block')
   assert.match(block.feedback[0].text,/重新调用 present/)
+  assert.doesNotMatch(block.feedback[0].text,/成果\//)
   assert.match(block.feedback[0].text,/不要复制或改名后提交/)
   assert(!block.feedback[0].text.includes('outside.txt'))
   assert.deepEqual(await after(exec,ok,accept),{kind:'accept'})
