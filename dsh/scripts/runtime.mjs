@@ -23,8 +23,7 @@ const retiredViewer = 'dsh-sidebar-superdoc-docx'
 // Keep the persisted bundle name readable by the previous image. Only its
 // installation-owned patch maps the profile to the individual DSH plugins.
 const pluginVersions = json(join(project, 'plugins/office-ui/package.json')).dependencies
-// DSH appends enabled bundles to the personal profile. The original required
-// prefix and the source of every active bundle stay pinned across restarts.
+// Only older images allowed the employee to append official bundles.
 const officialApps = new Set(['feishu','wecom','dingtalk','tencent-docs','tencent-meeting','notion','linear']
   .map(id => '@deepseek-ai/dsh-' + id))
 const useApps = options => options.personal && options.managedApps && !options.existing && options.mode === 'employee'
@@ -56,8 +55,8 @@ export function checkVersions() {
 }
 
 // Ignore the retired viewer only in its original slot. Leave old manifests intact for rollback.
-function activeManifest(file) {
-  const manifest = json(file)
+function activeManifest(text) {
+  const manifest = JSON.parse(text)
   const names = manifest.dsh?.profile?.bundles
   const index = required.length - 1
   if (Array.isArray(names) && names[index] === retiredViewer) names.splice(index, 1)
@@ -68,7 +67,7 @@ export function checkProfile({ home, existing }) {
   const dir = join(home, 'profiles/web')
   const file = join(dir, 'package.json')
   if (!existsSync(file)) throw new Error('尚无工作配置，请先运行 npm run setup。')
-  const names = activeManifest(file).dsh?.profile?.bundles
+  const names = activeManifest(read(file)).dsh?.profile?.bundles
   const expected = existing ? required.slice(0, -1) : required
   if (!Array.isArray(names) || names.length !== expected.length ||
       names.some((name, index) => name !== expected[index])) {
@@ -82,8 +81,7 @@ export function checkProfile({ home, existing }) {
 // bundles. Preferences, credentials, sessions and documents remain in place.
 export function runtimeDirectory(options, create = false) {
   const original = checkProfile(options)
-  // Keep the Web manifest readable by a pre-Apps image on rollback. Only
-  // DSH's optional bundle selection lives here, not a second user profile.
+  // Keep the original Web manifest and DSH profile identity on upgrade.
   if (useApps(options)) {
     const dir = join(original, 'workthink-apps')
     const file = join(dir, 'package.json')
@@ -98,10 +96,22 @@ export function runtimeDirectory(options, create = false) {
       writeFileSync(file, read(join(template,'package.json')), {flag:'wx',mode:0o600})
     }
     if (!existsSync(file) || !lstatSync(file).isFile()) throw new Error('个人应用清单不可用。')
-    const names = activeManifest(file).dsh?.profile?.bundles
+    const previous = read(file)
+    const names = activeManifest(previous).dsh?.profile?.bundles
     if (!Array.isArray(names) || required.some((name,i) => names[i] !== name) ||
         new Set(names).size !== names.length || names.slice(required.length).some(name => !officialApps.has(name))) {
       throw new Error('个人应用列表与当前版本不匹配。')
+    }
+    if (create && names.length > required.length) {
+      // Remove only the optional suffix. Older images still need their viewer slot.
+      const backup = file + '.' + randomUUID() + '.bak'
+      writeFileSync(backup, previous, {flag:'wx',mode:0o600,flush:true})
+      if (read(backup) !== previous) throw new Error('无法备份个人应用清单。')
+      const manifest = JSON.parse(previous)
+      manifest.dsh.profile.bundles = manifest.dsh.profile.bundles.filter(name => !officialApps.has(name))
+      const temp = backup + '.tmp'
+      writeFileSync(temp, JSON.stringify(manifest,null,2)+'\n', {flag:'wx',mode:0o600,flush:true})
+      renameSync(temp,file)
     }
     return dir
   }
@@ -118,7 +128,7 @@ export function runtimeDirectory(options, create = false) {
     writeFileSync(pkg, JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
   }
   if (lstatSync(dir).isSymbolicLink() || !existsSync(pkg) ||
-      JSON.stringify(activeManifest(pkg)) !== JSON.stringify(manifest) ||
+      JSON.stringify(activeManifest(read(pkg))) !== JSON.stringify(manifest) ||
       existsSync(join(dir, 'node_modules')) || existsSync(join(dir, 'cordis.patch.yml'))) {
     throw new Error('workthink-web 配置目录已被占用。请保留现有文件并检查目录。')
   }
@@ -442,7 +452,7 @@ export async function preflight(options) {
   if (profile.skippedBundles.length) throw new Error('存在未加载的 Web 组件。')
   if (profile.layers.some(layer => layer.packageName === retiredViewer)) throw new Error('检测到已停用的旧文档组件，请用 npm ci 恢复当前依赖。')
   const resolution = await createRuntimeResolution({ installAnchor, profile, home: options.home })
-  const selectedApps = useApps(options) ? activeManifest(join(profile.dir,'package.json')).dsh.profile.bundles.slice(required.length) : []
+  const selectedApps = useApps(options) ? activeManifest(read(join(profile.dir,'package.json'))).dsh.profile.bundles.slice(required.length) : []
   for (const name of [...required, ...Object.keys(pluginVersions), ...selectedApps]) {
     const found = resolution.entries.find(entry => entry.name === name)
     if (!found || realpathSync(found.packageDir) !== realpathSync(join(modules, name))) {

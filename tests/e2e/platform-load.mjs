@@ -249,11 +249,14 @@ await withLab(async lab=>{
     if(distribute) {
       const {lifecycle,sample,notion}=await import('./distribution-fixture.mjs')
       catalog=lifecycle(lab)
-      for(const app of [sample,notion]) {
+      const cli=['feishu','wecom','dingtalk','tencent-meeting'].map(id=>({kind:'official',id}))
+      const apps=[sample,notion,...cli]
+      stats.apps=apps.map(app=>app.id)
+      for(const app of apps) {
         await catalog.publish(app)
         await catalog.grant(app.id,{kind:'all'})
       }
-      assert.equal((await catalog.list()).deliveries.filter(d=>d.status==='pending').length,count*2)
+      assert.equal((await catalog.list()).deliveries.filter(d=>d.status==='pending').length,count*apps.length)
     }
     const start=Date.now()
     stats.preparation=round((start-preparing)/1000)
@@ -273,7 +276,7 @@ await withLab(async lab=>{
       await until(async()=>{
         const {deliveries}=await catalog.list()
         stats.appDeliveries=deliveries.filter(d=>d.status==='synced'&&d.applied===1).length
-        return stats.appDeliveries===count*2
+        return stats.appDeliveries===count*stats.apps.length
       },'Offline applications did not synchronize',45000)
     }
     stats.intakeWindowSeconds=measured.length ? round(Math.max(...measured.map(m=>m.sent))-Math.min(...measured.map(m=>m.sent))):null

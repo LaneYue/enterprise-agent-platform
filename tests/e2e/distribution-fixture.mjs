@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { manageGroups } from '../../apps/admin/src/groups.mjs'
 import { manageApps } from '../../apps/admin/src/apps.mjs'
 import { docker } from '../../apps/scheduler/src/deployment.mjs'
-import { credentialKey,sha,serverName } from '../../plugins/apps/release.js'
+import { credentialKey,isCli,sha,serverName } from '../../plugins/apps/release.js'
 import { provider } from './connector-fixture.mjs'
 import { until } from './platform-lab.mjs'
 
@@ -75,7 +75,7 @@ export function lifecycle(lab) {
     const payload={id,app,publication:prior?.publication}
     const test=await admin({...payload,action:'test'})
     const confirm={...payload,action:'publish',proof:test.proof}
-    await assert.rejects(admin({...confirm,app:{...app,skill:'changed'}}),{status:409})
+    await assert.rejects(admin({...confirm,app:{...app,skill:'changed'}}),{status:isCli(app)?400:409})
     const result=await admin(confirm)
     await assert.rejects(admin(confirm),{status:409})
     console.log('Published',id,result.revision)

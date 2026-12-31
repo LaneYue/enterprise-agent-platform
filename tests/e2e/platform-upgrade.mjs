@@ -65,7 +65,7 @@ await withLab(async lab=>{
     const stateOf=async()=>(await db.query('SELECT * FROM workspaces WHERE id=$1',[current.id])).rows[0]
     const samples=[]
     const app='@deepseek-ai/dsh-notion'
-    let profile
+    let profile,legacySelection=false
     async function inspectOnline(expected,add) {
       const page=await user.open()
       try {
@@ -79,18 +79,28 @@ await withLab(async lab=>{
         assert(identity===await readFile(grantFile(cfg,state.id),'utf8'))
         await page.getByRole('button',{name:'文件记录',exact:true}).waitFor()
         if(!profile) {
-          await rpc(page,'pluginManager/setBundleEnabled',{name:app,enabled:true})
+          // Only pre-migration images expose unassigned packages.
+          legacySelection=(await rpc(page,'pluginManager/listBundles',{options:{names:[app]}})).length>0
+          if(legacySelection)await rpc(page,'pluginManager/setBundleEnabled',{name:app,enabled:true})
           await rpc(page,'settings/mutate',{ns:'ui-chat',ops:[{op:'set',path:['transcriptView'],value:'standard'}]})
         }
         const [bundle]=await rpc(page,'pluginManager/listBundles',{options:{names:[app]}})
-        assert.equal(bundle.enabled,true)
+        const oldSelection=legacySelection&&add==='pre'
+        if(expected.personal===next.personal) {
+          assert.equal(bundle,undefined)
+          await assert.rejects(rpc(page,'pluginManager/setBundleEnabled',{name:app,enabled:true}))
+        } else assert.equal(bundle?.enabled??false,oldSelection)
         const {namespaces}=await rpc(page,'settings/describe',{})
         assert.equal(namespaces.find(item=>item.ns==='ui-chat').value.transcriptView,'standard')
         const dir='/home/workthink/.workthink/profiles/web'
         const manifest=async file=>JSON.parse(await docker(['exec',state.container_id,'cat',dir+'/'+file])).dsh.profile.bundles
         const web=await manifest('package.json')
         assert.equal(web.at(-1),'@workthink/office-ui')
-        assert.deepEqual(await manifest('workthink-apps/package.json'),[...web,app])
+        assert.deepEqual(await manifest('workthink-apps/package.json'),oldSelection?[...web,app]:web)
+        if(legacySelection&&!oldSelection) {
+          const backups=await docker(['exec',state.container_id,'find',dir+'/workthink-apps','-name','package.json.*.bak'])
+          assert.deepEqual(await manifest(backups.slice(dir.length+1)),[...web,app])
+        }
         profile??=web
         assert.deepEqual(web,profile)
         if(add!=='pre' && expected.personal===next.personal) {

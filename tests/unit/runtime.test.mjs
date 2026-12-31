@@ -104,7 +104,7 @@ test('only the dedicated container entrypoint opts into the personal preset', as
   assert.deepEqual(await composition(local, profile), baseline)
 })
 
-test('only managed employees get Apps and its selection survives a restart without changing the legacy Web manifest',async t=>{
+test('managed startup backs up legacy official selections once without loading them or changing Web',async t=>{
   const local=testHome(t)
   initProfile(local)
   const original=checkProfile(local)
@@ -118,15 +118,20 @@ test('only managed employees get Apps and its selection survives a restart witho
   const file=join(apps,'package.json')
   const config=JSON.parse(readFileSync(file,'utf8'))
   const names=config.dsh.profile.bundles
-  names.push('@deepseek-ai/dsh-notion')
+  names.push('@deepseek-ai/dsh-notion','@deepseek-ai/dsh-dingtalk')
   writeFileSync(file,JSON.stringify(config))
   initProfile(managed)
+  initProfile(managed)
+  const backups=readdirSync(apps).filter(name=>name.endsWith('.bak'))
+  assert.equal(backups.length,1)
+  assert.equal(readFileSync(join(apps,backups[0]),'utf8'),JSON.stringify(config))
+  assert.deepEqual(JSON.parse(readFileSync(file,'utf8')).dsh.profile.bundles,names.slice(0,-2))
   const profile=await resolvedWebProfile(managed)
   assert.equal(profile.dir,apps)
   assert.equal(profile.patchPath,join(original,'cordis.patch.yml'))
   const plan=await composition(managed,profile)
   checkComposition(plan.entries,managed)
-  assert(plan.entries.some(e=>e.id==='notion'))
+  assert(!plan.entries.some(e=>e.id==='notion'||e.id==='dingtalk'))
   assert(plan.entries.some(e=>e.id==='client-ui-connectors'))
   assert.equal(readFileSync(originalFile,'utf8'),originalText)
   assert.equal(runtimeDirectory(local),original)
@@ -140,7 +145,7 @@ test('only managed employees get Apps and its selection survives a restart witho
   }
 })
 
-test('old viewer entries are ignored only in the original slot, without rewriting profiles', async t => {
+test('removing legacy official selections preserves the old viewer only in its original slot for rollback', async t => {
   const local = testHome(t)
   const managed = { ...local, personal: true, managedApps: true, host: '172.18.0.2' }
   initProfile(managed)
@@ -162,10 +167,13 @@ test('old viewer entries are ignored only in the original slot, without rewritin
     const profile = await resolvedWebProfile(options)
     assert.deepEqual(profile.skippedBundles, [])
     assert(!profile.layers.some(layer => layer.packageName === oldViewer))
-    assert.equal(profile.layers.some(layer => layer.packageName === '@deepseek-ai/dsh-notion'), options === managed)
+    assert(!profile.layers.some(layer => layer.packageName === '@deepseek-ai/dsh-notion'))
   }
-  for (const [file, original] of manifests) assert.equal(readFileSync(file,'utf8'),original)
   const [file, original] = manifests[0]
+  assert.equal(readFileSync(file,'utf8'),original)
+  assert.deepEqual(JSON.parse(readFileSync(manifests[1][0],'utf8')),JSON.parse(original))
+  const backup=readdirSync(apps).find(name=>name.endsWith('.bak'))
+  assert.equal(readFileSync(join(apps,backup),'utf8'),manifests[1][1])
   const data = JSON.parse(original)
   data.dsh.profile.bundles.splice(-2, 1)
   data.dsh.profile.bundles.push(oldViewer)

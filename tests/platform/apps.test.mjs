@@ -4,14 +4,14 @@ import sharp from 'sharp'
 import { test } from 'node:test'
 import { gzipSync,gunzipSync } from 'node:zlib'
 import { existsSync,readFileSync } from 'node:fs'
-import { mkdtemp,mkdir,rm,readFile,writeFile } from 'node:fs/promises'
+import { mkdtemp,rm,readFile,writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { runInNewContext } from 'node:vm'
 import { McpToolError } from '@deepseek-ai/dsh-mcp-client'
 import { pack,inspectBundle } from '../../plugins/apps/bundle.js'
-import { artwork,manifest,identity,sha,credentialKey } from '../../plugins/apps/release.js'
+import { accountKey,artwork,manifest,identity,sha,credentialKey } from '../../plugins/apps/release.js'
 import { localStore,prepare,verifyRelease } from '../../plugins/apps/install.js'
 import { distribute } from '../../plugins/apps/index.js'
 import { appRequest } from '../../apps/platform/src/apps.mjs'
@@ -22,6 +22,27 @@ import hashes from '../../dsh/patches/upstream.json' with {type:'json'}
 
 const custom=manifest({id:'meetings',kind:'custom',title:'项目会议',endpoint:'https://office.example.org/mcp',
   ui:{description:'核对会议待办。'},skill:'读取纪要。'})
+
+const cliApps={feishu:'飞书',wecom:'企业微信',dingtalk:'钉钉','tencent-meeting':'腾讯会议'}
+
+test('official CLI releases carry only their fixed identity, with no executable, settings or archive',async()=>{
+  for(const [id,title] of Object.entries(cliApps)) {
+    const app=manifest({kind:'official',id})
+    assert.deepEqual(app,{kind:'official',id,title})
+    assert.equal(accountKey(app),'@deepseek-ai/dsh-'+id)
+    assert.deepEqual(manifest(app),app)
+    const release=await pack(app,1)
+    assert.equal(release.archive,null)
+    assert.deepEqual((await verifyRelease({app,revision:1,...release})).app,app)
+    await assert.rejects(verifyRelease({app,revision:1,digest:sha('changed')}),/integrity/)
+    for(const override of [{title:'其他应用'},{endpoint:'https://example.org/mcp'},{skill:'override'},
+      {binDir:'/tmp'},{skillsDir:'/tmp'},{program:'other'},{clientId:'other'},{scope:'write'},{ui:custom.ui}])
+      assert.throws(()=>manifest({...app,...override},true))
+    assert.throws(()=>manifest({...custom,title}))
+    assert.throws(()=>manifest({...custom,id}))
+  }
+  assert.equal(accountKey(manifest({kind:'official',id:'notion'})),'mcp:notion')
+})
 
 test('personal-only app releases cannot shadow core or official identities or carry credentials',()=>{
   for(const values of [{id:'feishu'},{id:'notion'},{id:'workthink-data'},{id:'../file'},{id:'a--b'},
@@ -135,7 +156,7 @@ test('managed account controls check the current release while personal RPCs ret
   const apps={account:name=>name===key?entry:null,owns:name=>name==='@deepseek-ai/dsh-notion'}
   const policy=createPersonalConnectors('1','owner',()=>[],0,()=>{},null,()=>apps)
   assert(!policy.rpc('pluginManager/setBundleEnabled',{name:'@deepseek-ai/dsh-notion'}))
-  assert(policy.rpc('pluginManager/setBundleEnabled',{name:'@deepseek-ai/dsh-linear'}))
+  assert(!policy.rpc('pluginManager/setBundleEnabled',{name:'@deepseek-ai/dsh-linear'}))
   const start=operation=>policy.authorizeRpc('connectorAccounts/start',async()=>({ok:true}),async()=>true,()=>false,{key,operation})
   assert.equal(await start('connect'),false)
   assert.equal((await start('sign-out')).ok,true)
@@ -150,19 +171,16 @@ async function waitFor(check) {
   }
 }
 
-async function setup(t) {
+async function setup(t,id='notion') {
   const home=await mkdtemp(join(tmpdir(),'wt-apps-'))
-  const profile=join(home,'profiles/web/workthink-apps')
-  await mkdir(profile,{recursive:true})
-  await writeFile(join(profile,'package.json'),JSON.stringify({dsh:{profile:{bundles:[]}}}))
   const releases=new Map(),reports=[],mounts=[],disposed=[]
   for(let revision=1;revision<=3;revision++) {
-    const app=manifest({id:'notion',kind:'official',skill:'version '+revision})
+    const app=manifest({id,kind:'official',skill:id==='notion'?'version '+revision:''})
     releases.set(revision,{app,...await pack(app,revision)})
   }
   const state={busy:false,denied:false,offline:false,reject:0}
   const publish=(revision,previous=null)=>{
-    state.items=revision?[{id:'notion',target:sha('target'+revision),revision,previous,digest:releases.get(revision).digest}]:[]
+    state.items=revision?[{id,target:sha('target'+revision),revision,previous,digest:releases.get(revision).digest}]:[]
   }
   publish(1)
   const call=async (action,body)=>{
@@ -181,7 +199,7 @@ async function setup(t) {
   async function mount(_ctx,{revision}) {
     mounts.push(revision)
     if(state.reject===revision)throw Error('activation')
-    return ()=>{disposed.push(revision)}
+    return {dispose:()=>{disposed.push(revision)},ready:()=>!state.lost}
   }
   let service,dispose
   const ctx={provide:(_name,value)=>{service=value},effect:fn=>{dispose=fn()},emit:()=>{},logger:{warn:assert.fail}}
@@ -193,12 +211,60 @@ async function setup(t) {
   await restart()
   t.after(async()=>{await dispose();await rm(home,{recursive:true,force:true})})
   const refresh=()=>worker.refresh()
-  const binding=()=>service.binding('notion')
-  const disk=async()=>JSON.parse(await readFile(join(home,'managed-apps','notion.json')))
+  const binding=()=>service.binding(id)
+  const disk=async()=>JSON.parse(await readFile(join(home,'managed-apps',id+'.json')))
   await refresh()
   await waitFor(()=>reports.length)
-  return {state,binding,publish,refresh,restart,reports,mounts,disposed,disk}
+  return {state,binding,publish,refresh,restart,reports,mounts,disposed,disk,get service(){return service}}
 }
+
+test('managed CLI actions recheck grants before polling without claiming a same-named personal MCP',async t=>{
+  for(const id of Object.keys(cliApps)) {
+    const {state,binding,service,publish,refresh,disposed}=await setup(t,id)
+    const key='@deepseek-ai/dsh-'+id
+    assert.equal(binding(),undefined)
+    assert.equal(service.account('mcp:'+id),undefined)
+    assert(service.owns(key))
+    const policy=createPersonalConnectors('1','owner',()=>[],0,assert.fail,null,()=>service)
+    const start=operation=>policy.authorizeRpc('connectorAccounts/start',async()=>({ok:true}),
+      async()=>true,()=>false,{key,operation})
+    assert(!policy.rpc('pluginManager/setBundleEnabled',{name:key}))
+    assert.equal(await start('retry'),false)
+    assert((await start('check')).ok)
+    const login=id==='wecom'?'connect':'sign-in'
+    assert((await start(login)).ok)
+    state.denied=true
+    assert.equal(await start('check'),false)
+    assert.equal(await start(login),false)
+    if(id==='feishu')assert.equal(await start('link-app'),false)
+    publish(null)
+    await refresh()
+    assert.deepEqual(disposed,[1])
+    assert.equal(service.account(key),undefined)
+    assert(!service.owns(key))
+    assert(!policy.rpc('pluginManager/setBundleEnabled',{name:key}))
+    assert.equal(await start(login),false)
+  }
+})
+
+test('CLI registration loss clears the card and retries the same immutable version',async t=>{
+  const {state,service,refresh,reports,mounts,disposed}=await setup(t,'dingtalk')
+  const key='@deepseek-ai/dsh-dingtalk'
+  state.lost=true
+  state.reject=1
+  await refresh()
+  await waitFor(()=>reports.at(-1).failure==='activation')
+  assert.equal(reports.at(-1).applied,null)
+  assert(!service.owns(key))
+  assert.deepEqual(disposed,[1])
+  state.lost=false
+  state.reject=0
+  await delay(3100)
+  await refresh()
+  await waitFor(()=>reports.at(-1).applied===1)
+  assert.deepEqual(mounts,[1,1,1])
+  assert(service.owns(key))
+})
 
 test('the gateway blocks new calls before the catalog poll without invalidating an admitted result',async t=>{
   const {state,binding}=await setup(t)
