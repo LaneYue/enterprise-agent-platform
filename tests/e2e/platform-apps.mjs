@@ -25,8 +25,8 @@ const notion='@deepseek-ai/dsh-notion'
 
 async function list(page) {
   await click(page,'应用')
-  await visible(page,'官方应用')
   await visible(page,'自定义 MCP 服务器')
+  await button(page,'添加 MCP 服务器').waitFor()
   assert.equal(await button(page,'插件').count(),0)
   assert.equal(await button(page,'导入 MCP 服务器').count(),0)
 }
@@ -67,29 +67,17 @@ async function navigation(page) {
 }
 
 async function official(page) {
-  for(const name of ['Notion','Linear','腾讯会议','飞书','企业微信','腾讯文档','钉钉']) {
-    await button(page,'打开 '+name).waitFor()
-  }
+  assert.equal(await page.locator('[data-connector]').count(),0)
   // Never grant the full plugin manager or the ability to scan a home.
   await assert.rejects(rpc(page,'pluginManager/listBundles',{options:{}}))
   await assert.rejects(rpc(page,'pluginManager/listBundles',{options:{names:['@deepseek-ai/dsh-base']}}))
   await assert.rejects(rpc(page,'pluginManager/setBundleEnabled',{name:'@deepseek-ai/dsh-base',enabled:false}))
   await assert.rejects(rpc(page,'connectors/scanImports',{}))
-  const model=async()=> (await rpc(page,'pluginManager/listBundles',{options:{names:[notion]}}))[0]
-  assert.equal((await model()).enabled,false)
-  await click(page,'安装 Notion')
-  await toggle(page,'Notion').waitFor()
-  await click(page,'打开 Notion')
-  await button(page,'连接 Notion').waitFor()
-  assert.equal((await model()).enabled,true)
-  await shot(page,'official')
-  await back(page)
-  await toggle(page,'Notion').click()
-  await button(page,'安装 Notion').waitFor()
-  assert.equal((await model()).enabled,false)
-  await click(page,'安装 Notion')
-  await toggle(page,'Notion').waitFor()
-  console.log('Official app on/off, account entry and denial of global operations passed')
+  assert.deepEqual(await rpc(page,'pluginManager/listBundles',{options:{names:[notion]}}),[])
+  for(const enabled of [true,false])await assert.rejects(rpc(page,'pluginManager/setBundleEnabled',{name:notion,enabled}))
+  await assert.rejects(rpc(page,'pluginManager/readBundleDetail',{name:notion}))
+  await assert.rejects(rpc(page,'connectorAccounts/start',{key:'mcp:notion',operation:'connect'}))
+  console.log('Unassigned official cards and install, detail and account RPCs are unavailable')
 }
 
 async function remoteOnly(page) {
@@ -229,7 +217,7 @@ async function remove(page,name) {
   await click(page,name+' 的设置')
   await click(page,'删除')
   await click(page.getByRole('dialog'),'删除')
-  await visible(page,'官方应用')
+  await visible(page,'自定义 MCP 服务器')
   await button(page,name+' 的设置').waitFor({state:'detached'})
 }
 
@@ -345,7 +333,7 @@ await withLab(async lab=>{
     const other=await employee(browser,lab,'apps-b')
     const second=await other.open()
     await list(second)
-    await button(second,'安装 Notion').waitFor()
+    await official(second)
     await visible(second,'还没有自定义服务器。')
     await assert.rejects(rpc(second,'mcpManager/probe',{name:'agenda'}))
     await second.getByText('新会话',{exact:true}).last().click()
@@ -363,7 +351,7 @@ await withLab(async lab=>{
     const rebuiltOrigin=await startMock(await inspect('container',rebuilt.container_id))
     page=await user.open()
     await list(page)
-    await toggle(page,'Notion').waitFor()
+    await official(page)
     await click(page,'agenda 的设置')
     const url=page.getByPlaceholder('https://')
     assert.equal(await url.inputValue(),origin+'/mcp')
@@ -373,9 +361,11 @@ await withLab(async lab=>{
     }else{
       await back(page)
     }
-    console.log('Second employee isolated; official app and personal MCP survived container replacement')
+    console.log('Second employee isolated and personal MCP survived container replacement')
     await button(page,'新建会话').last().click()
-    await deliver(page)
+    await lab.pool.query('REVOKE SELECT ON app_targets FROM wt_web')
+    try {await deliver(page)}
+    finally {await lab.pool.query('GRANT SELECT ON app_targets TO wt_web')}
     const sessionId=(await rpc(page,'session/list',{_request:{}})).items[0].sessionId
     const before=await calls(fixture)
     assert.equal(before,1,'Excel delivery did not make exactly one real synthetic MCP call')

@@ -437,7 +437,7 @@ async function renderGroups(root,data,signal,initialLogin) {
         content.append(paragraph('同一企业技能有多个授权来源时，员工使用仍获授权的最高版本。'))
       const withdrawn=preview.impacts.filter(i=>i.item.kind==='app'&&i.lose.length)
       if(withdrawn.some(i=>i.item.cli))
-        content.append(paragraph('撤回预装应用只移除下发的入口和技能。个人安装和登录会保留，员工仍可通过原路径运行命令。'))
+        content.append(paragraph('撤回最后一个分发来源后，应用卡片和技能会在同步后移除。保留个人配置和登录信息，员工仍可通过原路径运行命令。'))
       for(const impact of preview.impacts) {
         content.append(stack(impact.item.title,subtitle(impact.item)))
         const version=n=>n?'第 '+n+' 版':'无权限'

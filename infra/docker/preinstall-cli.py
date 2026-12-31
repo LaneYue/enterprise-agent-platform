@@ -1,6 +1,8 @@
 """Build the read-only CLI roots for the pinned DSH plugins. Never runs in a user home."""
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
+import gzip
 import os
 import platform
 import subprocess
@@ -18,17 +20,28 @@ MACHINES = {
 }
 
 
-def download(url, digest):
-    path = CACHE / digest
-    if not path.is_file() or sha256(path.read_bytes()).hexdigest() != digest:
-        temp = path.with_suffix('.part')
-        subprocess.run(['curl', '-fsSL', '--proto', '=https', '--proto-redir', '=https',
-                        '--retry', '3', '--max-time', '180', '--max-filesize', '50000000',
-                        '--output', str(temp), url], check=True)
-        if sha256(temp.read_bytes()).hexdigest() != digest:
+def download(url, digest, selection=None):
+    def checked(file):
+        if file.stat().st_size > 50000000:
+            raise ValueError('Oversized CLI archive')
+        if selection:
+            return read_guides(file, digest, *selection)
+        if sha256(file.read_bytes()).hexdigest() != digest:
             raise ValueError('Unexpected CLI archive checksum: ' + url)
-        temp.replace(path)
-    return path
+
+    path = CACHE / digest
+    if path.is_file():
+        try:
+            return checked(path) or path
+        except (ValueError, OSError, EOFError, tarfile.TarError):
+            pass
+    temp = path.with_suffix('.part')
+    subprocess.run(['curl', '-fsSL', '--proto', '=https', '--proto-redir', '=https',
+                    '--retry', '3', '--max-time', '180', '--max-filesize', '50000000',
+                    '--output', str(temp), url], check=True)
+    files = checked(temp)
+    temp.replace(path)
+    return files or path
 
 
 def guide(app, name, content):
@@ -40,19 +53,43 @@ def guide(app, name, content):
         output.write(content)
 
 
-def upstream(app, repo, commit, digest, prefix):
-    archive = download(f'https://codeload.github.com/{repo}/tar.gz/{commit}', digest)
-    with tarfile.open(archive) as tar:
-        for entry in tar:
-            name = entry.name.partition('/')[2]
+def read_guides(archive, digest, prefix, size):
+    # Match DSH upstreamSkills: GitHub may recompress the same commit.
+    with gzip.open(archive) as stream:
+        data = stream.read(64000001)
+    if len(data) > 64000000:
+        raise ValueError('Oversized guide archive')
+    files = {}
+    root = None
+    with tarfile.open(fileobj=BytesIO(data), mode='r:') as tar:
+        for count, entry in enumerate(tar, 1):
+            top, _, name = entry.name.partition('/')
+            root = root or top
+            if count > 20000 or top != root or '\\' in entry.name or any(
+                    part in ('', '.', '..') for part in entry.name.split('/')):
+                raise ValueError('Invalid upstream archive')
             if entry.isdir() or (name != 'LICENSE' and not name.startswith(prefix)):
                 continue
             # DSH's Tencent Meeting selection excludes the upstream bootstrap script.
             if name == 'skills/tmeet-skill/scripts/agent_init.py':
                 continue
-            if not entry.isfile():
-                raise ValueError('Unexpected upstream guide type')
-            guide(app, name, tar.extractfile(entry).read())
+            if not entry.isfile() or entry.issparse() or name in files or not 0 <= entry.size <= size:
+                raise ValueError('Invalid upstream guide')
+            size -= entry.size
+            files[name] = tar.extractfile(entry).read()
+    checksum = sha256()
+    for name, content in sorted(files.items()):
+        checksum.update(f'{name}\0{len(content)}\0'.encode())
+        checksum.update(content)
+    if size or 'LICENSE' not in files or checksum.hexdigest() != digest:
+        raise ValueError('Unexpected guide content')
+    return files
+
+
+def upstream(app, repo, commit, digest, prefix, size):
+    files = download(f'https://codeload.github.com/{repo}/tar.gz/{commit}', digest, (prefix, size))
+    for name, content in files.items():
+        guide(app, name, content)
 
 
 def prepare():
@@ -69,9 +106,9 @@ def prepare():
             raise ValueError(f'Missing bundled {program}')
 
     upstream('wecom', 'WecomTeam/wecom-cli', '078e7e10c2c815734892d60b915f155d39e6687b',
-             'db5a6e2f88cc297e0e98a0770cf1a1c5b5013d04f18fa9b1b26a97e8764e3a52', 'skills/')
+             '213495df5c3a7285cd8f6e956bea9f9be8b325315acb189774438c371e017e67', 'skills/', 2021517)
     upstream('tencent-meeting', 'TencentCloud/tencentmeeting-cli', 'fae35f62615d2b9edf2fa3683957bbaab872e00b',
-             '43f8fff6c8ea15024ce39dc2e9623eaa61386ccb43b1a6b5b037a72d095886af', 'skills/tmeet-skill/')
+             '67226c613c4e0ac4013b2dec9b5c1d11d445d0e067f8cee787de7bff95745caf', 'skills/tmeet-skill/', 190307)
 
     base = ROOT / 'dingtalk'
     exe = base / 'bin/dws'

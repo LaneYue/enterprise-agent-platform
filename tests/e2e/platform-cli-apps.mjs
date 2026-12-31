@@ -1,7 +1,7 @@
 // Real Linux CLI programs and DSH plugins. Synthetic profile, no vendor login.
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
+import { mkdir,readFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import { docker,managedImage } from '../../apps/scheduler/src/deployment.mjs'
 import { inspect,requireLabels,resources } from '../../apps/scheduler/src/docker.mjs'
@@ -33,6 +33,10 @@ globalThis.fetch=async (url,options)=>{
 }
 `
 
+console.log(await docker(['run','--rm','--pull=never','--network=none','--read-only','--user','workthink',
+  '--cap-drop','ALL','--tmpfs','/opt/workthink/cli/dingtalk/cache/dingtalk/image:mode=1777',
+  '--entrypoint','node','-i',managedImage,'--input-type=module'],
+  {input:await readFile(new URL('./cli-image.mjs',import.meta.url),'utf8')}))
 await mkdir(output,{recursive:true})
 await withLab(async lab=>{
   const browser=await chromium.launch({channel:process.env.WORKTHINK_BROWSER||'chrome',headless:true})
@@ -46,6 +50,13 @@ await withLab(async lab=>{
     await docker(['exec','-i',cid,'node','-e',
       "const fs=require('node:fs');fs.appendFileSync(process.env.WORKTHINK_HOME+'/profiles/web/node_modules/workthink-qa-model/index.js',fs.readFileSync(0))"],
       {input:observe})
+    // Simulate a previous image with personal selections but no downloaded CLI cache.
+    const manifest=home+'/profiles/web/workthink-apps/package.json'
+    await exec('node','-e',`
+      const fs=require('node:fs'),file=process.argv[1],config=JSON.parse(fs.readFileSync(file))
+      config.dsh.profile.bundles.push(...process.argv.slice(2))
+      fs.writeFileSync(file,JSON.stringify(config))
+    `,manifest,...ids.map(key))
     await restartConfiguredWorkspace(lab.cfg,lab.pool,initial)
     const active=await row()
     const page=await user.open()
@@ -57,7 +68,7 @@ await withLab(async lab=>{
     const skills=async()=> (await rpc(page,'skills/list',{request:{sessionId}})).skills.map(s=>s.name).filter(id=>ids.includes(id)).sort()
     const bundles=()=>rpc(page,'pluginManager/listBundles',{options:{names:ids.map(key)}})
     const personal=enabled=>rpc(page,'pluginManager/setBundleEnabled',{name:key('feishu'),enabled})
-    const profile=()=>exec('sha256sum',home+'/profiles/web/workthink-apps/package.json')
+    const profile=()=>exec('sha256sum',manifest)
     const check=()=>rpc(page,'connectorAccounts/start',{key:key('feishu'),operation:'check'})
     const all={kind:'all'},individual={kind:'person',id:user.name}
     const marker=home+'/cache/dingtalk/workthink-apps/dws-previous/original'
@@ -82,25 +93,29 @@ await withLab(async lab=>{
     }
 
     await click(page,'应用')
-    await personal(true)
-    await until(async()=>(await skills()).includes('feishu'),'Personal app unavailable')
+    const cards=page.locator('[data-connector]')
+    await page.getByText('自定义 MCP 服务器',{exact:true}).waitFor()
+    await page.getByRole('button',{name:'添加 MCP 服务器',exact:true}).waitFor()
+    assert.deepEqual(await skills(),[])
+    assert.deepEqual(await bundles(),[])
+    assert.equal(await cards.count(),0)
+    await assert.rejects(personal(true))
+    await assert.rejects(check())
     const before=await profile()
+    await shot('00-unassigned')
     for(const id of ids){await publish({kind:'official',id});await grant(id,all)}
     for(const id of ids)await synced(user.name,id,1)
+    await until(async()=>await cards.count()===4,'CLI cards missing')
     assert.deepEqual(await skills(),ids)
-    const overlap=await bundles()
-    assert.equal(overlap.filter(b=>b.workthinkManaged).length,3)
-    assert(overlap.find(b=>b.name===key('feishu')).enabled)
-    assert.equal(await profile(),before)
-    await shot('01-overlap')
+    assert.equal((await bundles()).filter(b=>b.workthinkManaged).length,4)
+    assert.equal(await page.getByRole('button',{name:/^安装 /}).count(),0)
+    await shot('01-assigned')
     for(const id of ids)await grant(id,all,false)
-    await until(async()=>(await skills()).join()==='feishu','Personal skill not retained')
-    assert.equal(await profile(),before)
+    await until(async()=>!(await skills()).length&&!(await cards.count()),'CLI skills or cards retained')
     await retained()
-    await personal(false)
-    await until(async()=>!(await skills()).length,'Personal app not disabled')
-    const disabled=await profile()
-    console.log('Personal Feishu installation and local profile survived overlap and withdrawal')
+    assert.equal(await profile(),before)
+    await assert.rejects(personal(false))
+    console.log('Legacy selections are inert, bundled skills work, and local profile survives withdrawal')
 
     for(const id of ids)await grant(id,all)
     await grant('feishu',individual)
@@ -138,11 +153,16 @@ await withLab(async lab=>{
     await account.waitFor({state:'detached'})
     await until(async()=>!(await skills()).length,'CLI skills still visible')
     await until(async()=>!(await exec('find',home+'/managed-apps','-type','f')),'Stale release files')
+    await page.getByText('自定义 MCP 服务器',{exact:true}).waitFor()
+    await page.getByRole('button',{name:'添加 MCP 服务器',exact:true}).waitFor()
+    assert.equal(await cards.count(),0)
+    assert.equal(await page.locator('[data-connector-page]').count(),0)
+    await assert.rejects(check())
     await shot('03-withdrawn')
     await resume()
     await ask(page,'UNLOADED','UNLOADED skills=0 BASH OK')
     await retained()
-    assert.equal(await profile(),disabled)
+    assert.equal(await profile(),before)
     assert.equal((await bundles()).filter(b=>b.workthinkManaged).length,0)
     console.log('Multiple sources, stale account RPC denial, CLI unload and native Shell verified')
   } finally {await browser.close()}

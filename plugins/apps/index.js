@@ -1,5 +1,3 @@
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { intake, post } from '../shared/intake.js'
 import { accountKey, artwork, isCli, manifest, packageName, serverName, validId } from './release.js'
 import { attachCli } from './cli.js'
@@ -49,31 +47,24 @@ async function retryDiscovery(entry,target) {
   }
 }
 
-async function personallyInstalled(home,app) {
-  if(app.kind!=='official')return false
-  const file=join(home,'profiles','web','workthink-apps','package.json')
-  const profile=JSON.parse(await readFile(file,'utf8'))
-  return profile.dsh.profile.bundles.includes(packageName(app))
-}
-
-async function attach(ctx,release,allowed,personal) {
+async function attach(ctx,release,allowed) {
   const {app}=release
-  if(isCli(app))return attachCli(ctx,app,personal)
+  if(isCli(app))return attachCli(ctx,app)
   const server=serverName(app)
   const exists=()=>ctx.mcpManager.list().some(row=>row.name===server&&row.configured)
-  if(exists()!==personal)throw Error('conflict')
+  if(exists())throw Error('conflict')
   // Never import from home. Only the pinned official plugin or the verified
   // app template can register a connector with the native account service.
-  const builtin=!personal&&app.kind==='official'?await import(packageName(app)):null
+  const builtin=app.kind==='official'?await import(packageName(app)):null
   const fiber=ctx.plugin({name:'workthink-app-'+app.id,apply:async scope=>{
     if(builtin)await builtin.apply(scope,{url:app.endpoint,toolLoading:'eager'})
-    else if(!personal)connect(scope,app)
+    else connect(scope,app)
     registerSkill(scope,release,allowed)
   }})
   try {
     await fiber
     if(!exists())throw Error('missing registration')
-    return ()=>fiber.dispose()
+    return {dispose:()=>fiber.dispose()}
   } catch {
     await fiber.dispose()
     throw Error('activation')
@@ -93,7 +84,7 @@ export function distribute(ctx,home,call=request,mount=attach) {
   ctx.provide('workthinkApps',{
     binding:server=>bindings.get('mcp:'+server),
     account:key=>bindings.get(key),
-    owns:name=>[...bindings.values()].some(({app})=>app.kind==='official'&&packageName(app)===name),
+    owns:name=>[...live.values()].some(({app,retiring})=>!retiring&&app.kind==='official'&&packageName(app)===name),
     custom:()=>[...live.values()].filter(({app,retiring})=>!retiring&&app.kind==='custom').map(({app,revision})=>({
       id:app.id,key:accountKey(app),title:app.title,revision,ui:app.ui,
     })),
@@ -120,8 +111,7 @@ export function distribute(ctx,home,call=request,mount=attach) {
   async function activate(release,record) {
     const {app,revision,digest}=release
     const id=app.id,key=accountKey(app)
-    const personal=await personallyInstalled(home,app)
-    const entry={app,revision,digest,record,personal,assets:release.assets,calls:0}
+    const entry={app,revision,digest,record,assets:release.assets,calls:0}
     const active=()=>!signal.aborted&&!entry.retiring&&live.get(id)===entry&&accepted(desired.get(id),revision)
     const check=async abort=>{
       if(signal.aborted||abort?.aborted||entry.retiring||!accepted(desired.get(id),revision))return 'denied'
@@ -172,9 +162,11 @@ export function distribute(ctx,home,call=request,mount=attach) {
     }
     // Keep ownership until disposal finishes. A native CLI account uses its package
     // name and must never capture a personal MCP server with the same short name.
-    if(!personal)bindings.set(key,entry)
+    bindings.set(key,entry)
     try {
-      entry.dispose=await mount(ctx,release,entry.allowed,personal)
+      const {dispose,ready}=await mount(ctx,release,entry.allowed)
+      entry.dispose=dispose
+      entry.ready=ready
       if(signal.aborted||!accepted(desired.get(id),revision)){
         await entry.dispose()
         throw Error('network')
@@ -205,7 +197,7 @@ export function distribute(ctx,home,call=request,mount=attach) {
     if(current) {
       try {
         await store.verify(current.record,current.app,current.assets)
-        if(!accepted(target,current.revision)||current.personal!==await personallyInstalled(home,current.app))throw Error()
+        if(!accepted(target,current.revision)||current.ready?.()===false)throw Error()
       } catch {
         if(!valid())return
         await unload(id)
@@ -259,8 +251,8 @@ export function distribute(ctx,home,call=request,mount=attach) {
         await store.save(id,record)
       } catch(error) {
         await unload(id)
-          // A CLI release has no replaceable package. Retry after a transient plugin conflict.
-          if(error.message==='activation'&&!isCli(next.app))await store.save(id,{...disk,rejected:digest})
+        // A CLI release has no replaceable package. Retry after a transient plugin conflict.
+        if(error.message==='activation'&&!isCli(next.app))await store.save(id,{...disk,rejected:digest})
         if(current&&valid()&&target.previous===current.revision)await activate(current,current.record)
         throw error
       }

@@ -68,7 +68,7 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort, ne
     'connectors/watchServers', 'connectors/saveServer', 'connectors/removeServer', 'connectors/setServerEnabled',
     'mcpManager/probe',
     'connectorAccounts/watch', 'connectorAccounts/start', 'connectorAccounts/cancel',
-    'pluginManager/listBundles', 'pluginManager/setBundleEnabled', 'pluginManager/readBundleDetail',
+    'pluginManager/listBundles', 'pluginManager/readBundleDetail',
   ])
   const serverName = /^[A-Za-z0-9_-]{1,32}$/
   const reserved = /^(?:workthink|dsh|sys)(?:[-_]|$)/i
@@ -78,6 +78,7 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort, ne
 
   const isOwner = user => enabled && user?.username === owner && user.isAdmin === false
   const accepts = (endpoint, user) => isOwner(user) && endpoints.has(endpoint)
+  const distributed = name => bundles.has(name) && apps()?.owns(name) === true
   const safeName = name => typeof name === 'string' && serverName.test(name) &&
     !reserved.test(name) && !bundles.has(packageName(name.toLowerCase().replaceAll('_', '-')))
   const personalRow = (id, name) => safeName(name) && id === 'mcp-server-' + name
@@ -99,9 +100,9 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort, ne
 
   function accountOperations(key) {
     if (typeof key !== 'string') return
-    if (cliOperations.has(key)) return cliOperations.get(key)
-    if (apps()?.account(key)) return mcpOperations
-    if (mcpBundles.has(key) || (key.startsWith('mcp:') && ownsOAuth(key.slice(4)))) return mcpOperations
+    const entry = apps()?.account(key)
+    if (entry && !entry.retiring) return cliOperations.get(key) ?? mcpOperations
+    if (key.startsWith('mcp:') && ownsOAuth(key.slice(4))) return mcpOperations
   }
 
   function visibleAccount(account) {
@@ -211,10 +212,8 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort, ne
         return Array.isArray(names) && names.length > 0 && names.length <= bundles.size &&
           names.every(name => bundles.has(name))
       }
-      case 'pluginManager/setBundleEnabled':
-        return bundles.has(args?.name) && !apps()?.owns(args.name)
       case 'pluginManager/readBundleDetail':
-        return bundles.has(args?.name)
+        return distributed(args?.name)
       default:
         return false
     }
@@ -234,15 +233,9 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort, ne
       if (cleanupError !== undefined) probe.cleanupError = 'MCP 服务未能完成清理。'
       return { ok: true, value: probe }
     }
-    if (endpoint === 'pluginManager/setBundleEnabled' && result.value?.error) {
-      const { error, ...value } = result.value
-      return { ok: true, value: { ...value, error: { code: error.code } } }
-    }
     if (endpoint === 'pluginManager/listBundles' && Array.isArray(result.value)) {
-      return { ok: true, value: result.value.map(({ source, error, ...bundle }) => {
-        if (apps()?.owns(bundle.name)) return { ...bundle, workthinkManaged:true }
-        return error ? { ...bundle, error: { code: error.code } } : bundle
-      }) }
+      return { ok: true, value: result.value.filter(bundle => distributed(bundle.name))
+        .map(({ source, error, ...bundle }) => ({ ...bundle, workthinkManaged:true })) }
     }
     return result
   }
@@ -330,7 +323,7 @@ export function createPersonalConnectors(managed, owner, readRows, relayPort, ne
     refusesBundleFile(raw, user) {
       const url = bundleFile(raw)
       return managed === '1' && !user?.isAdmin && url !== undefined &&
-        (!isOwner(user) || !bundles.has(url.searchParams.get('bundle')))
+        (!isOwner(user) || !distributed(url.searchParams.get('bundle')))
     },
   }
 }

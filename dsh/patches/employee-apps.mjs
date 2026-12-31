@@ -31,7 +31,7 @@ export function employeePluginManager(input, replaceOnce) {
   edit(items, '...(employeeApps ? {} : {' + items + '})')
   edit('openBundle:packageName=>{ctx.layout.selectPanel(PANEL_ID);instance.actions.setTab(`installed`);instance.actions.setView({kind:`package`,name:packageName})}',
     'openBundle:packageName=>{\n' +
-    '  if (employeeApps && !employeeConnectorNames.includes(packageName)) return;\n' +
+    '  if (employeeApps) return;\n' +
     '  ctx.layout.selectPanel(PANEL_ID);\n' +
     '  instance.actions.setTab(`installed`);\n' +
     '  instance.actions.setView({kind:`package`,name:packageName,...(employeeApps ? {returnTab:`connectors`} : {})});\n' +
@@ -148,36 +148,24 @@ export function employeeConnectors(input, replaceOnce) {
   edit('"form.urlPlaceholder":`https://`,"form.auth":`Authentication`,',
     '"form.urlPlaceholder":`https://`,"form.employeeUrlHint":`Use https:// for public services. Internal services may use http://.`,"form.auth":`Authentication`,')
 
-  // The image carries the fixed connector packages. Native installation
-  // buttons select a bundled package in the employee profile.
-  edit('const{t,install,openPackage,page,openPage,closePage,ensure,retry,setEnabled,version}=props;', [
-    'const{t,openPackage,page,openPage,closePage,ensure,retry,setEnabled,version}=props;',
-    'const install = employeeApps ? ({spec}) => {',
-    '  const connector = CONNECTORS.find(item => spec === `${item.packageName}@${version}`);',
-    '  if (connector) setEnabled(connector.packageName, true);',
-    '} : props.install;',
-  ].join('\n'))
+  // The upstream catalog is static. Limit both rows and already-open details
+  // to the latest successful list of managed registrations.
   edit('function statusOf(bundle){if(bundle?.installed!==true)',
-    'function statusOf(bundle){if(employeeApps&&bundle?.enabled&&bundle.availability!==`missing`)return`enabled`;if(bundle?.installed!==true)')
-  edit('async setEnabled(packageName,enabled){this.patch({busy:',
-    'async setEnabled(packageName,enabled){if(employeeApps&&this.store.getSnapshot().busy.includes(packageName))return;this.patch({busy:')
-  edit('function ConnectorPage({connector,icon,status,version,language,t,install,openPackage})',
-    'function ConnectorPage({connector,icon,status,version,language,t,install,openPackage,busy,failed})')
-  edit('status:state.connectors[opened.packageName],version,language,t,install,openPackage',
-    'status:state.connectors[opened.packageName],version,language,t,install,openPackage,' +
-    'busy:employeeApps&&state.busy.includes(opened.packageName),failed:employeeApps&&state.failed===opened.packageName')
-  const button = '"aria-label":t(`installTitle`,{name:title}),onClick:installConnector,children:t(`install`)'
-  edit('version!==void 0?(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button,{variant:`outline`,size:`sm`,' + button + '}):null,status===`installed`',
-    'version!==void 0?(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button,{variant:`outline`,size:`sm`,disabled:busy,' + button + '}):null,status===`installed`')
-  edit('size:`sm`,' + button + '}):null]})]})}',
-    'size:`sm`,disabled:employeeApps&&busy,' + button + '}):null]})]})}')
+    'function statusOf(bundle){if(employeeApps)return bundle?.workthinkManaged?"managed":undefined;if(bundle?.installed!==true)')
+  edit('const opened=CONNECTORS.find(', [
+    'const visible=employeeApps?CONNECTORS.filter(item=>state.status==="ready"&&state.connectors[item.packageName]==="managed"):CONNECTORS;',
+    'const opened=visible.find(',
+  ].join('\n'))
+  edit('children:CONNECTORS.map(connector=>', 'children:visible.map(connector=>')
+  edit('if(opened!==void 0)return', [
+    'const unavailable=employeeApps&&state.status==="ready"&&!opened&&CONNECTORS.some(item=>page===CONNECTOR_PAGE+item.id);',
+    '(0,react.useEffect)(()=>{if(unavailable)closePage()},[unavailable,closePage]);',
+    'if(opened!==void 0)return',
+  ].join('\n'))
+  // The adjacent actions slot also contains the independent personal MCP form.
+  const officialHeading='(0,react_jsx_runtime.jsx)(`h3`,{className:ConnectorsTab_module_css_default.heading,children:t(`official`)})'
+  edit(officialHeading,'(!employeeApps||visible.length>0)&&'+officialHeading)
   const preview = '(0,react_jsx_runtime.jsx)(`img`,{className:ConnectorsTab_module_css_default.preview,'
-  edit(preview, 'failed?(0,react_jsx_runtime.jsx)(`p`,{' +
-    'className:ConnectorsTab_module_css_default.notice,role:`alert`,children:t(`switchFailed`,{name:title})}):null,' + preview)
-  // Keep the official row and native account component. A distributed bundle
-  // is not a personal installation and must not toggle the employee manifest.
-  edit('function statusOf(bundle){if(employeeApps&&bundle?.enabled',
-    'function statusOf(bundle){if(employeeApps&&bundle?.workthinkManaged)return "managed";if(employeeApps&&bundle?.enabled')
   edit('ConnectorsTab_module_css_default.end,children:[installed?',
     'ConnectorsTab_module_css_default.end,children:[status==="managed"?' +
     '(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Tag,{children:"已下发"}):null,installed?')
@@ -185,8 +173,8 @@ export function employeeConnectors(input, replaceOnce) {
     'icon:ICONS[opened.id],managedAccount:state.connectors[opened.packageName]==="managed"?' +
     'props.renderFactorySlot("connector.account",{account:' + JSON.stringify(cliApps) +
     '.includes(opened.id)?opened.packageName:"mcp:"+opened.id,presentation:"section"}):null,status:state.connectors[opened.packageName]')
-  edit('function ConnectorPage({connector,icon,status,version,language,t,install,openPackage,busy,failed})',
-    'function ConnectorPage({connector,icon,status,version,language,t,install,openPackage,busy,failed,managedAccount})')
+  edit('function ConnectorPage({connector,icon,status,version,language,t,install,openPackage})',
+    'function ConnectorPage({connector,icon,status,version,language,t,install,openPackage,managedAccount})')
   edit(preview, 'managedAccount,' + preview)
 
   // The official branch handles its static IDs first. Remaining connector

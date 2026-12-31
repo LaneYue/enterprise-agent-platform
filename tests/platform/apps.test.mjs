@@ -4,7 +4,7 @@ import sharp from 'sharp'
 import { test } from 'node:test'
 import { gzipSync,gunzipSync } from 'node:zlib'
 import { existsSync,readFileSync } from 'node:fs'
-import { mkdtemp,mkdir,rm,readFile,writeFile } from 'node:fs/promises'
+import { mkdtemp,rm,readFile,writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -156,7 +156,7 @@ test('managed account controls check the current release while personal RPCs ret
   const apps={account:name=>name===key?entry:null,owns:name=>name==='@deepseek-ai/dsh-notion'}
   const policy=createPersonalConnectors('1','owner',()=>[],0,()=>{},null,()=>apps)
   assert(!policy.rpc('pluginManager/setBundleEnabled',{name:'@deepseek-ai/dsh-notion'}))
-  assert(policy.rpc('pluginManager/setBundleEnabled',{name:'@deepseek-ai/dsh-linear'}))
+  assert(!policy.rpc('pluginManager/setBundleEnabled',{name:'@deepseek-ai/dsh-linear'}))
   const start=operation=>policy.authorizeRpc('connectorAccounts/start',async()=>({ok:true}),async()=>true,()=>false,{key,operation})
   assert.equal(await start('connect'),false)
   assert.equal((await start('sign-out')).ok,true)
@@ -173,9 +173,6 @@ async function waitFor(check) {
 
 async function setup(t,id='notion') {
   const home=await mkdtemp(join(tmpdir(),'wt-apps-'))
-  const profile=join(home,'profiles/web/workthink-apps')
-  await mkdir(profile,{recursive:true})
-  await writeFile(join(profile,'package.json'),JSON.stringify({dsh:{profile:{bundles:[]}}}))
   const releases=new Map(),reports=[],mounts=[],disposed=[]
   for(let revision=1;revision<=3;revision++) {
     const app=manifest({id,kind:'official',skill:id==='notion'?'version '+revision:''})
@@ -202,7 +199,7 @@ async function setup(t,id='notion') {
   async function mount(_ctx,{revision}) {
     mounts.push(revision)
     if(state.reject===revision)throw Error('activation')
-    return ()=>{disposed.push(revision)}
+    return {dispose:()=>{disposed.push(revision)},ready:()=>!state.lost}
   }
   let service,dispose
   const ctx={provide:(_name,value)=>{service=value},effect:fn=>{dispose=fn()},emit:()=>{},logger:{warn:assert.fail}}
@@ -245,9 +242,28 @@ test('managed CLI actions recheck grants before polling without claiming a same-
     assert.deepEqual(disposed,[1])
     assert.equal(service.account(key),undefined)
     assert(!service.owns(key))
-    assert(policy.rpc('pluginManager/setBundleEnabled',{name:key}))
-    assert((await start(login)).ok,'personal account operations remain available to DSH')
+    assert(!policy.rpc('pluginManager/setBundleEnabled',{name:key}))
+    assert.equal(await start(login),false)
   }
+})
+
+test('CLI registration loss clears the card and retries the same immutable version',async t=>{
+  const {state,service,refresh,reports,mounts,disposed}=await setup(t,'dingtalk')
+  const key='@deepseek-ai/dsh-dingtalk'
+  state.lost=true
+  state.reject=1
+  await refresh()
+  await waitFor(()=>reports.at(-1).failure==='activation')
+  assert.equal(reports.at(-1).applied,null)
+  assert(!service.owns(key))
+  assert.deepEqual(disposed,[1])
+  state.lost=false
+  state.reject=0
+  await delay(3100)
+  await refresh()
+  await waitFor(()=>reports.at(-1).applied===1)
+  assert.deepEqual(mounts,[1,1,1])
+  assert(service.owns(key))
 })
 
 test('the gateway blocks new calls before the catalog poll without invalidating an admitted result',async t=>{

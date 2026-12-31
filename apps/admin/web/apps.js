@@ -151,7 +151,7 @@ async function renderApps(root,overview,signal) {
       return '应用已'+verb+'。'
     },item.enabled)
     const stop=cliIds.has(item.id)?
-      '同步后移除下发的应用入口和技能。个人安装、登录和正在执行的命令会保留，镜像中的命令仍可运行。':
+      '同步后移除应用卡片和技能。保留个人配置和登录信息，正在执行的命令不受影响，镜像中的命令仍可运行。':
       '停用后，员工不能再通过下发的配置发起新调用。已开始的调用会继续并返回结果，写入或发送仍可能生效。分发范围、个人连接和历史文件会保留。'
     el('fields').append(paragraph(item.enabled?stop:'将按当前有效的分发范围重新同步，员工仍自行管理登录。'))
   }
@@ -193,7 +193,9 @@ async function renderApps(root,overview,signal) {
       (failed?' · '+failed+' 人失败':'')),list)
     for(const row of targets) {
       const person=create('li',row.login+' · '+states[row.status])
-      const detail=errors[row.failure]??(row.syncedAt?date(row.syncedAt):'')
+      const detail=cliIds.has(item.id)&&row.failure==='activation'?
+        '预装应用启动未完成，将自动重试。若持续失败，请检查员工镜像和插件依赖。':
+        errors[row.failure]??(row.syncedAt?date(row.syncedAt):'')
       if(detail)person.append(create('small',(row.applied?'第 '+row.applied+' 版 · ':'')+detail))
       list.append(person)
     }

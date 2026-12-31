@@ -97,16 +97,23 @@ test('only the designated managed employee can reach the connector RPCs', () => 
   }
 })
 
-test('plugin listing, details and switches accept the preinstalled official package names', () => {
+test('only distributed bundles expose metadata and files, and employee switches are never allowed', () => {
   const policy = access()
   assert.equal(policy.rpc('pluginManager/listBundles', { options: { names: [official] } }), true)
   assert.equal(policy.rpc('pluginManager/listBundles', { options: {} }), false)
   assert.equal(policy.rpc('pluginManager/listBundles', { options: { names: [official, '@deepseek-ai/dsh-core'] } }), false)
   for (const endpoint of ['pluginManager/setBundleEnabled', 'pluginManager/readBundleDetail']) {
-    assert.equal(policy.rpc(endpoint, { name: official }), true)
+    assert.equal(policy.rpc(endpoint, { name: official }), false)
     assert.equal(policy.rpc(endpoint, { name: official + '@0.3.0-rc.1' }), false)
   }
-  assert.equal(policy.refusesBundleFile('/api/plugin-manager/detail-file?bundle=' + official, own), false)
+  const result = {ok:true,value:[{name:official,source:'private',error:{}},{name:'@deepseek-ai/dsh-linear'}]}
+  assert.deepEqual(policy.scopeResult('pluginManager/listBundles',result).value,[])
+  assert.equal(policy.refusesBundleFile('/api/plugin-manager/detail-file?bundle=' + official, own), true)
+  const active = createPersonalConnectors('1',own.username,()=>[],0,network,null,()=>({owns:name=>name===official}))
+  assert.deepEqual(active.scopeResult('pluginManager/listBundles',result).value,[{name:official,workthinkManaged:true}])
+  assert(active.rpc('pluginManager/readBundleDetail',{name:official}))
+  assert(!active.accepts('pluginManager/setBundleEnabled',own))
+  assert.equal(active.refusesBundleFile('/api/plugin-manager/detail-file?bundle=' + official, own), false)
   assert.equal(policy.refusesBundleFile('/api/plugin-manager/detail-file?bundle=@deepseek-ai/dsh-core', own), true)
   assert.equal(policy.refusesBundleFile('/api/plugin-manager/detail-file?bundle=' + official, undefined), true)
 })
@@ -120,8 +127,8 @@ test('personal rows and OAuth actions exclude inherited settings and unrelated a
   assert.equal(policy.rpc('mcpManager/probe', { name: 'reports' }), true)
   assert.equal(policy.rpc('mcpManager/probe', { name: 'finance' }), false)
   assert.equal(policy.rpc('connectorAccounts/start', { key: 'mcp:reports', operation: 'sign-out' }), true)
-  assert.equal(policy.rpc('connectorAccounts/start', { key: 'mcp:notion', operation: 'connect' }), true)
-  assert.equal(policy.rpc('connectorAccounts/start', { key: official, operation: 'link-app' }), true)
+  assert.equal(policy.rpc('connectorAccounts/start', { key: 'mcp:notion', operation: 'connect' }), false)
+  assert.equal(policy.rpc('connectorAccounts/start', { key: official, operation: 'link-app' }), false)
   assert.equal(policy.rpc('connectorAccounts/start', { key: official, operation: 'retry' }), false)
   assert.equal(policy.rpc('connectorAccounts/start', { key: 'mcp:feishu', operation: 'connect' }), false)
   assert.equal(policy.rpc('connectorAccounts/start', { key: 'mcp:reports', operation: 'install' }), false)
@@ -233,7 +240,7 @@ test('managed streams project personal connector rows and end before forwarding 
   }
   let live = true
   const watcher = policy.scopeStream('connectorAccounts/watch', accounts(), () => live)
-  assert.deepEqual((await watcher.next()).value.accounts.map(row => row.key), ['mcp:reports', official])
+  assert.deepEqual((await watcher.next()).value.accounts.map(row => row.key), ['mcp:reports'])
   live = false
   assert.equal((await watcher.next()).done, true)
   const result = { available: true, revision: 'current', servers: [
@@ -260,10 +267,6 @@ test('managed connector errors preserve stable codes without forwarding raw tran
   })
   assert.equal(probe.value.stage, 'connect')
   assert.doesNotMatch(JSON.stringify(probe), /synthetic/)
-  const plugin = policy.scopeResult('pluginManager/setBundleEnabled', {
-    ok: true, value: { application: 'failed', error: { code: 'operation-error', diagnostic: 'synthetic' } },
-  })
-  assert.deepEqual(plugin.value.error, { code: 'operation-error' })
 })
 
 test('revoked managed requests cannot run and in-flight results are withheld after revocation', async () => {
