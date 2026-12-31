@@ -1,7 +1,7 @@
 // Managed personal containers only. The prompt and present guard use the same
-// session root as the archive. Temporary files and shell commands are unaffected.
+// session root as the archive.
 import { hash } from 'node:crypto'
-import { accessSync, constants, lstatSync, realpathSync } from 'node:fs'
+import { accessSync, constants, lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { basename, join, resolve, sep } from 'node:path'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { maxFileBytes, prepareBatch } from './outbox.js'
@@ -18,7 +18,8 @@ export function deliveryGuide(cwd) {
     '执行前确认工作目录。Bash 管道用 set -o pipefail 检查上游失败，核对退出状态后再使用结果。',
     '处理 Excel 先核对工作表和表头，按范围集中读取并复用。修改 Word XML 时从 docx.oxml 导入 OxmlElement，从 docx.oxml.ns 导入 qn，保留模板样式。',
     '转换或预览文档可加载 office，按需调用 document_convert 或 document_render。读取 PDF 可用 pypdf、PyMuPDF 或 pdfplumber。',
-    '临时计算可用其他目录。最终交付文件必须在当前会话工作目录内，建议放入相对路径“成果/本次任务/”。',
+    '当前会话拥有独立的临时目录 $TMPDIR，容器休眠或重启后自动清空。',
+    '最终交付文件保存在当前会话工作目录内。遵循员工指定的路径和命名，未指定时自主决定文件名和目录结构。',
     '若你生成的成果在工作目录外，请先将它复制到工作目录内的新文件，保留原件，勿覆盖已有文件。不要复制或交付个人配置、凭据、主目录顶层的隐藏文件及隐藏目录内的文件。默认工作区内的成果可以正常交付。',
     '交付前重开本次生成的最终文件，依据源材料独立复核关键数据、缺项和版式。确认每份均为可读的普通文件，单份不超过 64 MiB，不用符号链接或硬链接。',
     '用 present 一次提交本批成果的相对路径。失败时按反馈修正并重试整批，不要让员工搬运文件或在失败时声称已交付。',
@@ -59,6 +60,18 @@ export function publishDelivery(session,event) {
 }
 
 export function registerDelivery(ctx,env=process.env) {
+  function sessionTemp(session) {
+    if(!session.id)throw Error('Missing session id')
+    const dir=join(env.TMPDIR||'/tmp','workthink-session-'+hash('sha256',session.id))
+    mkdirSync(dir,{recursive:true,mode:0o700})
+    if(!lstatSync(dir).isDirectory())throw Error('Invalid session temporary directory')
+    return dir
+  }
+  ctx.shellEnv.register({
+    name:'workthink:session-temp',
+    variables:{DSH_SESSION_TMPDIR:{description:'当前会话的临时目录'}},
+    resolve:({agent})=>agent ? {DSH_SESSION_TMPDIR:sessionTemp(agent.session)} : {}
+  })
   const tasks=session=>ctx.sessionProjections.getProjections(session,['todos']).values.todos
   // A stopped or failed turn can leave an active step. Only the agent knows which steps succeeded.
   ctx.on('agent/status',({agent,status})=>{
@@ -109,7 +122,7 @@ export function registerDelivery(ctx,env=process.env) {
         '本批未交付。当前目录不可用于交付，请使用默认工作区或主目录下的普通项目目录。不要在原目录反复重试。'}]}
       return {kind:'block',feedback:[{type:'text',text:
         '本批未交付。请排除个人配置、凭据和主目录顶层隐藏项，不要复制或改名后提交。仅将本次生成的成果保存为当前会话工作目录 '+
-        JSON.stringify(cwd)+' 内的新文件（例如 成果/报告.docx），检查可读、无链接、单份不超过 64 MiB，'+
+        JSON.stringify(cwd)+' 内的新文件，检查可读、无链接、单份不超过 64 MiB，'+
         '再用相对路径重新调用 present 交付整批。不要修改原件。'}]}
     }
     try {

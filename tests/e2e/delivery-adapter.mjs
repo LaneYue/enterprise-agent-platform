@@ -41,7 +41,8 @@ export function apply(ctx) {
       const cwd=home?'/home/workthink':prompt.includes('请在自定义工作区')?
         '/home/workthink/newyork':'/home/workthink/.workthink/workspaces/default-workspace'
       const guide='workthink 文件交付规则：当前会话工作目录为 '+JSON.stringify(cwd)+'。'
-      const guided=prompt.includes(JSON.stringify(guide).slice(1,-1))
+      const guided=prompt.includes(JSON.stringify(guide).slice(1,-1)) &&
+        prompt.includes('独立的临时目录 $TMPDIR') && !prompt.includes('成果/本次任务')
       // HOME permits report.txt. Mix in a synthetic dotfile to test rejection there.
       const doc=home?'.wt-qa-config':'/home/workthink/report.txt'
       const other={path:'data.csv',description:'表格'}
@@ -64,21 +65,23 @@ export function apply(ctx) {
         const todos=[{content:'生成明细',status:'in_progress'},{content:'交付报告',status:'pending'}]
         if(!result('plan'))return yield* call('plan','todo_write',{todos})
         if(!result('probe'))return yield* call('probe','bash',{
-          command:'printf QA_PROBE && (exit 7)',description:'检查命令退出状态'})
+          command:'test -n "$TMPDIR" && test "$TMPDIR" = "$TEMP" && test "$TMPDIR" = "$TMP" && '+
+            'printf QA_PROBE > "$TMPDIR/check" && cat "$TMPDIR/check" && (exit 7)',description:'检查临时目录和命令退出状态'})
         if(!result('make'))return yield* call('make','bash',{
-          command:'printf 123 > data.csv'+
+          command:`python -c 'from pathlib import Path; import tempfile; d = Path(tempfile.gettempdir()); assert (d / "check").read_text() == "QA_PROBE"; print(d)' && printf 123 > data.csv`+
             (home?' && printf SYNTHETIC > .wt-qa-config':''),description:'生成合成成果'})
         if(!result('bad'))return yield* call('bad','present',{files:[other,{path:doc}]})
         if(result('bad').isError&&JSON.stringify(result('bad').content).includes('重新调用 present')){
           if(!result('fix'))return yield* call('fix','bash',{
-            command:'mkdir -p 成果 && cp "$HOME/report.txt" 成果/report.txt',description:'复制到当前会话工作区'})
-          if(!result('good'))return yield* call('good','present',{files:[other,{path:'成果/report.txt'}]})
+            command:'mkdir -p 复核材料 && cp "$HOME/report.txt" 复核材料/report.txt',description:'复制到当前会话工作区'})
+          if(!result('good'))return yield* call('good','present',{files:[other,{path:'复核材料/report.txt'}]})
           if(!result('done')&&messages.some(m=>m.source?.kind==='workthink-delivery-todos'))
             return yield* call('done','todo_write',{todos:todos.map(t=>({...t,status:'completed'}))})
         }
       }
       const notices=messages.filter(m=>m.source?.kind==='workthink-bash-exit')
-      const checked=notices.length===1&&notices[0].source.callId==='probe'&&notices[0].source.exitCode===7&&
+      const checked=result('make')?.content.some(b=>/\/tmp\/workthink-session-[a-f0-9]{64}/.test(b.text))&&
+        notices.length===1&&notices[0].source.callId==='probe'&&notices[0].source.exitCode===7&&
         notices[0].content.some(b=>b.text?.includes('「probe」'))&&
         !result('probe')?.isError&&result('probe')?.content.some(b=>b.text?.includes('QA_PROBE'))
       const text=purpose?'合成交付':result('missing')?'报告未交付':!guided?'缺少全局路径提示':!checked?'命令退出状态异常':

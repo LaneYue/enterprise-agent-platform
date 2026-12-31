@@ -87,7 +87,7 @@ for(const [location,cwd] of [
     // Simulate a late edit and a process restart while the employee is away.
     // Only the immutable queued copy may appear in the final archive.
     await docker(['exec','-w',cwd,active.container_id,'sh','-ec',
-      'test -f 成果/report.txt && printf edited > 成果/report.txt'])
+      'test ! -e 成果 && test ! -e work && test -f 复核材料/report.txt && printf edited > 复核材料/report.txt'])
     // An operator-requested restart must protect the pending archive.
     // Reproduce an unplanned shutdown separately in this disposable home.
     await assert.rejects(restartConfiguredWorkspace(cfg,pool,active),{status:409})
@@ -98,6 +98,7 @@ for(const [location,cwd] of [
     await compose(cfg,['restart','gateway'])
     await until(()=>reachable(cfg),'Gateway unreachable with an interrupted archive')
     const recovered=await user.wake()
+    await docker(['exec',recovered.container_id,'sh','-ec','test -z "$(find /tmp -name check -path \"/tmp/workthink-session-*/check\")"'])
     await pool.query('UPDATE runtime_policy SET archive_mib=DEFAULT')
     const results=async()=>(await pool.query("SELECT id,name,batch,batch_size,revision FROM file_versions WHERE kind='result' ORDER BY id")).rows
     const rows=await until(async()=>{

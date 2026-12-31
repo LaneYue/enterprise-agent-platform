@@ -31,7 +31,7 @@ def options(args=None):
         if name=="inspect":
             continue
         cmd.add_argument("--template",type=Path)
-        cmd.add_argument("--out",type=Path,default=Path("成果"))
+        cmd.add_argument("--out",type=Path,default=Path("."))
         cmd.add_argument("--id")
         cmd.add_argument("--duplicates",choices=["ask","keep","exact","first"],default="keep" if name in ("clean","merge") else "ask")
         if name in ("clean","merge"):
