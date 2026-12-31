@@ -139,11 +139,19 @@ export class OfficeFile {
     return readFileVersion(this.path)
   }
 
-  async changed() {
+  async changed(settle = 0) {
     // A cheap hint on focus / idle. Save always verifies the full digest.
-    if (stamp(await inspect(this.path)) === this.signature) return false
+    const versionHint = stamp(await inspect(this.path))
+    if (versionHint === this.signature) {
+      this.pending = undefined
+      return false
+    }
+    if (settle) {
+      if (this.pending?.version !== versionHint) this.pending = { version: versionHint, since: Date.now() }
+      if (Date.now() - this.pending.since < settle) return false
+    }
     const { digest, version } = await this.read()
-    if (digest !== this.digest) return true
+    if (digest !== this.digest) return !settle || version === versionHint
     this.signature = version
     return false
   }
@@ -173,14 +181,30 @@ export class OfficeFile {
     return (await readFileVersion(join(this.versions, id))).bytes
   }
 
-  async remember(bytes, kind, previousRecovery) {
-    check(bytes.length && bytes.length <= maxBytes, 413, '文档超出编辑大小限制。')
+  async ensureHistory() {
     for (const path of [dirname(dirname(this.versions)), dirname(this.versions), this.versions]) {
       try { await mkdir(path, { mode: 0o700 }) } catch (error) {
         if (error.code !== 'EEXIST') throw error
       }
       permitted((await lstat(path)).isDirectory() && relative(path, await realpath(path)) === '')
     }
+  }
+
+  // Keep one baseline across tab closures so a subsequent script edit can be undone.
+  async baseline(bytes) {
+    const path = join(this.versions, 'last.' + this.format)
+    if (!bytes) {
+      try { return await readFileVersion(path) } catch (e) { if (e.code !== 'ENOENT') throw e }
+      return
+    }
+    await this.ensureHistory()
+    const tmp = await stage(path, bytes)
+    try { await rename(tmp, path) } finally { await unlink(tmp).catch(() => {}) }
+  }
+
+  async remember(bytes, kind, previousRecovery) {
+    check(bytes.length && bytes.length <= maxBytes, 413, '文档超出编辑大小限制。')
+    await this.ensureHistory()
     const versions = await this.history()
     const id = [Math.max(Date.now(), (versions[0]?.time ?? 0) + 1), kind, randomUUID()].join('-') + '.' + this.format
     const target = join(this.versions, id)
@@ -221,6 +245,7 @@ export class OfficeFile {
       await rename(tmp, this.path)
       this.digest = digest
       this.signature = undefined
+      this.pending = undefined
       return previous
     } finally {
       await unlink(tmp).catch(() => {})

@@ -19,6 +19,7 @@ export const template = join(project, 'dsh/profiles/employee')
 const read = file => readFileSync(file, 'utf8')
 const json = file => JSON.parse(read(file))
 const required = json(join(template, 'package.json')).dsh.profile.bundles
+const retiredViewer = 'dsh-sidebar-superdoc-docx'
 // Keep the persisted bundle name readable by the previous image. Only its
 // installation-owned patch maps the profile to the individual DSH plugins.
 const pluginVersions = json(join(project, 'plugins/office-ui/package.json')).dependencies
@@ -54,11 +55,20 @@ export function checkVersions() {
   return versions
 }
 
+// Ignore the retired viewer only in its original slot. Leave old manifests intact for rollback.
+function activeManifest(file) {
+  const manifest = json(file)
+  const names = manifest.dsh?.profile?.bundles
+  const index = required.length - 1
+  if (Array.isArray(names) && names[index] === retiredViewer) names.splice(index, 1)
+  return manifest
+}
+
 export function checkProfile({ home, existing }) {
   const dir = join(home, 'profiles/web')
   const file = join(dir, 'package.json')
   if (!existsSync(file)) throw new Error('尚无工作配置，请先运行 npm run setup。')
-  const names = json(file).dsh?.profile?.bundles
+  const names = activeManifest(file).dsh?.profile?.bundles
   const expected = existing ? required.slice(0, -1) : required
   if (!Array.isArray(names) || names.length !== expected.length ||
       names.some((name, index) => name !== expected[index])) {
@@ -68,7 +78,7 @@ export function checkProfile({ home, existing }) {
 }
 
 // In DSH, a profile-local node_modules wins over the installation map.
-// Use a separate, dependency-free resolution root for the original five
+// Use a separate, dependency-free resolution root for the original
 // bundles. Preferences, credentials, sessions and documents remain in place.
 export function runtimeDirectory(options, create = false) {
   const original = checkProfile(options)
@@ -88,7 +98,7 @@ export function runtimeDirectory(options, create = false) {
       writeFileSync(file, read(join(template,'package.json')), {flag:'wx',mode:0o600})
     }
     if (!existsSync(file) || !lstatSync(file).isFile()) throw new Error('个人应用清单不可用。')
-    const names = json(file).dsh?.profile?.bundles
+    const names = activeManifest(file).dsh?.profile?.bundles
     if (!Array.isArray(names) || required.some((name,i) => names[i] !== name) ||
         new Set(names).size !== names.length || names.slice(required.length).some(name => !officialApps.has(name))) {
       throw new Error('个人应用列表与当前版本不匹配。')
@@ -108,7 +118,7 @@ export function runtimeDirectory(options, create = false) {
     writeFileSync(pkg, JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
   }
   if (lstatSync(dir).isSymbolicLink() || !existsSync(pkg) ||
-      JSON.stringify(json(pkg)) !== JSON.stringify(manifest) ||
+      JSON.stringify(activeManifest(pkg)) !== JSON.stringify(manifest) ||
       existsSync(join(dir, 'node_modules')) || existsSync(join(dir, 'cordis.patch.yml'))) {
     throw new Error('workthink-web 配置目录已被占用。请保留现有文件并检查目录。')
   }
@@ -126,12 +136,16 @@ export async function resolvedWebProfile(options, create = false) {
     profile = loadProfileDirectory('dsh', original, installAnchor)
     if (dir !== original && existsSync(dir)) {
       const runtime = loadProfileDirectory('dsh', dir, installAnchor, { userLayer: false })
-      return { ...runtime, patchPath: profile.patchPath, patches: profile.patches }
+      profile = { ...runtime, patchPath: profile.patchPath, patches: profile.patches }
+    } else if (dir !== original) {
+      // The old profile may still own the plugin before we create the separate runtime.
+      profile.layers = profile.layers.filter(layer => layer.packageName !== retiredViewer)
     }
   } catch {
     throw new Error('无法加载 Web 配置，请检查插件清单和个人设置的格式。')
   }
-  return { ...profile, dir, name: basename(dir) }
+  const skippedBundles = profile.skippedBundles.filter(entry => entry.packageName !== retiredViewer)
+  return { ...profile, dir, name: basename(dir), skippedBundles }
 }
 
 export function initProfile(options) {
@@ -426,8 +440,9 @@ export async function preflight(options) {
   const { createRuntimeResolution } = await import('@deepseek-ai/dsh-app-boot')
   const profile = await resolvedWebProfile(options)
   if (profile.skippedBundles.length) throw new Error('存在未加载的 Web 组件。')
+  if (profile.layers.some(layer => layer.packageName === retiredViewer)) throw new Error('检测到已停用的旧文档组件，请用 npm ci 恢复当前依赖。')
   const resolution = await createRuntimeResolution({ installAnchor, profile, home: options.home })
-  const selectedApps = useApps(options) ? json(join(profile.dir,'package.json')).dsh.profile.bundles.slice(required.length) : []
+  const selectedApps = useApps(options) ? activeManifest(join(profile.dir,'package.json')).dsh.profile.bundles.slice(required.length) : []
   for (const name of [...required, ...Object.keys(pluginVersions), ...selectedApps]) {
     const found = resolution.entries.find(entry => entry.name === name)
     if (!found || realpathSync(found.packageDir) !== realpathSync(join(modules, name))) {
@@ -466,7 +481,7 @@ export function checkComposition(entries, options) {
     throw new Error('Web 配置与本机监听地址或指定端口不一致，已停止启动。')
   }
   for (const id of ['dsh-login', 'ui-chat', 'ui-approval', 'ui-attachment',
-    'ui-deliverables', 'ui-user-questions', 'better-sidebar', 'dsh-sidebar-superdoc-docx']) {
+    'ui-deliverables', 'ui-user-questions', 'better-sidebar']) {
     if (!row(id) || row(id).disabled === true) throw new Error('缺少必要组件 ' + id)
   }
   // Check the package as well as the ID. A second ID can otherwise install

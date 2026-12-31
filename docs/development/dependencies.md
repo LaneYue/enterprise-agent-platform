@@ -10,14 +10,13 @@
 | [node-postgres](https://node-postgres.com/) | `8.23.1` | 统一入口和调度器连接 PostgreSQL |
 | [dsh-login](https://github.com/islibaodong/dsh-login) | `0.3.26` | 本地登录与账号管理 |
 | [Better Sidebar](https://github.com/omdsh-dev/DSH-better-sidebar) | `0.34.1` | 文件面板、编辑器注册 |
-| [SuperDoc 侧栏插件](https://github.com/chendefine/dsh-sidebar-superdoc-docx) | `0.1.0` | DOCX 编辑与保存 |
-| [SuperDoc](https://www.superdoc.dev/) | `2.10.0` | 编辑器 |
-| [DOCX Engine](https://docs.superdoc.dev/resources/docx-engine-license) | `0.9.0` | 文档引擎 |
+| [BetterOffice](https://github.com/openooxml/betteroffice/tree/v0.8.1) | DOCX、XLSX 核心与 React 组件及语言包 `0.8.1`，字体包 `0.6.2` | 浏览器编辑、文档读写与选区操作 |
+| [React](https://react.dev/) 与 [Vite](https://vite.dev/) | React 与 React DOM `18.3.1`，Vite `7.3.8` | 构建侧栏编辑器和本地 Worker 资源 |
 | [DSH Office Kit](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.3.0-rc.1/packages/document/office-kit) | `0.3.0-rc.1` | Web 已加载的官方 Office 服务 |
 | [DeepSeek LibreOffice Kit](https://github.com/deepseek-ai/dsh-libreoffice-kit/blob/master/README.zh.md) | Node 接口 `0.2.5`、平台引擎 `0.2.4` | 可选原生编辑、页面绘制和原格式导出 |
 
 [平台依赖](../../apps/platform/package.json)在同一锁文件中固定 `@modelcontextprotocol/client`、`@modelcontextprotocol/server` 2.2.0、`undici` 8.12.4、`pg` 8.23.1 和 `yaml` 2.9.1。MCP 客户端用于服务端发现及只读调用，连接参数不会下发给个人 DSH。
 
-**生产使用前需核对授权。** 编辑器与引擎适用不同许可。参见 [SuperDoc 侧栏插件的第三方说明](https://github.com/chendefine/dsh-sidebar-superdoc-docx#license) 及 [DOCX Engine 原始许可](https://docs.superdoc.dev/resources/docx-engine-license)。内部测试通过不能代替公司对实际部署范围、再分发和商业用途的评估。
+**构建和分发。** `npm run setup` 会构建侧栏资源，也可单独运行 `npm run build:office`。个人镜像在构建阶段生成同一份资源。随版本保留 [BetterOffice 许可](https://github.com/openooxml/betteroffice/blob/v0.8.1/LICENSE)、NOTICE、字体及第三方声明。构建产物中的 `plugins/office-editor/dist/licenses.txt` 可从员工工作区相对路径 `./workthink/office/better/licenses.txt` 查看。
 
 平台账号由本地 PostgreSQL 管理，个人实例中的普通账号与工具由 DSH 及登录插件提供。当前仅提供本机回环试用。请勿将共享实例作为已经完成账号间文件、进程和实时消息隔离的服务对外开放。

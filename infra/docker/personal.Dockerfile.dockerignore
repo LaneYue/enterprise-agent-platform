@@ -23,8 +23,10 @@
 !plugins/office-ui/cordis.patch.yml
 !plugins/office-ui/presets.yml
 !plugins/*/*.js
+!plugins/office-editor/build.mjs
 !plugins/office-editor/web/*.js
-!plugins/office-editor/web/office.css
+!plugins/office-editor/web/*.jsx
+!plugins/office-editor/web/*.css
 !skills/
 !skills/**/SKILL.md
 !skills/**/references/*.md
@@ -45,6 +47,7 @@
 !infra/docker/personal-presets.yml
 !infra/docker/managed-models.yml
 **/node_modules/
+plugins/office-editor/dist/
 **/.env*
 **/.credentials.*
 **/*.generated.yml

@@ -93,7 +93,7 @@ flowchart LR
 | [企业工具与数据](../../plugins/enterprise-tools/index.js) | [工具注册](../../plugins/enterprise-tools/data.js)按版本增删只读工具。[MCP 网关](../../mcp/gateway/service.mjs)在发现和调用时分别核验授权。 | `npm run test:platform:mcp`、`npm run test:platform:data` |
 | [工作区与交付](../../plugins/delivery/index.js) | [交付检查](../../plugins/delivery/delivery.js)暂存整批快照，[运行监控](../../plugins/delivery/runtime.js)在 DSH 确认交付后上传并报告忙闲、归档和定时任务状态。 | `npm run test:platform:delivery`、`npm run test:platform:automation` |
 
-**可选编辑器。** 切到 [SuperDoc 模式](office-editor.md#3090-多用户版)时，[启动配置](../../dsh/profiles/employee/patches/office-fallback.yml)停用原生编辑器的浏览器入口、HTTP 接口和选区工具。Word 使用备用编辑器，Excel 和 PPT 使用预览。模型、技能、企业工具和脚本交付仍可用。
+**可选编辑器。** [编辑模式](office-editor.md#3090-多用户版)下，Word、Excel 使用 BetterOffice，PPT 沿用 LibreOffice Kit。切到只读预览时，[启动配置](../../dsh/profiles/employee/patches/office-fallback.yml)停用编辑器的浏览器入口、HTTP 接口和选区工具。DSH 原有预览、模型、技能、企业工具和脚本交付仍可用。
 
 ### 修改一项功能时还要检查什么
 
@@ -163,7 +163,7 @@ flowchart TB
 
 | 目的 | 操作 | 验证 |
 |---|---|---|
-| 临时关闭原生编辑 | 设置 `WORKTHINK_OFFICE_EDITOR=superdoc`，按[编辑指南](office-editor.md#3090-多用户版)更新个人容器。 | 重开 Word，确认技能、对话、文件交付和历史下载可用。 |
+| 临时关闭原生编辑 | 设置 `WORKTHINK_OFFICE_EDITOR=preview`，按[编辑指南](office-editor.md#3090-多用户版)更新个人容器。 | 重开 Word，确认仅预览，技能、对话、文件交付和历史下载可用。 |
 | 只回退一项功能 | 用[单插件回退命令](platform.md#单插件回退)从本机兼容镜像取回一个包，生成独立的个人候选镜像。 | 对照上表验证目标功能，核对其他包、公共校验和网关保持原版本。`npm run test:platform:plugin-rollback` 分别演练 Office 编辑和交付。 |
 | 一起回退整次升级 | 使用本次升级备份编号执行[原地回退](platform.md#原地升级和回退)，保留原网关和个人容器。 | 核对实际镜像、个人卷、升级前后两份成果、应用和会话。宿主进程仍运行当前源码。 |
 

@@ -140,6 +140,39 @@ test('only managed employees get Apps and its selection survives a restart witho
   }
 })
 
+test('old viewer entries are ignored only in the original slot, without rewriting profiles', async t => {
+  const local = testHome(t)
+  const managed = { ...local, personal: true, managedApps: true, host: '172.18.0.2' }
+  initProfile(managed)
+  const oldViewer = 'dsh-sidebar-superdoc-docx'
+  const apps = runtimeDirectory(managed)
+  const manifests = [checkProfile(managed), apps].map(dir => {
+    const file = join(dir, 'package.json')
+    const data = JSON.parse(readFileSync(file))
+    const bundles = data.dsh.profile.bundles
+    assert(!bundles.includes(oldViewer))
+    bundles.splice(-1, 0, oldViewer)
+    if (dir === apps) bundles.push('@deepseek-ai/dsh-notion')
+    writeFileSync(file, JSON.stringify(data))
+    return [file, JSON.stringify(data)]
+  })
+  for (const options of [local, managed]) {
+    initProfile(options)
+    await verify(options)
+    const profile = await resolvedWebProfile(options)
+    assert.deepEqual(profile.skippedBundles, [])
+    assert(!profile.layers.some(layer => layer.packageName === oldViewer))
+    assert.equal(profile.layers.some(layer => layer.packageName === '@deepseek-ai/dsh-notion'), options === managed)
+  }
+  for (const [file, original] of manifests) assert.equal(readFileSync(file,'utf8'),original)
+  const [file, original] = manifests[0]
+  const data = JSON.parse(original)
+  data.dsh.profile.bundles.splice(-2, 1)
+  data.dsh.profile.bundles.push(oldViewer)
+  writeFileSync(file, JSON.stringify(data))
+  assert.throws(() => checkProfile(local), /不属于匹配/)
+})
+
 test('the original Web bundle registers each plugin once across editor switches and restarts', async t => {
   const options = testHome(t)
   initProfile(options)
@@ -152,7 +185,7 @@ test('the original Web bundle registers each plugin once across editor switches 
   const overlay = readFileSync(join(project,'infra/docker/managed-models.yml'),'utf8').replace('{RELAY_PORT}','3100')
   managed.localOverlay = join(dir, 'managed.yml')
   writeFileSync(managed.localOverlay, overlay)
-  for (const mode of ['native','superdoc','native']) {
+  for (const mode of ['native','preview','native']) {
     process.env.WORKTHINK_OFFICE_EDITOR = mode
     initProfile(managed)
     const profile = await resolvedWebProfile(managed)

@@ -1,9 +1,30 @@
-import { readFileSync } from 'node:fs'
-import { OfficeError, check, officeFormats, permitted } from './files.js'
+import { openAsBlob, readFileSync } from 'node:fs'
+import { OfficeError, check, maxBytes, officeFormats, permitted } from './files.js'
 import { EditorService } from './service.js'
 import { editSelectionTool } from './ai.js'
 
 const prefix = '/workthink/office'
+const assetTypes = { js: 'text/javascript', css: 'text/css', wasm: 'application/wasm',
+  json: 'application/json', zst: 'application/octet-stream', txt: 'text/plain; charset=utf-8' }
+
+// Stream the worker engines and font packs only when an editor needs them.
+async function betterAsset(request) {
+  const name = new URL(request.url).pathname.slice((prefix + '/better/').length)
+  if (!/^(?:index\.(?:js|css)|licenses\.txt|assets\/[\w-]{8}\.(?:js|json|wasm|zst))$/.test(name)) {
+    return new Response(null, { status: 404 })
+  }
+  try {
+    const file = await openAsBlob(new URL('./dist/' + name, import.meta.url))
+    return new Response(file, { headers: {
+      'Content-Type': assetTypes[name.split('.').at(-1)], 'Content-Length': String(file.size),
+      'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+    } })
+  } catch (error) {
+    if (error.code === 'ENOENT') return new Response(null, { status: 404 })
+    throw error
+  }
+}
 
 export async function parseRequest(req) {
   check(req.method === 'POST', 405)
@@ -11,17 +32,26 @@ export async function parseRequest(req) {
   permitted(host && (origin === 'http://' + host || origin === 'https://' + host) &&
     (!req.headers['sec-fetch-site'] || req.headers['sec-fetch-site'] === 'same-origin') &&
     req.headers['x-workthink-office'] === '1')
-  check(req.headers['content-type'] === 'application/json', 415)
+  const binary = req.headers['content-type'] === 'application/octet-stream'
+  check(binary || req.headers['content-type'] === 'application/json', 415)
   let size = 0
   const chunks = []
   for await (const chunk of req) {
     size += chunk.length
-    check(size <= 160 * 1024, 413, '提交内容过长。')
+    check(size <= 160 * 1024 + (binary ? maxBytes : 0), 413, '提交内容过长。')
     chunks.push(chunk)
   }
   let data
-  try { data = JSON.parse(Buffer.concat(chunks).toString()) } catch { check(false) }
+  const body = Buffer.concat(chunks)
+  const end = binary ? body.indexOf(10) : size
+  check(end > 0 && end <= 160 * 1024)
+  try { data = JSON.parse(body.toString('utf8', 0, end)) } catch { check(false) }
   check(data && typeof data === 'object' && !Array.isArray(data))
+  check(!Object.hasOwn(data, 'bytes'))
+  if (binary) {
+    check(['save', 'checkpoint'].includes(data.action) && size > end + 1 && size - end - 1 <= maxBytes)
+    data.bytes = body.subarray(end + 1)
+  }
   return data
 }
 
@@ -85,6 +115,9 @@ export function register(ctx) {
     kind: 'exact', path: prefix + suffix, handler,
   }), 'workthink: Office ' + suffix)
   route('/edit', endpoint(ctx, service))
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'prefix', path: prefix + '/better', resource: betterAsset,
+  }), 'workthink: BetterOffice assets')
   for (const name of ['view.js', 'surface.js', 'office.css']) {
     const asset = readFileSync(new URL('./web/' + name, import.meta.url))
     const type = name.endsWith('.css') ? 'text/css' : 'text/javascript'
@@ -94,6 +127,7 @@ export function register(ctx) {
   ctx.tools.register(editSelectionTool(ctx, service))
   const formats = officeFormats.join(',')
   ctx.effect(() => ctx.webServer.tapIndex(html => html.replace('</head>',
+    '<link rel="stylesheet" href=".' + prefix + '/better/index.css">' +
     '<link rel="stylesheet" data-workthink-office="' + formats + '" href=".' + prefix + '/office.css"></head>')),
   'workthink: enable the Office viewer')
 }

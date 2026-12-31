@@ -201,24 +201,10 @@ function docxViewer(input) {
     if (removed[0] !== '-' || added?.[0] !== '+') throw new Error('DOCX 补丁格式不匹配。')
     output = replaceOnce(output, removed.slice(1), added.slice(1))
   }
-  if (sha(output) !== 'bec2e750109def5c0a04d96460aca6ad62f0df652f78157f09eae7ba5f7131f5') {
+  if (sha(output) !== '4b41d03e0197fe8e1ce495d101425b832b1f20d5c1adaa7a4e78391fe40f083f') {
     throw new Error('DOCX 补丁与验收版本不一致。')
   }
   return output
-}
-
-// SuperDoc 0.1.0 pins requests to the origin root. Keep the workspace prefix
-// even for the engine, whose dynamic import resolves against the CDN script.
-function superDocPaths(js) {
-  const anchor = 'const ASSET_BASE = '
-  js = replaceOnce(js, anchor, 'const SIDEBAR_BASE = new URL("./sidebar/", document.baseURI).pathname;\n\t\t' + anchor)
-  for (const route of ['superdoc/assets', 'superdoc/engine', 'superdoc/info', 'api/fs.read']) {
-    js = replaceOnce(js, '"/sidebar/' + route + '"', 'SIDEBAR_BASE + "' + route + '"')
-  }
-  for (const route of ['file', 'superdoc/save']) {
-    js = replaceOnce(js, 'return `/sidebar/' + route + '?', 'return `${SIDEBAR_BASE}' + route + '?')
-  }
-  return js
 }
 
 // With separate runtime and user directories the native editor already
@@ -307,7 +293,6 @@ export async function prepareBrand(modules, { check = false } = {}) {
     '@deepseek-ai/dsh-client-ui-connectors/lib/client.js': js => employeeConnectors(js, replaceOnce),
     '@deepseek-ai/dsh-mcp-client/lib/index.js': js => oauthCallback(js, replaceOnce),
     'dsh-better-sidebar/lib/client.js': docxViewer,
-    'dsh-sidebar-superdoc-docx/lib/client.js': superDocPaths,
     [web + '/index.html']: html => replaceOnce(
       replaceOnce(html, '<title>DeepSeek Harness</title>', '<title>WorkThink</title>'),
       'name="apple-mobile-web-app-title" content="DSH"', 'name="apple-mobile-web-app-title" content="WorkThink"'),

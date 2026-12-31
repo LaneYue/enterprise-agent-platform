@@ -1,6 +1,9 @@
 // A deterministic scenario for the disposable test profile. No model
 // requests, command execution or model-generated paths are involved.
 import { setTimeout as delay } from 'node:timers/promises'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { unzipSync, strFromU8 } from 'fflate'
 import { LlmAdapter } from '@deepseek-ai/dsh-llm'
 
 function* reply(text) {
@@ -33,7 +36,14 @@ export function apply(ctx) {
       const result = id => messages.findLast(m => m.role === 'tool' && m.toolCallId === id)
       this.firstSession ??= sessionId
       const latest = JSON.stringify(messages.findLast(m => m.role === 'user' &&
-        /文档选区|查看报告/.test(JSON.stringify(m))) ?? '')
+        /文档选区|查看报告|检查发送时保存/.test(JSON.stringify(m))) ?? '')
+      if (latest.includes('检查发送时保存')) {
+        const cwd = ctx.agents.get(sessionId).session.header.cwd
+        const data = await readFile(join(cwd, 'workthink-check.docx'))
+        const current = strFromU8(unzipSync(data)['word/document.xml']).includes('发消息前')
+        await delay(1800, undefined, { signal })
+        return yield* reply(current ? '收到了最新文件。' : '仍是旧的文件。')
+      }
       const ref = latest.match(/reference=([a-f0-9-]{36})/)
       if (ref) {
         if (latest.includes('等待停止')) await delay(20000, undefined, { signal })
@@ -48,7 +58,11 @@ export function apply(ctx) {
           reason: final ? '补充验收步骤和差异处理要求。'
             : revenue ? '补充动词“实现”，保留原始营收数字。' : '将“继续”调整为“将持续”，突出后续计划，保留复核提醒。',
         })
-        return yield* reply(result(id).isError ? '选区未写入。' : '已改写选区并保存。')
+        if (result(id).isError) return yield* reply('选区未写入。')
+        const receipt = result(id).content.find(b => b.type === 'text').text
+        const saved = JSON.parse(receipt.slice(receipt.indexOf('{')))
+        if (saved.reference !== ref[1] || !saved.before || !saved.after) throw Error('Missing saved edit')
+        return yield* reply(revenue ? '已补充“实现”，保留了 200 万元的营收数字。' : '已保存修改。' + saved.after)
       }
       if (sessionId !== this.firstSession) {
         const other = result('wt_language')

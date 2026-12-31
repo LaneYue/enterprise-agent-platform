@@ -3,18 +3,20 @@ import { surfaceComponent } from './surface.js'
 
 const zoomLevels = [10, 25, 50, 75, 100, 125, 150, 200, 250, 300]
 
-function connect(sessionId) {
+export function connect(sessionId) {
   let id, tail = Promise.resolve(), closed = false
   async function request(action, data = {}, signal) {
+    const { bytes, ...fields } = data
+    const header = JSON.stringify({ ...fields, id, sessionId, action })
     const response = await fetch(new URL('./edit', import.meta.url), {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Workthink-Office': '1' },
-      body: JSON.stringify({ ...data, id, sessionId, action }), signal, keepalive: action === 'close',
+      method: 'POST', headers: { 'Content-Type': bytes ? 'application/octet-stream' : 'application/json', 'X-Workthink-Office': '1' },
+      body: bytes ? new Blob([header, '\n', bytes]) : header, signal, keepalive: action === 'close',
     })
     if (!response.ok) {
       const info = await response.json().catch(() => ({}))
       throw Object.assign(new Error(info.message ?? '请检查连接和登录状态。'), { status: response.status })
     }
-    if (action === 'download') return response.blob()
+    if (action === 'download' || action === 'version') return response.blob()
     if (action === 'render') return {
       blob: await response.blob(),
       frame: Number(response.headers.get('X-Office-Frame')),
@@ -50,6 +52,17 @@ const icons = {
   underline: 'M6 3v8a6 6 0 1 0 12 0V3M4 21h16',
   more: 'M5 12a1 1 0 1 0 0 .1Zm7 0a1 1 0 1 0 0 .1Zm7 0a1 1 0 1 0 0 .1Z',
   down: 'm6 9 6 6 6-6',
+  expand: 'm6 6 6 6 6-6M6 12l6 6 6-6',
+  compact: 'M3 6h18v12H3zM3 11h18',
+  full: 'M3 4h18v6H3zM3 14h18v6H3z',
+  hide: 'M3 4h18v16H3zM7 8h10M9 15l3-3 3 3',
+  menu: 'M4 6h16M4 12h16M4 18h16',
+  find: 'M4 10a6 6 0 1 0 12 0 6 6 0 1 0-12 0m11 5 5 5',
+  edit: 'M12 6l3 3m-1-5a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3L7 19l-5 1 1-5zM5 3v5M2.5 5.5h5M17 14v6m-3-3h6',
+  previous: 'm15 6-6 6 6 6',
+  next: 'm9 6 6 6-6 6',
+  minus: 'M5 12h14',
+  plus: 'M5 12h14M12 5v14',
   saved: 'm4 12 5 5L20 6',
   close: 'm6 6 12 12m0-12L6 18',
   reload: 'M20 4v6h-6m6-1a8.5 8.5 0 1 0 0 6',
@@ -64,8 +77,7 @@ const alignments = [['左对齐', 'LeftPara'], ['居中', 'CenterPara'], ['右�
 async function sendEdit(ctx, sessionId, title, review, instruction, draft) {
   const binding = ctx.sessions.binding(sessionId)
   if (!binding) throw new Error('当前会话不可用，请重新打开文档。')
-  const quote = '文档选区：“' + review.before + '”\n选区编号 reference=' + review.reference +
-    '\n只用 office_edit_selection 修改此选区，完成后保存。'
+  const quote = '文档选区：“' + review.before + '”\n选区编号 reference=' + review.reference
   const hint = instruction.trim()
   if (!draft) {
     // Send only this instruction. A half-written chat message, attachments
@@ -83,9 +95,8 @@ async function sendEdit(ctx, sessionId, title, review, instruction, draft) {
   input.focus()
 }
 
-export function createEditor(React, ctx, bindChange) {
+export function controls(React, ctx) {
   const { createElement: h, useEffect, useRef, useState } = React
-  const Surface = surfaceComponent(React)
 
   function glyph(name) {
     return h('svg', { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
@@ -143,7 +154,7 @@ export function createEditor(React, ctx, bindChange) {
     ])
   }
 
-  function Prompt({ review, send, sessionId, title, warn, dismiss, box, sequence }) {
+  function Prompt({ review, send, sessionId, title, warn, dismiss, box, sequence, autoFocus = !!review }) {
     const [prompt, change] = useState('')
     const [busy, setBusy] = useState(false)
     const [sent, setSent] = useState(false)
@@ -189,7 +200,7 @@ export function createEditor(React, ctx, bindChange) {
         if (busy || e.nativeEvent.isComposing || e.keyCode === 229) return
         if (e.key === 'Escape') void cancel()
       } },
-      h('textarea', { ref: box, autoFocus: !!review, 'aria-label': '改写要求', rows: 1, maxLength: 1000,
+      h('textarea', { ref: box, autoFocus, 'aria-label': '改写要求', rows: 1, maxLength: 1000,
         'aria-keyshortcuts': 'Control+Enter Meta+Enter',
         placeholder: '说说你想怎么修改', value: prompt, disabled: busy,
         onChange: e => change(e.target.value), onKeyDown: e => {
@@ -203,6 +214,14 @@ export function createEditor(React, ctx, bindChange) {
         disabled: busy || !prompt.trim(), onMouseDown: e => e.preventDefault(), onClick: () => submit(false) },
         glyph('saved')))
   }
+
+  return { glyph, icon, action, ToolbarMenu, RevisionMenu, Prompt }
+}
+
+export function createEditor(React, ctx) {
+  const { createElement: h, useEffect, useRef, useState } = React
+  const { glyph, icon, action, ToolbarMenu, RevisionMenu, Prompt } = controls(React, ctx)
+  const Surface = surfaceComponent(React)
 
   function SheetBar({ doc, edit, cellInput, focus, save, onDraft }) {
     const [address, setAddress] = useState(doc.address || 'A1')
@@ -264,7 +283,7 @@ export function createEditor(React, ctx, bindChange) {
         } }))
   }
 
-  return function OfficeEditor({ scope: { sessionId }, path, visible, fallback }) {
+  return function OfficeEditor({ scope: { sessionId }, path, visible }) {
     const [doc, setDoc] = useState()
     const [error, setError] = useState()
     const [saving, setSaving] = useState(false)
@@ -275,7 +294,6 @@ export function createEditor(React, ctx, bindChange) {
     const [version, restart] = useState(0)
     const [generation, remount] = useState(0)
     const [dismissed, hidePrompt] = useState()
-    const [reveal, locate] = useState(0)
     const [loading, setLoading] = useState(true)
     const [count, pending] = useState(0)
     const [cellDraft, changeCellDraft] = useState(false)
@@ -296,16 +314,6 @@ export function createEditor(React, ctx, bindChange) {
     const dirty = doc?.dirty || cellDraft
     const changed = dirty || count > 0
     const ref = doc?.change?.reference
-    const canLocate = Boolean(doc?.change?.rects.length)
-    function revealChange() {
-      if (!doc?.change || disabled) return
-      if (doc.part !== doc.change.part) edit({ op: 'part', part: doc.change.part })
-      locate(value => value + 1)
-    }
-    useEffect(() => {
-      if (ref && canLocate && !changed && !disabled) return bindChange(ref, { path, sessionId, locate: revealChange })
-    }, [ref, canLocate, sessionId, path, changed, disabled, doc?.part])
-
     useEffect(() => {
       const connection = connect(sessionId)
       client.current = connection
@@ -465,7 +473,6 @@ export function createEditor(React, ctx, bindChange) {
       error && h('div', { className: 'wo-error', role: 'alert' },
         h('span', null, error.message),
         doc && error.status === 409 && action('重新载入', () => reload(), switching),
-        !opened.current && [413, 500].includes(error.status) && fallback && action('用 SuperDoc 打开', fallback),
         (!doc || error.status === 410) ? action('重新打开', () => restart(n => n + 1))
           : icon('close', '关闭提示', () => setError(null))),
       !error && doc?.external && h('div', { className: 'wo-error', role: 'alert' },
@@ -510,7 +517,7 @@ export function createEditor(React, ctx, bindChange) {
         sheet && !locked && h(SheetBar, { doc, edit, cellInput, focus, save, onDraft: changeCellDraft }),
         panel,
         h(Surface, { key: generation, doc, client: client.current, zoom, setZoom, locked, editor, edit, save, ask, warn, cellInput,
-          prompt, reveal }),
+          prompt }),
         h('div', { className: 'wo-row wo-footer' },
           word ? h('span', null, '共 ' + doc.parts.length + ' 页') :
             h('select', { 'aria-label': sheet ? '工作表' : '幻灯片', value: doc.part, disabled,

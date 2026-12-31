@@ -9,7 +9,7 @@
     "@workthink/delivery": "0.3.0",
     "@workthink/enterprise-tools": "0.3.0",
     "@workthink/models": "0.3.0",
-    "@workthink/office-editor": "0.3.0",
+    "@workthink/office-editor": "0.4.0",
     "@workthink/skills": "0.3.0",
     "@workthink/workbench": "0.3.0"
   },

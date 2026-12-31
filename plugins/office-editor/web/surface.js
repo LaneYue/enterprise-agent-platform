@@ -43,7 +43,7 @@ export function surfaceComponent(React) {
       }, label)
     })
   }
-  return function Surface({ doc, client, zoom, setZoom, locked, editor, edit, save, ask, warn, cellInput, prompt, reveal }) {
+  return function Surface({ doc, client, zoom, setZoom, locked, editor, edit, save, ask, warn, cellInput, prompt }) {
     const scroller = useRef()
     const surface = useRef()
     const canvas = useRef()
@@ -62,10 +62,9 @@ export function surfaceComponent(React) {
     const [width, height] = space
     const sheet = doc.format === 'xlsx'
     const slides = doc.format === 'pptx'
-    // Dismissing an overlay must never consume the undo entry. Only a
-    // different saved edit or an explicit locate can show it again.
+    // Dismissing a highlight leaves the undo entry intact.
     const [hiddenMark, hideMark] = useState()
-    const markId = doc.change && doc.change.reference + '/' + reveal
+    const markId = doc.change?.reference
     const marked = markId && hiddenMark !== markId && doc.change.part === doc.part ? doc.change.rects : []
     // Zoom can move the cursor without an edit. A later click can change
     // the active address without repainting the sheet.
@@ -325,13 +324,13 @@ export function surfaceComponent(React) {
       const frame = scroller.current
       const first = bounds(marked[0])
       const last = bounds(marked.at(-1))
-      if (first.top < frame.scrollTop || last.top + last.height > frame.scrollTop + height || reveal > 0) {
+      if (first.top < frame.scrollTop || last.top + last.height > frame.scrollTop + height) {
         frame.scrollTop = Math.max(0, first.top - height / 3)
       }
       if (first.left < frame.scrollLeft || first.left + first.width > frame.scrollLeft + width) {
         frame.scrollLeft = Math.max(0, first.left - 32)
       }
-    }, [doc.change?.reference, reveal, doc.part, !!width, !!height])
+    }, [markId, doc.part, !!width, !!height])
 
     function point(e, type, count) {
       const rect = surface.current.getBoundingClientRect()

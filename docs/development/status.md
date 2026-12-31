@@ -10,6 +10,7 @@
 
 | 核对对象 | 版本或状态 | 说明 |
 |---|---|---|
+| 本机 3090 试用（2026-12-30） | [#81](https://github.com/LaneYue/enterprise-agent-platform/issues/81) 分支构建，基于 `3044314` 和本地改动 | 已原地更新 [BetterOffice 侧栏](office-editor.md)。Word 和 Excel 默认单行简约工具栏，可切换专业模式或隐藏。Word 选中文字后可直接调整格式或点「AI 编辑」原地改写。底栏支持缩放，Word 可翻页和跳转。独立恢复、跨版本升级与回退演练通过。升级后核对了登录页、调度器、中继和全部登记卷。保留原容器及加密备份。 |
 | 准备中，尚未发布 | v0.3.0 | 基于主线 `7c05a83` 整理[本次变化](../../CHANGELOG.md)。[发布流程](release.md)包含从 v0.2.0 升级和回退的隔离演练。 |
 | 当前正式发布基线 | [v0.2.0](https://github.com/LaneYue/enterprise-agent-platform/tree/v0.2.0) | 2026-12-22 发布，整合 [PR #10](https://github.com/LaneYue/enterprise-agent-platform/pull/10) 至 [PR #53](https://github.com/LaneYue/enterprise-agent-platform/pull/53)。根 `package.json`、各工作区及 Docker 镜像标签统一升至 `0.2.0` / `v0.2.0`。 |
 | 网关与个人镜像（v0.2.0） | `workthink-control:v0.2.0`、`workthink-managed:v0.2.0` | 由[部署定义](../../apps/scheduler/src/deployment.mjs)自动读取根 `package.json` 版本号生成。旧版本升级时自动保留 `retained-<sha256>` 标签用于回退。 |

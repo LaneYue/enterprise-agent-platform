@@ -382,7 +382,7 @@ export function platform(pool, {port,key,gateway = new Gateway(pool,key),lan}) {
       if (edit ? method !== 'POST' || req.headers['x-workthink-office'] !== '1' || req.url !== path
         : method !== 'GET' && method !== 'HEAD') throw new HttpError(403,'请从当前工作区打开文档。')
     }
-    if (/^\/(?:sidebar\/(?:file|superdoc\/save|archive)|api\/(?:attachment|session\/(?:send|submit|prompt)))/.test(path)
+    if (/^\/(?:sidebar\/(?:file|archive)|api\/(?:attachment|session\/(?:send|submit|prompt)))/.test(path)
         || Number(req.headers['content-length'])>65536) await transfer(pool,current,res)
     await gateway.forward(current,req,res)
   }
