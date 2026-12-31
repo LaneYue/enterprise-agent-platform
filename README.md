@@ -83,9 +83,9 @@ npm run platform -- invite demo
 <details>
 <summary>在线编辑 Word、Excel 和 PowerPoint</summary>
 
-3090 多用户版在 Linux x64 个人容器中默认用 LibreOffice Kit 编辑 DOCX、XLSX 和 PPTX。打开 Excel 后，单击单元格或在地址栏输入位置，在 fx 栏输入数值或公式，按回车写入。打开 PowerPoint 后，从底部菜单切换幻灯片，双击已有文本框修改文字。点击「保存」或按 Ctrl+S 写回文件。Word 首次加载遇到引擎错误时可选「用 SuperDoc 打开」。Linux 编辑依赖 workthink 的版本兼容补丁，升级和回退见[编辑指南](docs/development/office-editor.md)。
+本分支的 3090 员工侧栏使用 BetterOffice 编辑 Word 和 Excel。默认使用单行简约工具栏，点右端箭头可切换到专业模式或隐藏。修改会自动保存到个人工作区，也可按 Ctrl+S 手动保存。两者都能在底栏缩放或选择「适应宽度」。Word 可点箭头翻页，或输入页码后按回车跳转。打开 Excel 后，单击单元格或在地址栏输入位置，在 fx 栏输入数值或公式，按回车写入。PowerPoint 沿用 LibreOffice Kit，从底部菜单切换幻灯片，双击已有文本框修改文字，点击「保存」或按 Ctrl+S 写回文件。升级和回退见[编辑指南](docs/development/office-editor.md)。
 
-在文件树或对话交付卡中打开 `.docx`、`.xlsx`、`.pptx`。在 Word 里选中文字，在浮框写下要求，按回车或点圆形勾选键发送。Ctrl+Enter 可把选区带入对话草稿。Agent 改完自动保存，包括当前文档已有的手动编辑。对话列出原文、修改后内容和修改说明，右侧临时高亮改写范围。点击其他区域可收起高亮，点「定位修改」可再次查看。继续编辑前可点工具栏的「撤销改写」恢复并保存。建议先用副本试用。详见[原生编辑试用指南](docs/development/office-editor.md)。
+在文件树或对话交付卡中打开 `.docx`、`.xlsx`、`.pptx`。在 Word 里选中文字后，可以在浮栏调整格式。点「AI 编辑」，在原位写下要求，按回车或点圆形勾选键发送。Ctrl+Enter 可把选区带入对话草稿。Agent 改完自动保存，包括当前文档已有的手动编辑。助手在对话中直接回复，右侧自动滚动到改写位置并用淡黄色标出改动。点击文档其他位置或继续编辑即可收起高亮。继续编辑前可点底栏的「撤销改写」恢复并保存。建议先用副本试用。详见[原生编辑试用指南](docs/development/office-editor.md)。
 
 </details>
 
@@ -145,7 +145,7 @@ WORKTHINK_PORT=3088 npm start
 
 访问 [旧版 WorkThink](http://127.0.0.1:3088/)。首次使用独立目录时，按页面引导创建管理员账号。已有数据的环境如果意外出现初始化页，请停止操作并检查数据目录。首次使用真实模型前，由管理员在受信环境中配好模型服务。只测试界面、登录和 Word 编辑无需模型密钥。
 
-旧共享版默认使用 SuperDoc。在支持原生编辑的 Windows 或 macOS 主机上，先保存工作并停止已有实例，再使用 `npm run start:office` 启动。
+旧共享版默认仅预览 Office 文件。隔离验证编辑功能时，先保存工作并停止已有实例，再使用 `npm run start:office` 启动。
 
 保存工作并结束运行中的任务后，在终端按 Ctrl+C 停止服务。
 
@@ -156,7 +156,7 @@ WORKTHINK_PORT=3088 npm start
 | `WORKTHINK_HOME` | 用户主目录下的 `.workthink` | 独立的数据目录，必须为绝对路径 |
 | `WORKTHINK_PORT` | `3080` | 本机监听端口，范围 1024–65535 |
 | `WORKTHINK_MODE` | `employee` | 员工界面。`developer` 保留更多原生工具入口 |
-| `WORKTHINK_OFFICE_EDITOR` | 未设置 | `native` 试用官方引擎，等效于 `npm run start:office`。未设置时保留原编辑器 |
+| `WORKTHINK_OFFICE_EDITOR` | 未设置 | 本机设置 `native` 启用编辑，等效于 `npm run start:office`。未设置时使用只读预览 |
 | `WORKTHINK_EXISTING_WEB` | 未设置 | 值为 `1` 时检查并叠加兼容的旧 Web 配置，详见开发指南 |
 
 如果已启动，请使用现有页面。同一份运行数据只能交给一个进程使用。请勿占用管理端 3080 和员工端 3090。[临时回归](docs/development/platform.md#本机实测与临时部署)需要独立实例时，在新的 PowerShell 窗口另设数据目录和空闲端口，测试完停止。

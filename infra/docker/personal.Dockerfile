@@ -3,6 +3,13 @@ FROM python:3.12-slim@sha256:57cd7c3a7a273101a6485ba99423ee568157882804b1124b4dd
 COPY --from=node /usr/local/ /usr/local/
 WORKDIR /opt/workthink
 
+FROM base AS office
+COPY package.json package-lock.json ./
+COPY plugins/office-editor/package.json ./plugins/office-editor/
+RUN --mount=type=cache,target=/root/.npm npm ci --workspace=@workthink/office-editor --include=dev --ignore-scripts --no-audit --no-fund
+COPY plugins/office-editor/ ./plugins/office-editor/
+RUN npm run build:office
+
 FROM base AS build
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
@@ -19,6 +26,7 @@ COPY plugins/delivery/package.json ./plugins/delivery/
 RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --no-audit --no-fund
 COPY dsh/ ./dsh/
 COPY plugins/ ./plugins/
+COPY --from=office /opt/workthink/plugins/office-editor/dist/ ./plugins/office-editor/dist/
 RUN WORKTHINK_HOME=/tmp/workthink-build node dsh/scripts/setup.mjs
 
 FROM base AS personal

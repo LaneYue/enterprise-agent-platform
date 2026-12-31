@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { basename } from 'node:path'
 import { realpathSync } from 'node:fs'
 import { NativeView } from './engine.js'
+import { BrowserView } from './browser-view.js'
 import { OfficeFile, check, permitted, workspace } from './files.js'
 import { validReplacement } from './ai.js'
 
@@ -24,6 +25,10 @@ function status(record) {
 
 async function current(record, reference) {
   const { view, review } = record
+  if (record.browser) {
+    check(review && reference === review.reference && review.sequence === record.epoch, 409, stale)
+    return review
+  }
   check(review && reference === review.reference && review.sequence === view.sequence &&
     review.revision === view.doc.revision && review.before === await view.selected(), 409, stale)
   return review
@@ -52,7 +57,7 @@ export class EditorService {
     }
   }
 
-  async open(user, sessionId, path, authorize, signal) {
+  async open(user, sessionId, path, authorize, signal, browser) {
     const root = workspace(this.ctx, user, sessionId)
     const file = new OfficeFile(this.home, user.username, root, path)
     check(!this.stopped.signal.aborted, 503, expired)
@@ -62,7 +67,7 @@ export class EditorService {
     const id = randomUUID()
     const record = {
       id, username: user.username, isAdmin: user.isAdmin === true, sessionId, root, file, touched: Date.now(), pending: 0,
-      tail: Promise.resolve(), closing: false,
+      tail: Promise.resolve(), closing: false, epoch: 0, browser: browser && file.format !== 'pptx',
     }
     this.records.set(id, record)
     const opening = async () => {
@@ -72,14 +77,25 @@ export class EditorService {
         file.digest = digest
         file.signature = version
         signal.throwIfAborted()
-        record.view = await this.create(this.ctx.officeKit, file, bytes, this.stopped.signal)
         const latest = (await file.history())[0]
         if (latest?.kind === 'recovery') record.recovery = latest.id
+        if (record.browser) {
+          record.view = new BrowserView(file, bytes)
+          // Tabs share the latest committed bytes, never each other's drafts.
+          const peer = [...this.records.values()].find(other => other !== record && other.baseline &&
+            other.username === record.username && other.file.key === file.key)
+          record.baseline = peer?.baseline ?? { bytes }
+          const previous = peer?.baseline ?? await file.baseline()
+          if (previous && !previous.bytes.equals(bytes) && !record.view.revisions?.readOnly) {
+            record.change = await BrowserView.externalChange(file, previous.bytes)
+          }
+          record.baseline.bytes = bytes
+        } else record.view = await this.create(this.ctx.officeKit, file, bytes, this.stopped.signal)
         signal.throwIfAborted()
         permitted(authorize() === root)
         return status(record)
       } catch (error) {
-        try { await record.view?.close() } finally { this.records.delete(id) }
+        try { await record.view?.close?.() } finally { this.records.delete(id) }
         throw error
       }
     }
@@ -105,7 +121,7 @@ export class EditorService {
       permitted(caller && caller.username === user.username)
       return workspace(this.ctx, caller, sessionId)
     }
-    if (action === 'open') return this.open(user, sessionId, data.path, authorize, signal)
+    if (action === 'open') return this.open(user, sessionId, data.path, authorize, signal, data.engine === 'better')
     const record = this.records.get(id)
     check(record, 410, expired)
     permitted(record.username === user.username && record.sessionId === sessionId)
@@ -174,6 +190,19 @@ export class EditorService {
         check(typeof reason === 'string' && reason.trim() && reason.length <= 1200, 422, '需要简要说明修改内容。')
         check(text !== before, 422, '改写结果与原文相同，未修改文件。')
         const original = await file.verify()
+        if (record.browser) {
+          const { next, target } = await view.rewrite(file, record.review, text)
+          authorize()
+          const previous = await file.save(next.bytes, authorize, grant.checkPlatform)
+          check(previous, 409, '文件内容未改变。')
+          record.change = { reference, target, version: previous }
+          record.view = next
+          record.baseline.bytes = next.bytes
+          record.epoch++
+          delete record.recovery
+          delete record.message
+          return { reference, title: basename(file.path), before, after: text, reason: reason.trim() }
+        }
         const dirty = view.dirty
         const bytes = dirty ? (await view.snapshot()).bytes : original.bytes
         const draft = dirty ? await file.remember(bytes, 'draft') : undefined
@@ -219,21 +248,23 @@ export class EditorService {
       await this.exclusive(file, async () => {
         await file.verify()
         const bytes = await file.version(change.version)
-        const next = await this.create(this.ctx.officeKit, file, bytes, this.stopped.signal, view.revisions)
+        const next = record.browser ? new BrowserView(file, bytes) :
+          await this.create(this.ctx.officeKit, file, bytes, this.stopped.signal, view.revisions)
         try {
-          if (file.format !== 'docx' && change.part) await next.edit({ op: 'part', part: change.part })
+          if (!record.browser && file.format !== 'docx' && change.part) await next.edit({ op: 'part', part: change.part })
           await file.save(bytes, authorize, checkPlatform)
         } catch (error) {
-          await next.close()
+          await next.close?.()
           throw error
         }
         record.view = next
+        if (record.browser) record.baseline.bytes = next.bytes
         record.epoch = (record.epoch ?? 0) + 1
         invalidate(record)
         delete record.change
         record.external = false
-        record.message = '已撤销改写并保存。'
-        await view.close()
+        record.message = change.external ? '已撤销外部修改并保存。' : '已撤销改写并保存。'
+        await view.close?.()
       })
     } finally {
       this.replacing--
@@ -242,10 +273,41 @@ export class EditorService {
 
   async operate(record, data, authorize, checkPlatform) {
     const { view, file } = record
+    if (record.browser && ['download','version','history','capture'].includes(data.action) && checkPlatform) {
+      permitted(await checkPlatform())
+      authorize()
+    }
     const readOnly = view.revisions?.readOnly
     if (readOnly) {
       check(['status', 'render', 'download', 'history', 'reload', 'acknowledge'].includes(data.action), 403, readOnly)
       if (data.action === 'download') return { bytes: (await file.verify()).bytes, format: file.format }
+    }
+    if (record.browser) {
+      if (data.action === 'download') return { bytes: view.bytes, format: file.format }
+      if (data.action === 'version') return { bytes: await file.version(data.version), format: file.format }
+      if (data.action === 'status') {
+        if (record.grant && Date.now() >= record.grant.expires) {
+          record.message = '本次选区已过期，请重新选择。'
+          invalidate(record)
+        }
+        record.external = await file.changed(1200)
+        if (record.external) invalidate(record)
+        return status(record)
+      }
+      if (data.action === 'capture') {
+        check(data.epoch === record.epoch, 409, stale)
+        const selection = await view.capture(data)
+        invalidate(record)
+        record.review = { reference: randomUUID(), ...selection, sequence: record.epoch }
+        return status(record)
+      }
+      if (['save', 'checkpoint', 'reload'].includes(data.action)) {
+        if (checkPlatform) permitted(await checkPlatform())
+        await this.exclusive(file, () => view.update(record, data, authorize, checkPlatform))
+        if (data.action !== 'checkpoint') invalidate(record)
+        return status(record)
+      }
+      check(['share', 'discard', 'undo-rewrite', 'history', 'acknowledge'].includes(data.action))
     }
     switch (data.action) {
       case 'status':
@@ -393,9 +455,14 @@ export class EditorService {
     record.closing = record.tail.then(async () => {
       const { view } = record
       try {
-        if (view?.dirty && !view.failed) await this.backup(record)
+        if (record.baseline) {
+          await this.exclusive(record.file, async () => {
+            const active = [...this.records.values()].some(other => !other.closing && other.baseline === record.baseline)
+            if (!active) await record.file.baseline(record.baseline.bytes)
+          })
+        } else if (view?.dirty && !view.failed) await this.backup(record)
       } finally {
-        try { await view?.close() } finally { this.records.delete(id) }
+        try { await view?.close?.() } finally { this.records.delete(id) }
       }
     })
     return record.closing

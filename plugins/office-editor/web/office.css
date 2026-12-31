@@ -18,26 +18,151 @@
   background: var(--layer);
   font: 400 14px/1.5 "Segoe UI", system-ui, sans-serif;
 }
+.wo-host, .wo-better { height: 100%; width: 100%; flex: 1 1 auto; min-width: 0; min-height: 0 }
+.wo-better [data-testid="xlsx-toolbar"], .wo-formula { background: var(--layer) }
+.wo-formula { display: flex; padding: 4px 8px }
+/* BetterOffice paints white sheet tabs in both themes. */
+.wo-better [data-testid="xlsx-sheet-tabs"] :is(button,input) { color: #202124; color-scheme: light }
+.wo-better {
+  --bo-toolbar-rail: var(--layer);
+  --bo-toolbar-ink: var(--ink);
+  --bo-toolbar-ink-muted: var(--sub);
+  --bo-toolbar-hover: var(--hover);
+  --bo-toolbar-line: var(--line);
+  --bo-toolbar-surface: var(--layer);
+}
+.wo-toolbar { --tool-border: color-mix(in srgb, var(--ink) 12%, transparent); position: relative; color: var(--ink); background: var(--layer) }
+.wo-toolbar:has(.wo-trigger[aria-expanded=true]) { z-index: 115 }
+.wo-toolbar[hidden], .wo-toolbar button[hidden] { display: none }
+.wo-word-menus, .wo-rail, .wo-selection, .wo-fit, .wo-unit, .wo-popup, .wo-overflow .wo-popup-panel {
+  display: flex; align-items: center; min-width: 0;
+}
+.wo-word-menus { padding: 3px 8px 0 }
+.wo-rail { position: relative; margin: 3px 8px; gap: 3px; min-height: 34px }
+.wo-rail > [role=toolbar] { flex: 1 1 auto; margin: 0 }
+.wo-toolbar[data-layout=compact] .wo-rail {
+  padding: 4px 6px; border: 1px solid var(--tool-border); border-radius: 8px;
+  box-shadow: 0 1px 3px #0000000a;
+}
+.wo-fit { flex: 1; min-width: 32px }
+.wo-unit { flex: none; padding: 0 1px }
+.wo-unit:empty { display: none }
+.wo-fit .wo-style button { width: 66px !important }
+.wo-fit :is([data-testid=font-size-decrease],[data-testid=font-size-increase]) { width: 22px }
+.wo-fit .wo-overflow { margin-left: auto }
+.wo-toolbar .wo-popup { flex: none }
+.wo-toolbar .wo-trigger:focus-visible, .wo-toolbar .wo-switcher button:focus-visible, .wo-ai:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+.wo-menus { border-right: 1px solid var(--tool-border); padding-right: 4px; margin-right: 1px }
+.wo-toolbar .wo-trigger, .wo-toolbar .wo-switcher .wo-popup-panel button, .wo-selection button.wo-ai {
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; background: transparent; color: var(--ink); padding: 0 6px; line-height: 1.3;
+  font-family: inherit; font-size: 13px; gap: 4px; height: 28px; min-height: 28px;
+  cursor: pointer; white-space: nowrap; border-radius: 5px;
+}
+.wo-toolbar .wo-trigger:hover, .wo-toolbar .wo-trigger[aria-expanded=true], .wo-switcher .wo-popup-panel button:hover,
+.wo-selection button.wo-ai:hover { background: var(--hover) }
+.wo-popup-panel {
+  position: absolute; right: 0; top: calc(100% + 3px); z-index: 12; padding: 5px; background: var(--layer);
+  border: 1px solid var(--tool-border); border-radius: 8px; box-shadow: 0 3px 12px #0002;
+}
+.wo-popup-panel[aria-hidden=true] { visibility: hidden; pointer-events: none }
+.wo-menus .wo-popup-panel { left: 0; right: auto }
+.wo-menus [role=menubar] { flex-direction: column; align-items: stretch; min-width: 122px }
+.wo-menus [role=menubar] > div > button { width: 100%; text-align: left; justify-content: space-between }
+.wo-menus [role=menubar] > div > button::after {
+  content: ""; width: 5px; height: 5px; transform: rotate(45deg); margin-right: 5px;
+  border-top: 1px solid var(--sub); border-right: 1px solid var(--sub);
+}
+@container (min-width: 360px) {
+  .wo-menus [role=menubar] > div > [role=menu] {
+    position: absolute !important; left: calc(100% + 5px) !important; top: -5px !important;
+  }
+}
+.wo-menus .wo-trigger svg:last-child { width: 12px }
+.wo-overflow .wo-popup-panel { flex-wrap: wrap; width: max-content; max-width: 100%; row-gap: 4px }
+.wo-rail .wo-switcher { margin-left: auto }
+.wo-switcher { position: relative }
+.wo-switcher .wo-popup-panel { min-width: 192px; display: grid; gap: 2px }
+.wo-toolbar .wo-switcher .wo-popup-panel button { gap: 8px; justify-content: flex-start; padding-inline: 8px; height: 32px }
+.wo-switcher button[aria-pressed=false] svg:first-child { visibility: hidden }
+.wo-switcher button[aria-pressed=true] svg:first-child { color: var(--accent) }
+.wo-switcher kbd { font: inherit; font-size: 11px; color: var(--sub); margin-left: auto }
+.wo-switcher .wo-popup-panel button:last-child { border-top: 1px solid var(--tool-border); border-radius: 0 0 5px 5px; margin-top: 3px }
+.wo-editor .wo-expand[aria-label] {
+  position: absolute; right: 24px; top: 0; z-index: 101; min-width: 28px; min-height: 24px;
+  background: var(--layer); padding: 3px; border-color: var(--line); border-radius: 0 0 6px 6px;
+}
+.wo-stage > .wo-floating:has(.wo-selection) { border-radius: 7px; border-color: var(--line); box-shadow: 0 2px 10px #0002 }
+.wo-floating [data-testid=editor-toolbar] { border-radius: inherit; background: var(--layer); box-shadow: none }
+.wo-selection { padding: 5px 6px; color: var(--ink); height: 38px; overflow-x: auto; scrollbar-width: none }
+.wo-selection button.wo-ai { gap: 5px; padding-inline: 6px }
+.wo-selection .oox-toolbar-toggle { color: var(--ink) }
+/* BetterOffice aligns the palette to the left edge of the button, even at the right edge of the paper. */
+.wo-selection .docx-color-picker-dropdown {
+  transform: translateX(calc(40px - 100%)); max-height: calc(50vh - 54px); overflow-y: auto;
+}
+.wo-floating[data-above=true] .docx-color-picker-dropdown { translate: 0 calc(-100% - 36px) }
+.wo-selection .wo-rule { width: 1px; height: 16px; margin: 0 6px; background: var(--line) }
+.wo-count { white-space: nowrap; margin-left: 6px }
+@container (max-width: 480px) {
+  .wo-rail { margin-inline: 4px; gap: 1px }
+  .wo-menus .wo-trigger span, .wo-menus .wo-trigger svg:last-child { display: none }
+  .wo-selection { padding-inline: 2px }
+  .wo-selection .wo-rule { margin: 0 2px }
+  .wo-selection .oox-toolbar-toggle { width: 24px }
+  .wo-toolbar .docx-color-picker-dropdown { left: auto !important; right: 10px }
+  .wo-count { display: none }
+}
+.wo-browser .wo-stage { background: #fff }
+.wo-browser .wo-footer { flex-wrap: wrap; gap: 2px 5px }
+.wo-navigation, .wo-pages, .wo-zoom { gap: 0; font-variant-numeric: tabular-nums }
+.wo-navigation { gap: 8px; color: var(--ink) }
+.wo-pages { gap: 4px }
+.wo-pages > span { color: var(--sub) }
+.wo-pages + .wo-zoom { border-left: 1px solid var(--line); padding-left: 8px }
+.wo-browser .wo-pages input { text-align: center; padding: 3px 0; min-width: 26px; border-color: var(--line) }
+.wo-browser .wo-zoom select { width: 68px; max-width: none; padding-inline: 3px 0; font-size: 12px }
+.wo-navigation button[aria-label]:enabled { color: var(--ink) }
+.wo-navigation button:disabled { opacity: .35 }
+@container (max-width: 450px) {
+  .wo-browser .wo-footer { gap: 2px; padding-inline: 4px }
+  .wo-navigation, .wo-pages { gap: 2px }
+  .wo-navigation:has(+ .wo-revert) { flex-basis: 100%; justify-content: space-between }
+  .wo-pages + .wo-zoom { padding-left: 2px }
+  .wo-browser .wo-footer button[aria-label] { min-width: 24px; padding-inline: 4px }
+  .wo-browser .wo-zoom select { width: 60px }
+}
+@container (max-width: 340px) {
+  .wo-selection { padding-inline: 1px }
+  .wo-selection button.wo-ai { padding-inline: 2px }
+  .wo-selection .wo-ai svg { display: none }
+  .wo-selection .wo-rule { margin-inline: 1px }
+  .wo-browser :is(.wo-footer, .wo-navigation, .wo-pages, .wo-zoom) { gap: 1px }
+  .wo-browser .wo-zoom select { width: 56px }
+}
+.wo-browser .wo-stage > .wo-floating { z-index: 101 }
+.wo-browser .wo-footer .wo-options { top: auto; bottom: calc(100% + 4px); z-index: 102 }
+.wo-browser .wo-mark { background: #ffd75a55 }
 .wo-editor *, .wo-editor *::before, .wo-editor *::after { box-sizing: border-box }
 .wo-row, .wo-error {
   display: flex; gap: 4px; align-items: center; min-width: 0; flex-shrink: 0;
 }
-.wo-editor strong { font-weight: 600 }
-.wo-editor button, .wo-editor select, .wo-editor textarea, .wo-editor input {
+.wo-editor strong:where(:not(.wo-better *, .wo-selection *)) { font-weight: 600 }
+.wo-editor :is(button,select,textarea,input):where(:not(.wo-better *, .wo-selection *)) {
   font: inherit; color: inherit; min-width: 0; background: transparent;
   border: 1px solid transparent; border-radius: 6px;
 }
-.wo-editor button, .wo-editor select {
+.wo-editor :is(button,select):where(:not(.wo-better *, .wo-selection *)) {
   display: inline-flex; align-items: center; justify-content: center;
   min-height: 30px; padding: 4px 8px; cursor: pointer; flex: none;
   font-size: 13px; white-space: nowrap; line-height: 1.4;
 }
-.wo-editor select { max-width: 48%; padding-inline: 4px }
-.wo-editor option { color: CanvasText; background: Canvas }
-.wo-editor button[aria-label] { padding: 6px; min-width: 30px }
-.wo-editor button:disabled { opacity: .45; cursor: default }
-.wo-editor :is(button,select):hover:enabled { background: var(--hover) }
-.wo-editor :is(button,select,textarea,input):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+.wo-editor select:where(:not(.wo-better *, .wo-selection *)) { max-width: 48%; padding-inline: 4px }
+.wo-editor option:where(:not(.wo-better *, .wo-selection *)) { color: CanvasText; background: Canvas }
+.wo-editor button[aria-label]:where(:not(.wo-better *, .wo-selection *)) { padding: 6px; min-width: 30px }
+.wo-editor button:disabled:where(:not(.wo-better *, .wo-selection *)) { opacity: .45; cursor: default }
+.wo-editor :is(button,select):hover:enabled:where(:not(.wo-better *, .wo-selection *)) { background: var(--hover) }
+.wo-editor :is(button,select,textarea,input):focus-visible:where(:not(.wo-better *, .wo-selection *)) { outline: 2px solid var(--accent); outline-offset: -2px }
 .wo-editor button.wo-primary {
   background: var(--accent); color: var(--layer); font-weight: 600; padding-inline: 14px;
 }
@@ -150,28 +275,6 @@ button.wo-quote {
   cursor: pointer; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .wo-quote svg { flex: none }
-.wo-comparison {
-  color: var(--dsw-alias-label-primary); font-size: 15px; line-height: 1.75;
-  padding-block: 6px; min-width: 0; overflow-wrap: anywhere;
-}
-.wo-comparison strong { font-weight: 600 }
-.wo-comparison-title { display: flex; align-items: center; gap: 12px; margin-bottom: 6px }
-.wo-comparison-title strong { flex: none; font-size: 17px }
-.wo-comparison-title span {
-  color: var(--dsw-alias-label-secondary); font-size: 13px; min-width: 0;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.wo-comparison-title button {
-  flex: none; margin-left: auto; font: inherit; font-size: 13px; cursor: pointer;
-  color: var(--dsw-alias-state-business-primary, #365ec1);
-  padding: 3px 8px; border: 0; border-radius: 6px; background: transparent;
-}
-.wo-comparison-title button:hover { background: var(--dsw-alias-interactive-bg-hover) }
-.wo-comparison blockquote {
-  margin: 6px 0 12px; border-left: 3px solid var(--dsw-alias-border-l2);
-  white-space: pre-wrap; padding: 0 12px;
-}
-.wo-comparison .wo-explanation p { margin: 4px 0 0; white-space: pre-wrap }
 .wo-editor .wo-loading { margin: auto; color: var(--sub); padding: 12px; overflow-wrap: anywhere }
 .wo-stage .wo-loading { position: absolute; top: 25%; left: 50%; transform: translateX(-50%); background: var(--layer) }
 @container (max-width: 440px) {
@@ -186,6 +289,6 @@ button.wo-quote {
   .wo-hint { font-size: 0 }
 }
 @media (pointer: coarse) {
-  .wo-editor button, .wo-editor select { min-height: 38px }
-  .wo-editor button[aria-label] { min-width: 38px }
+  .wo-editor :is(button,select):where(:not(.wo-better *, .wo-selection *)) { min-height: 38px }
+  .wo-editor button[aria-label]:where(:not(.wo-better *, .wo-selection *)) { min-width: 38px }
 }

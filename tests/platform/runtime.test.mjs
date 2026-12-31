@@ -57,12 +57,12 @@ test('Linux relay bridge configuration survives host restarts and rejects drift'
   } finally {rmSync(created.state,{recursive:true,force:true})}
 })
 
-test('managed editing defaults to native Office and can be disabled with superdoc',t=>{
+test('managed editing defaults to native Office and can fall back to read-only preview',t=>{
   t.mock.property(process,'env',{...process.env})
   delete process.env.WORKTHINK_OFFICE_EDITOR
   assert(createArgs(spec,image).includes('WORKTHINK_OFFICE_EDITOR=native'))
-  process.env.WORKTHINK_OFFICE_EDITOR='superdoc'
-  assert(createArgs(spec,image).includes('WORKTHINK_OFFICE_EDITOR=superdoc'))
+  process.env.WORKTHINK_OFFICE_EDITOR='preview'
+  assert(createArgs(spec,image).includes('WORKTHINK_OFFICE_EDITOR=preview'))
 })
 
 test('the employee launch template never publishes a port or mounts a host path',()=>{
@@ -151,7 +151,7 @@ test('an existing Docker object must have the expected ownership, mount and netw
 
 test('gateway admits native RPC and sidebar paths without exposing internal account management',()=>{
   const allowed = (path,ws)=>allowedPath(parseURL(path),ws)
-  for (const path of ['/','/assets/main.js','/api/session/list','/api/auth/me','/sidebar/superdoc/info',
+  for (const path of ['/','/assets/main.js','/api/session/list','/api/auth/me','/sidebar/file',
     '/plugins/plugin.js','/manifest.webmanifest','/open-in-app/apps']) assert(allowed(path))
   for (const path of ['/login','/setup','/api/auth/setup','/api/auth/login','/api/auth/admin/users',
     '/api/auth%2fadmin/users','/api/pair','/api/token','/open-in-app/open','/platform/session','/sidebar//x']) {
@@ -163,9 +163,10 @@ test('gateway admits native RPC and sidebar paths without exposing internal acco
   assert(!allowed('/api/auth/me',true))
 })
 
-test('LAN workspaces expose only the native editor and its three assets',()=>{
+test('LAN workspaces expose the editor and its bundled assets under the workspace prefix',()=>{
   const host='192.168.10.20:3090'
-  for (const asset of ['edit','view.js','surface.js','office.css']) {
+  for (const asset of ['edit','view.js','surface.js','office.css','better/index.js','better/index.css','better/licenses.txt',
+    'better/assets/Ba_43-YT.wasm','better/assets/1WQMQju2.js','better/assets/SHTuApV8.zst','better/assets/LQAMj23h.json']) {
     const route='/workthink/office/'+asset
     const req={headers:{host},url:'/w-'+row.id+route}
     assert.deepEqual(lanRoute(req,host),{workspace:row.id})
@@ -174,6 +175,8 @@ test('LAN workspaces expose only the native editor and its three assets',()=>{
     assert(!allowedPath(parseURL(req.url),true))
   }
   for (const path of ['/workthink-office/edit','/workthink/office/engine.js','/workthink/office/edit/',
+    '/workthink/office/better/build.mjs','/workthink/office/better/assets/private.js',
+    '/workthink/office/better/assets/abcd1234.js.map','/workthink/office/better/assets%2Fabcd1234.js',
     '/workthink/office/edit%2Fother','/workthink%2foffice/edit']) assert(!allowedPath(parseURL(path)))
 })
 

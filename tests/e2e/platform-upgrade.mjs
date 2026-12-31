@@ -210,7 +210,7 @@ await withLab(async lab=>{
       // Two consecutive upgrades with no intervening wake. Even a same-tag run
       // must restore the exact middle container, not the most recent settings.
       const mode=process.env.WORKTHINK_OFFICE_EDITOR
-      process.env.WORKTHINK_OFFICE_EDITOR=mode==='superdoc'?'native':'superdoc'
+      process.env.WORKTHINK_OFFICE_EDITOR=mode==='preview'?'native':'preview'
       let second
       try {second=await upgrade(cfg,old)}
       finally {

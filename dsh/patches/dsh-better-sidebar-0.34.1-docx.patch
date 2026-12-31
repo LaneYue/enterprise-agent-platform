@@ -13,7 +13,7 @@ diff --git a/lib/client.js b/lib/client.js
  							canOpen: (address) => {
  								const file = parseFileAddress(address);
 -								return file !== void 0 && !hostOwnedPath(file.path);
-+								return file !== void 0 && (!hostOwnedPath(file.path) || (/\.(docx|xlsx|pptx)$/i.test(file.path) && ["superdoc:docx", "workthink:office"].includes(service.matchFileViewer(file.path)?.id)));
++								return file !== void 0 && (!hostOwnedPath(file.path) || (/\.(docx|xlsx|pptx)$/i.test(file.path) && service.matchFileViewer(file.path)?.id === "workthink:office"));
  							}
  						} : {},
  						priority: "extension",

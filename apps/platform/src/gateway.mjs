@@ -46,6 +46,7 @@ export function allowedPath(url, upgrade = false) {
   return path === '/' || path === '/open-in-app/apps' ||
     /^\/(?:api|sidebar|assets|plugins|client|office)\//.test(path) ||
     /^\/workthink\/office\/(?:edit|view\.js|surface\.js|office\.css)$/.test(url.pathname) ||
+    /^\/workthink\/office\/better\/(?:index\.(?:js|css)|licenses\.txt|assets\/[\w-]{8}\.(?:js|json|wasm|zst))$/.test(url.pathname) ||
     /^\/(?:manifest\.webmanifest|favicon(?:-dark)?\.svg|favicon\.ico|apple-touch-icon\.png|icon-[\w-]+\.png)$/.test(path)
 }
 

@@ -95,7 +95,8 @@ test('workbench slots stay available without the Office client and only native m
   office = { dataset: { workthinkOffice: 'docx,xlsx,pptx' } }
   editor.apply(ctx)
   assert.deepEqual(services, ['uiConversation', 'betterSidebar'])
-  assert.equal(slots.filter(name => name === 'conversation.chat.turnTail').length, 1)
+  assert.ok(!slots.includes('conversation.chat.turnTail'))
+  assert.equal(slots.filter(name => name === 'conversation.user.text.node').length, 1)
 })
 
 test('native registration stays off on unsupported hosts and is opt-in', async t => {
@@ -104,7 +105,7 @@ test('native registration stays off on unsupported hosts and is opt-in', async t
     if (mode === undefined) delete process.env.WORKTHINK_OFFICE_EDITOR
     else process.env.WORKTHINK_OFFICE_EDITOR = mode
   })
-  process.env.WORKTHINK_OFFICE_EDITOR = 'superdoc'
+  process.env.WORKTHINK_OFFICE_EDITOR = 'preview'
   apply({ inject: () => assert.fail('should not request an engine') })
   process.env.WORKTHINK_OFFICE_EDITOR = 'native'
   let checked, warning
@@ -450,7 +451,9 @@ test('only a reference in the current user turn can authorize a saved selection 
   events[0].data.source.kind = 'user'
   const change = await call()
   assert.equal(change.after, '资料')
-  assert.deepEqual(tool.output.presentationMeta(args, change), { workthinkOfficeChange: change })
+  assert.equal(tool.output.presentationMeta, undefined)
+  assert.deepEqual(tool.output.render(args, change), [{ type: 'text', text: '已修改并保存。\n' + JSON.stringify(change) }])
+  assert.doesNotMatch(tool.description, /UI renders|Reply briefly/)
   start = null
   await assert.rejects(call(), code(409))
 })

@@ -21,6 +21,7 @@ credentials/
 *.db-*
 *.sqlite*
 node_modules/
+/plugins/office-editor/dist/
 .pnpm-store/
 .cache/
 __pycache__/

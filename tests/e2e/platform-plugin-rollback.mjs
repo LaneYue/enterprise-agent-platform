@@ -22,13 +22,13 @@ const trial='workthink-managed:qa-plugins-'+randomUUID()
 const temporary=new Map()
 
 // A reproducible next release, even on the first split commit.
-// Only alter observable labels. Both versions still use real editing and present.
+// Only alter observable assets. Both versions still use real editing and present.
 async function candidates() {
   assert(!await inspect('image',trial))
   await docker(['build','--pull=false','--network=none','--tag',trial,'-'],{timeout:180000,input:`
 FROM ${managedImage}
 USER root
-RUN sed -i 's/直接编辑/直接编辑新版/g' plugins/office-editor/web/view.js && \\
+RUN echo '.wo-editor{--rollback-version:2}' >> plugins/office-editor/web/office.css && \\
     sed -i 's/应用同步暂不可用/新版应用同步暂不可用/g' plugins/apps/index.js && \\
     sed -i 's/workthink 文件交付规则/workthink 新版交付验收/g' plugins/delivery/delivery.js
 USER workthink
@@ -109,13 +109,16 @@ async function exercise(lab,{both,office,delivery}) {
       }
       if(native) {
         await cards.last().getByRole('button',{name:/^在侧边栏预览 /}).click()
-        const editor=page.locator('.wo-editor:visible')
-        await editor.getByRole('button',{name:image===both||image===delivery?'直接编辑新版':'直接编辑',exact:true}).waitFor()
+        const editor=page.locator('.wo-editor[data-format=docx]:visible')
+        await editor.locator('.wo-better[data-ready=true]').waitFor({timeout:30000})
+        const version=await editor.evaluate(el=>getComputedStyle(el).getPropertyValue('--rollback-version').trim())
+        assert.equal(version,image===both||image===delivery?'2':'')
         const input=editor.getByRole('textbox',{name:'文档输入'})
         await input.press('Control+End')
         await input.press('Enter')
         await page.keyboard.insertText('EDIT-'+n)
-        await editor.getByRole('button',{name:'保存',exact:true}).click()
+        await page.keyboard.press('Control+s')
+        await until(async()=>xml(await read(w.container_id)).includes('EDIT-'+n),'Document save failed')
         await editor.getByText('已保存',{exact:true}).waitFor()
         current=await read(w.container_id)
         assert(xml(current).includes('EDIT-'+n))
@@ -142,7 +145,7 @@ async function exercise(lab,{both,office,delivery}) {
     await check(both)
     await swap(delivery)
     await check(delivery)
-    process.env.WORKTHINK_OFFICE_EDITOR='superdoc'
+    process.env.WORKTHINK_OFFICE_EDITOR='preview'
     const fallback=await swap(delivery)
     await check(delivery,false)
     process.env.WORKTHINK_OFFICE_EDITOR='native'

@@ -9,8 +9,7 @@ import { dirname, join, basename } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright-core'
-import { unzipSync, strFromU8 } from 'fflate'
-import { fixture, docText } from './fixtures.mjs'
+import { fixture } from './fixtures.mjs'
 import { project, modules, initProfile, verify, childEnv } from '../../dsh/scripts/runtime.mjs'
 
 const native = process.argv.includes('--office')
@@ -271,7 +270,8 @@ async function exercise() {
   const userDir = join(home, 'workspaces', employee.username)
   mkdirSync(userDir, { recursive: true })
   const path = join(userDir, docName)
-  writeFileSync(path, fixture())
+  const source = fixture()
+  writeFileSync(path, source)
   await page.getByRole('button',{ name:'打开右侧边栏' }).click()
   await page.getByRole('button', { name: /^浏览器/ }).first().waitFor()
   await snap('guide')
@@ -286,41 +286,29 @@ async function exercise() {
   }
   await snap('sidebar')
   await item.click()
-  const editor = page.getByRole('textbox', {name:/SuperDoc body/})
-  await editor.waitFor({timeout:20000})
-  await snap('word')
-  await page.getByText(docText,{exact:true}).first().click()
-  await page.keyboard.press('End')
-  await page.keyboard.type(' WT-CHECK', { delay: 50 })
-  const save = page.getByRole('button', { name:'保存', exact:true })
+  async function checkPreview() {
+    const office = page.locator('[data-document-preview="@deepseek-ai/dsh-client-ui-sidebar-documentpreview/office"]:visible')
+    await office.locator('[data-pdf-page="1"] canvas[role="img"]').waitFor({timeout:75000})
+    assert.equal(await page.locator('.wo-editor').count(), 0)
+    assert.equal(await office.locator('[data-textpreview-failed], [role="alert"]').count(), 0)
+  }
+  await checkPreview()
+  await snap('word-preview')
   const webTab = page.getByRole('tab').filter({ hasText: /127\.0\.0\.1/ }).first()
   const wordTab = page.getByRole('tab').filter({ hasText: docName }).first()
-  await save.click({ trial: true })
   await webTab.click()
   await checkBrowser('/report', '月度报告')
   await page.getByRole('button', { name: '后退', exact: true }).click()
   await checkBrowser('/terms', '指标说明')
   await wordTab.click()
-  await editor.waitFor()
-  await save.click({ trial: true })
+  await checkPreview()
   await webTab.click()
   await checkBrowser('/terms', '指标说明')
   await page.getByRole('button', { name: '前进', exact: true }).click()
   await checkBrowser('/report', '月度报告')
   await wordTab.click()
-  await editor.waitFor()
-  await save.click()
-  for(let i=0;i<40;i++) {
-    await delay(250)
-    const xml=strFromU8(unzipSync(readFileSync(path))['word/document.xml'])
-    if(xml.includes('WT-CHECK')) {console.log('DOCX round trip passed');break}
-    if(i===39) throw new Error('The edit did not reach the test document')
-  }
-  await webTab.click()
-  await page.frameLocator('iframe[src$="/report"]').getByRole('heading', { name:'月度报告' }).waitFor()
-  await wordTab.click()
-  await editor.waitFor()
-  console.log('Word edits and sidebar browser history survive tab switches')
+  await checkPreview()
+  console.log('Word preview and sidebar browser history survive tab switches')
   await page.getByRole('button', { name:'收起右侧边栏',exact:true }).click()
   const sheet = '示例指标.csv'
   await draft.drop({ files: {
@@ -352,11 +340,10 @@ async function exercise() {
   const delivery = () => page.locator('[data-presented-file]').filter({ hasText: docName }).first()
   const preview = () => delivery().getByRole('button', { name: /^在侧边栏预览 / }).first()
   await preview().click()
-  await editor.waitFor()
+  await checkPreview()
   assert.equal(await page.getByRole('tab').filter({ hasText: docName }).count(), 1)
-  await page.getByText(/Office round trip.*WT-CHECK/).filter({ visible:true }).first().waitFor()
   await snap('delivery')
-  console.log('Native delivery card reopens the edited DOCX')
+  console.log('Native delivery card reopens the DOCX preview')
   await page.getByRole('button', { name:'收起右侧边栏',exact:true }).click()
   const second = await browser.newContext(settings)
   const other = await openPage(second)
@@ -406,7 +393,7 @@ async function exercise() {
   await page.getByText('已恢复正常对话。', { exact:true }).first().waitFor()
   console.log('Stop a pending turn and continue the same conversation passed')
   // Reuse the same account and document in an existing Web profile. Mimic
-  // its original five bundles, so workthink is supplied only by --patch.
+  // its original bundles, so workthink is supplied only by --patch.
   await user.close()
   await stop()
   const profilePath = join(home, 'profiles/web/package.json')
@@ -436,14 +423,13 @@ async function exercise() {
   await page.getByText('模拟月度指标', { exact:true }).first().click()
   await page.getByText('已恢复正常对话。', { exact:true }).first().waitFor()
   await preview().click()
-  await page.getByRole('textbox', { name:/SuperDoc body/ }).waitFor({ timeout: 20000 })
-  await page.getByText(/Office round trip.*WT-CHECK/).filter({ visible:true }).first().waitFor()
-  console.log('Sign-in after restart restores the conversation, delivery and saved edit')
+  await checkPreview()
+  console.log('Sign-in after restart restores the conversation, delivery and DOCX preview')
   assert.deepEqual(readFileSync(profilePath), previous)
   assert.deepEqual(readFileSync(join(localLogin, 'dist/index.js')), readFileSync(pristine))
   assert.deepEqual(readFileSync(settingsFile), prefs)
   assert.equal(readFileSync(profileRoot, 'utf8'), originalRoot)
-  assert(strFromU8(unzipSync(readFileSync(path))['word/document.xml']).includes('WT-CHECK'))
+  assert.deepEqual(readFileSync(path), Buffer.from(source))
   await reconnected.close()
   await stop()
   await launch({ ...options, existing: true })
@@ -451,28 +437,6 @@ async function exercise() {
   assert.deepEqual(readFileSync(settingsFile), prefs)
   assert.equal(readFileSync(profileRoot, 'utf8'), originalRoot)
   console.log('Legacy Web profile: two clean restarts with the account, DOCX and original plugin intact')
-  await stop()
-  // Disable only the Better Sidebar viewer. A new document should now use
-  // the host's own Office preview rather than mounting an editable surface.
-  const fallbackName = 'fallback.docx'
-  writeFileSync(join(userDir, fallbackName), fixture())
-  appendFileSync(settingsFile, '    viewersEnabled:\n      "superdoc:docx": false\n')
-  const disabledViewer = readFileSync(settingsFile)
-  await launch({ ...options, existing:true })
-  const fallback = await browser.newContext(settings)
-  page = await openPage(fallback)
-  await signIn(page, employee)
-  await page.getByRole('button', { name:'打开右侧边栏' }).click()
-  await page.getByRole('button', { name:/^文件 浏览工作区文件树/ }).click()
-  await page.getByRole('button', {name:fallbackName}).first().click()
-  const office = page.locator('[data-document-preview="@deepseek-ai/dsh-client-ui-sidebar-documentpreview/office"]:visible')
-  await office.locator('[data-pdf-page="1"] canvas[role="img"]').waitFor({timeout:75000})
-  assert.equal(await page.getByRole('textbox', {name:/SuperDoc body/}).count(), 0)
-  assert.equal(await office.locator('[data-textpreview-failed], [role="alert"]').count(), 0)
-  assert.deepEqual(readFileSync(settingsFile), disabledViewer)
-  await snap('word-preview')
-  await fallback.close()
-  console.log('Native read-only Office preview renders with the SuperDoc viewer off')
   assert.deepEqual(errors, [])
 }
 

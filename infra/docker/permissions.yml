@@ -5,8 +5,7 @@
     sessionTtl: 604800
     takeOverWebRuntime: true
     enabled: true
-    # SuperDoc reads this separate trust list. Only the bound Docker NIC and
-    # port are valid for the lifetime of this process.
+    # Trust only the bound Docker NIC and port for this process.
     trustedHosts: !!js "[ctx.webServer.host + ':' + ctx.webServer.port]"
     autoTrustHosts: false
     remoteWebUiCompat: false
