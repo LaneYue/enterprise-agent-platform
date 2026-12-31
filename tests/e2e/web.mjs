@@ -91,6 +91,23 @@ async function snap(name) {
   await page.screenshot({ path: join(out, name + '.png'), animations: 'disabled' })
 }
 
+async function checkCard(name, button) {
+  const desktop = page.viewportSize()
+  await snap(name)
+  // The blur ignores pointer events, so a covered button still passes a click test.
+  const actual = await button.screenshot({ animations: 'disabled' })
+  const clear = await button.screenshot({
+    animations: 'disabled', style: '[data-composer-seat]::after { content: none !important }',
+  })
+  assert(actual.equals(clear), name + ' actions obscured by the composer blur')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.locator('body[data-ds-dark-theme]').waitFor()
+  await snap(name + '-mobile-dark')
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.setViewportSize(desktop)
+}
+
 function openPage(context) {
   return context.newPage().then(p => {
     p.setDefaultTimeout(10000)
@@ -354,7 +371,8 @@ async function exercise() {
   const month = question.getByRole('radio', { name:'按月', exact:true })
   await month.click()
   assert.equal(await month.getAttribute('aria-checked'), 'true')
-  await snap('question')
+  const submit = question.getByRole('button', { name:'提交', exact:true })
+  await checkCard('question', submit)
   await other.bringToFront()
   await send('选择报告语言', other)
   const language = other.locator('[data-question-key]:visible').filter({ hasText:'请选择报告语言' })
@@ -367,7 +385,7 @@ async function exercise() {
   assert.equal(await month.getAttribute('aria-checked'), 'true')
   const submitting = page.waitForResponse(response =>
     decodeURIComponent(new URL(response.url()).pathname) === '/api/$events/result')
-  await question.getByRole('button', { name:'提交', exact:true }).click()
+  await submit.click()
   const submitted = await submitting
   assert.equal(submitted.status(), 200)
   const outcome = await submitted.json()
@@ -378,9 +396,10 @@ async function exercise() {
   await send('显示模拟审批卡片')
   const decision = page.locator('[data-approval-key]:visible')
   await decision.getByText('仅测试审批卡片，不执行操作。', { exact:true }).waitFor()
-  await snap('approval')
+  const reject = decision.getByRole('button', { name:'拒绝', exact:true })
+  await checkCard('approval', reject)
   assert.equal(await other.locator('[data-approval-key]').count(), 0)
-  await decision.getByRole('button', { name:'拒绝', exact:true }).click()
+  await reject.click()
   await page.getByText('已收到拒绝，未执行任何操作。', { exact:true }).first().waitFor()
   console.log('Native approval rejection reached the local fixture')
   await second.close()
