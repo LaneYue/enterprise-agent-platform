@@ -1105,7 +1105,8 @@ window.__ModuleLoader__.load({
             right: 0;
             bottom: 0;
             height: 44px;
-            z-index: 0;
+            /* Keep the blur behind native question and approval cards in the sticky seat. */
+            z-index: -1;
             pointer-events: none;
             background: linear-gradient(
               180deg,
